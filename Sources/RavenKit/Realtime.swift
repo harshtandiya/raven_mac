@@ -48,14 +48,20 @@ public struct ChannelActivity: Sendable, Equatable {
     public var at: String?
     /// Only sent for DMs.
     public var preview: String?
+    /// The channel is a thread. Its id is a message id, and it is not in the channel list.
+    public var isThread: Bool
 
-    public init(channelID: String, kind: Kind, senderID: String?, isDirectMessage: Bool, at: String?, preview: String?) {
+    public init(
+        channelID: String, kind: Kind, senderID: String?, isDirectMessage: Bool, at: String?, preview: String?,
+        isThread: Bool = false
+    ) {
         self.channelID = channelID
         self.kind = kind
         self.senderID = senderID
         self.isDirectMessage = isDirectMessage
         self.at = at
         self.preview = preview
+        self.isThread = isThread
     }
 }
 
@@ -64,13 +70,234 @@ public actor RealtimeConnection {
     /// One consumer. Finishes after `stop()`.
     public nonisolated let events: AsyncStream<RealtimeEvent>
 
-    public init(credentials: Credentials, siteName: String) { fatalError("stub") }
+    private enum Outcome { case dropped, refused(String), rejected(String) }
 
-    public func start() { fatalError("stub") }
-    public func stop() { fatalError("stub") }
+    /// Covers the upgrade, the join and the server's own login check, which may take 20 s.
+    private static let joinTimeout = Duration.seconds(30)
+    private static let probeTimeout = Duration.seconds(5)
+
+    private let continuation: AsyncStream<RealtimeEvent>.Continuation
+    private let http: SiteHTTP
+    private let client: RavenClient
+    private let siteName: String
+    private let socketURL: URL?
+
+    private var channelIDs: Set<String> = []
+    private var runner: Task<Void, Never>?
+    private var sleeper: Task<Void, Never>?
+    private var watchdog: Task<Void, Never>?
+    private var socket: URLSessionWebSocketTask?
+    /// How long the server may stay silent. From its handshake.
+    private var patience = Duration.seconds(45)
+    private var failures = 0
+    private var isJoined = false
+    private var wasJoined = false
+    private var isStopped = false
+
+    public init(credentials: Credentials, siteName: String) {
+        self.init(credentials: credentials, siteName: siteName, session: SiteHTTP.sharedSession)
+    }
+
+    init(credentials: Credentials, siteName: String, session: URLSession) {
+        (events, continuation) = AsyncStream.makeStream()
+        client = RavenClient(credentials: credentials, session: session)
+        http = SiteHTTP(siteURL: credentials.siteURL, credentials: credentials, session: session)
+        self.siteName = siteName
+        socketURL = Self.socketURL(for: credentials)
+        // The run loop keeps this actor alive, so a consumer that goes away has to end it.
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.stop() }
+        }
+    }
+
+    public func start() {
+        guard !isStopped, runner == nil else { return }
+        failures = 0
+        runner = Task { await run() }
+    }
+
+    public func stop() {
+        guard !isStopped else { return }
+        isStopped = true
+        runner?.cancel()
+        sleeper?.cancel()
+        watchdog?.cancel()
+        socket?.cancel()
+        continuation.finish()
+    }
+
     /// Call on wake from sleep and when the network returns: checks the socket now instead of waiting for backoff.
-    public func reconnectNow() { fatalError("stub") }
+    public func reconnectNow() {
+        guard !isStopped else { return }
+        failures = 0
+        sleeper?.cancel()
+        guard let socket else { return }
+        // The socket may be fine, and a reconnect makes the app refetch. So ask it first.
+        expect(answerWithin: Self.probeTimeout, on: socket)
+        socket.sendPing { [weak self] error in
+            guard error == nil else { return }
+            Task { await self?.probeAnswered(on: socket) }
+        }
+    }
+
     /// Receive live messages of this channel. Kept across reconnects.
-    public func subscribe(to channelID: String) { fatalError("stub") }
-    public func unsubscribe(from channelID: String) { fatalError("stub") }
+    public func subscribe(to channelID: String) {
+        guard channelIDs.insert(channelID).inserted, isJoined else { return }
+        emit("doc_subscribe", "Raven Channel", channelID)
+    }
+
+    public func unsubscribe(from channelID: String) {
+        guard channelIDs.remove(channelID) != nil, isJoined else { return }
+        emit("doc_unsubscribe", "Raven Channel", channelID)
+    }
+
+    // MARK: Run loop
+
+    private func run() async {
+        defer { runner = nil }
+        while !Task.isCancelled {
+            let outcome = await connect()
+            if isJoined {
+                isJoined = false
+                continuation.yield(.disconnected)
+            }
+            if let reason = await finalReason(outcome) {
+                if !Task.isCancelled { continuation.yield(.rejected(reason: http.redacted(reason))) }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            await backOff()
+        }
+    }
+
+    private func finalReason(_ outcome: Outcome) async -> String? {
+        switch outcome {
+        case .dropped: nil
+        case .rejected(let reason): reason
+        // "Unauthorized" can also mean that the socket server could not reach its web server.
+        // The Python server uses the same text for both, so the site itself has to say.
+        case .refused(let reason): await client.isKeyRefused() ? reason : nil
+        }
+    }
+
+    private func backOff() async {
+        let seconds = min(30, pow(2, Double(min(failures, 5)))) * Double.random(in: 0.75...1)
+        failures += 1
+        let sleeper = Task { _ = try? await Task.sleep(for: .seconds(max(1, seconds))) }
+        self.sleeper = sleeper
+        await sleeper.value
+        self.sleeper = nil
+    }
+
+    // MARK: One connection
+
+    private func connect() async -> Outcome {
+        guard let request = upgradeRequest() else { return .rejected("The socket address is not secure.") }
+        let socket = http.session.webSocketTask(with: request)
+        socket.maximumMessageSize = 16 << 20
+        self.socket = socket
+        defer {
+            self.socket = nil
+            watchdog?.cancel()
+            socket.cancel()
+        }
+        expect(answerWithin: Self.joinTimeout, on: socket)
+        socket.resume()
+        do {
+            while true {
+                guard case .string(let text) = try await socket.receive() else { continue }
+                if let outcome = handle(SocketFrame(text, site: siteName), on: socket) { return outcome }
+            }
+        } catch {
+            let status = (socket.response as? HTTPURLResponse)?.statusCode
+            return status == 401 || status == 403 ? .rejected("The server refused the login.") : .dropped
+        }
+    }
+
+    /// Returns an outcome when the connection is over. Synchronous, so no call can slip in between.
+    private func handle(_ frame: SocketFrame, on socket: URLSessionWebSocketTask) -> Outcome? {
+        switch frame {
+        case .open(let interval, let timeout):
+            patience = interval + timeout
+            send(SocketFrame.join(site: siteName), on: socket)
+        case .ping:
+            send(SocketFrame.pong, on: socket)
+            if isJoined { expect(answerWithin: patience, on: socket) }
+        case .joined:
+            joined(on: socket)
+        case .refused(let reason):
+            return Self.isFinal(reason) ? .rejected(reason) : .refused(reason)
+        case .closed:
+            return .dropped
+        case .event(let name, let payload):
+            if let event = RealtimeEvent(name: name, payload: payload) { continuation.yield(event) }
+        case .ignored:
+            break
+        }
+        return nil
+    }
+
+    private func joined(on socket: URLSessionWebSocketTask) {
+        guard !isJoined else { return }
+        isJoined = true
+        failures = 0
+        expect(answerWithin: patience, on: socket)
+        // Every Raven user may read this doctype. Its room gets the activity of all normal channels.
+        emit("doctype_subscribe", "Raven User")
+        for channelID in channelIDs { emit("doc_subscribe", "Raven Channel", channelID) }
+        continuation.yield(.connected(isReconnect: wasJoined))
+        wasJoined = true
+    }
+
+    /// Both servers check these before they look at the key.
+    private static func isFinal(_ reason: String) -> Bool {
+        ["Invalid namespace", "Invalid origin", "Missing cookie", "No authentication method"]
+            .contains { reason.hasPrefix($0) }
+    }
+
+    // MARK: Watchdog
+
+    /// Kills the socket unless this is called again in time. The clock also runs while the Mac sleeps.
+    private func expect(answerWithin limit: Duration, on socket: URLSessionWebSocketTask) {
+        watchdog?.cancel()
+        watchdog = Task {
+            do { try await Task.sleep(for: limit) } catch { return }
+            // Not cancel(with:), which waits for a dead server to say goodbye.
+            socket.cancel()
+        }
+    }
+
+    private func probeAnswered(on socket: URLSessionWebSocketTask) {
+        guard self.socket === socket, !isStopped else { return }
+        expect(answerWithin: isJoined ? patience : Self.joinTimeout, on: socket)
+    }
+
+    // MARK: Sending
+
+    private func emit(_ event: String...) {
+        guard let socket else { return }
+        send(SocketFrame.emit(event, site: siteName), on: socket)
+    }
+
+    /// Does not wait, so frames leave in the order of the calls. A failed send also fails `receive`.
+    private func send(_ text: String, on socket: URLSessionWebSocketTask) {
+        socket.send(.string(text)) { _ in }
+    }
+
+    private func upgradeRequest() -> URLRequest? {
+        guard let socketURL, let origin = http.siteURL.origin else { return nil }
+        // The watchdog decides when a quiet socket is dead, not URLSession.
+        var request = URLRequest(url: socketURL, timeoutInterval: 86_400)
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        request.setValue(siteName, forHTTPHeaderField: "X-Frappe-Site-Name")
+        http.authorize(&request)
+        return request
+    }
+
+    private static func socketURL(for credentials: Credentials) -> URL? {
+        let base = credentials.socketURL ?? credentials.siteURL
+        guard base.isSafeForSecrets, let origin = base.origin else { return nil }
+        // "https://…" becomes "wss://…", and "http://…" becomes "ws://…".
+        return URL(string: "ws" + origin.dropFirst(4) + "/socket.io/?EIO=4&transport=websocket")
+    }
 }

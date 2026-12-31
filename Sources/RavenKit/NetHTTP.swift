@@ -1,0 +1,190 @@
+import Foundation
+
+/// One Frappe site over HTTP. Every request and every rule about the API secret goes through here.
+struct SiteHTTP: Sendable {
+    let siteURL: URL
+    /// nil for guest calls.
+    var credentials: Credentials?
+    var session: URLSession = SiteHTTP.sharedSession
+
+    static let sharedSession = makeSession()
+
+    static func makeSession(protocolClasses: [AnyClass]? = nil) -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 30
+        if let protocolClasses { configuration.protocolClasses = protocolClasses }
+        return URLSession(configuration: configuration, delegate: RedirectGuard(), delegateQueue: nil)
+    }
+
+    /// Returns what Frappe puts under "message"; nil when the method returned nothing.
+    func get(_ method: String, _ parameters: [(String, String)] = []) async throws -> Any? {
+        let query = parameters.map { "\(Self.encode($0))=\(Self.encode($1))" }.joined(separator: "&")
+        return try await call(try request(method, query: query))
+    }
+
+    @discardableResult
+    func post(_ method: String, _ body: [String: Any]) async throws -> Any? {
+        var request = try request(method, query: "")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await call(request)
+    }
+
+    func data(at path: String) async throws -> Data {
+        guard let url = fileURL(path) else { throw RavenError.badResponse }
+        var request = URLRequest(url: url)
+        if Self.wantsSecret(url) { authorize(&request) }
+        return try await send(request)
+    }
+
+    /// Adds the secret only for this site's own origin, over TLS or on this Mac.
+    func authorize(_ request: inout URLRequest) {
+        guard let credentials, let url = request.url, let origin = url.origin,
+              origin == siteURL.origin || origin == credentials.socketURL?.origin, url.isSafeForSecrets
+        else { return }
+        request.setValue("token \(credentials.apiKey):\(credentials.apiSecret)", forHTTPHeaderField: "Authorization")
+    }
+
+    func redacted(_ text: String) -> String {
+        guard let secret = credentials?.apiSecret, !secret.isEmpty else { return text }
+        return text.replacingOccurrences(of: secret, with: "•••")
+    }
+
+    /// Like JavaScript's encodeURIComponent. URLComponents leaves "+" alone, and Frappe reads that as a space.
+    static func encode(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+    }
+
+    private static let unreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    private func request(_ method: String, query: String) throws -> URLRequest {
+        let text = "/api/method/\(method)" + (query.isEmpty ? "" : "?\(query)")
+        guard let url = URL(string: text, relativeTo: siteURL)?.absoluteURL else { throw RavenError.badResponse }
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        authorize(&request)
+        return request
+    }
+
+    private func call(_ request: URLRequest) async throws -> Any? {
+        let data = try await send(request)
+        guard let reply = WireObject(data) else { throw RavenError.badResponse }
+        return reply.fields["message"]
+    }
+
+    private func send(_ request: URLRequest) async throws -> Data {
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw Self.readable(error)
+        }
+        guard let status = (response as? HTTPURLResponse)?.statusCode else { throw RavenError.badResponse }
+        switch status {
+        case 200..<300: return data
+        case 401 where request.value(forHTTPHeaderField: "Authorization") != nil: throw RavenError.notAuthorized
+        default: throw RavenError.server(status: status, message: redacted(WireError.text(in: data, status: status)))
+        }
+    }
+
+    private static func readable(_ error: any Error) -> any Error {
+        guard let error = error as? URLError else { return error }
+        switch error.code {
+        case .cancelled:
+            return CancellationError()
+        case .secureConnectionFailed, .serverCertificateUntrusted, .serverCertificateHasBadDate,
+             .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .appTransportSecurityRequiresSecureConnection:
+            return RavenError.server(status: 0, message: error.localizedDescription)
+        case .badServerResponse, .cannotParseResponse, .httpTooManyRedirects, .unsupportedURL, .badURL:
+            return RavenError.badResponse
+        default:
+            return RavenError.offline
+        }
+    }
+
+    // MARK: Files
+
+    /// File names come from other people and may hold spaces, "#" or a whole foreign URL.
+    private func fileURL(_ path: String) -> URL? {
+        let text = path.hasPrefix("/") && !path.hasPrefix("//") ? Self.encodedPath(path) : path
+        guard let url = URL(string: text, relativeTo: siteURL)?.absoluteURL, let origin = url.origin,
+              url.scheme == "https" || origin == siteURL.origin
+        else { return nil }
+        return url
+    }
+
+    /// Frappe stores names both raw ("a b#1.png") and encoded ("a%20b.png"). Both have to end up encoded once.
+    private static func encodedPath(_ path: String) -> String {
+        let parts = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        let raw = parts[0].removingPercentEncoding ?? parts[0]
+        let encoded = raw.split(separator: "/", omittingEmptySubsequences: false).map { encode(String($0)) }
+        return encoded.joined(separator: "/") + (parts.count > 1 ? "?\(parts[1])" : "")
+    }
+
+    /// A message can name any path as its image. Without this check it could call an API method as the user.
+    private static func wantsSecret(_ url: URL) -> Bool {
+        let path = url.path(percentEncoded: false)
+        let query = url.query(percentEncoded: false) ?? ""
+        return path.hasPrefix("/private/files/") && !path.contains("..") && !query.contains("cmd")
+    }
+}
+
+/// Drops the secret when a redirect leaves the origin the request was made for.
+final class RedirectGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(Self.follow(request, from: task.originalRequest?.url))
+    }
+
+    static func follow(_ request: URLRequest, from original: URL?) -> URLRequest? {
+        if let origin = request.url?.origin, origin == original?.origin { return request }
+        // A 307 repeats the body, and that is the user's message.
+        guard request.httpMethod == "GET" else { return nil }
+        var request = request
+        request.setValue(nil, forHTTPHeaderField: "Authorization")
+        return request
+    }
+}
+
+extension URL {
+    /// "scheme://host[:port]" without a default port. ws counts as http. nil for anything that is not web.
+    var origin: String? {
+        guard let host = host(percentEncoded: false)?.lowercased(), !host.isEmpty else { return nil }
+        let scheme: String
+        let defaultPort: Int
+        switch self.scheme?.lowercased() {
+        case "https", "wss": (scheme, defaultPort) = ("https", 443)
+        case "http", "ws": (scheme, defaultPort) = ("http", 80)
+        default: return nil
+        }
+        let name = host.contains(":") ? "[\(host)]" : host
+        guard let port, port != defaultPort else { return "\(scheme)://\(name)" }
+        return "\(scheme)://\(name):\(port)"
+    }
+
+    var isSafeForSecrets: Bool {
+        guard let origin else { return false }
+        return origin.hasPrefix("https:") || Self.isLocal(host: host(percentEncoded: false) ?? "")
+    }
+
+    static func isLocal(host: String) -> Bool {
+        let host = host.lowercased()
+        return host == "localhost" || host.hasSuffix(".localhost") || host == "127.0.0.1"
+    }
+}
+
+/// Printing or dumping credentials, or anything that holds them, must not show the secret.
+extension Credentials: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "Credentials(\(siteURL.origin ?? "?"))" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["siteURL": siteURL]) }
+}

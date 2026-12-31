@@ -1,0 +1,142 @@
+import Foundation
+
+extension SiteInfo {
+    init?(_ row: WireObject) {
+        guard let siteName = row.string("sitename") else { return nil }
+        self.init(
+            siteName: siteName,
+            // Frappe's own default when the setting is empty.
+            timeZone: TimeZone(identifier: row.string("system_timezone") ?? "Asia/Kolkata") ?? .gmt,
+            ravenVersion: row.string("raven_version"),
+            frappeVersion: row.string("frappe_version")
+        )
+    }
+}
+
+extension User {
+    init?(_ row: WireObject) {
+        guard let id = row.string("name") else { return nil }
+        self.init(
+            id: id, fullName: row.string("full_name") ?? id, imagePath: row.string("user_image"),
+            isBot: row.string("type") == "Bot", isEnabled: row.flag("enabled") ?? true
+        )
+    }
+}
+
+extension Channel {
+    init?(_ row: WireObject) {
+        guard let id = row.string("name"), row.flag("is_archived") != true else { return nil }
+        self.init(
+            id: id, name: row.string("channel_name") ?? id,
+            // An unknown kind is treated as the most restricted one.
+            kind: row.string("type").flatMap(Kind.init) ?? .private,
+            workspace: row.string("workspace"), about: row.string("channel_description"),
+            isDirectMessage: row.flag("is_direct_message") ?? false, peerID: row.string("peer_user_id"),
+            isMember: row.string("member_id") != nil, isMuted: row.flag("muted") ?? false,
+            lastMessageAt: row.string("last_message_timestamp"),
+            lastMessagePreview: row.object("last_message_details").flatMap(Message.preview)
+        )
+    }
+}
+
+extension Reaction {
+    /// Reads {key: {users, reaction, is_custom}}, as an object or as JSON text.
+    static func list(_ value: Any?) -> [Reaction] {
+        guard let reactions = WireObject(value) else { return [] }
+        // ponytail: sorted by key, because JSONSerialization loses the server's order.
+        // Read the raw text if chips must stand in the order people added them.
+        return reactions.fields.keys.sorted().compactMap { key in
+            guard let row = reactions.object(key) else { return nil }
+            let users = (row.fields["users"] as? [Any])?.compactMap { $0 as? String } ?? []
+            guard !users.isEmpty else { return nil }
+            return Reaction(
+                value: row.string("reaction") ?? key, key: key, isCustom: row.flag("is_custom") ?? false, userIDs: users)
+        }
+    }
+}
+
+extension Message {
+    /// `id` and `channelID` fill in for realtime payloads, which carry them outside the message.
+    init?(_ row: WireObject, id: String? = nil, channelID: String? = nil) {
+        guard let id = row.string("name") ?? id, let channelID = row.string("channel_id") ?? channelID,
+              let createdAt = row.string("creation"), let authorID = Self.author(row)
+        else { return nil }
+        let content = Self.content(row)
+        self.init(
+            id: id, channelID: channelID, authorID: authorID, kind: Self.kind(row),
+            html: content.html, plainText: content.plain, createdAt: createdAt,
+            filePath: row.string("file"), thumbnailPath: row.string("file_thumbnail"),
+            // REST pages leave out the image size. The thumbnail has the same shape.
+            imageWidth: row.number("image_width") ?? row.number("thumbnail_width"),
+            imageHeight: row.number("image_height") ?? row.number("thumbnail_height"),
+            reactions: Reaction.list(row.fields["message_reactions"]), quote: Quote(row),
+            isEdited: row.flag("is_edited") ?? false, isForwarded: row.flag("is_forwarded") ?? false,
+            isThread: row.flag("is_thread") ?? false
+        )
+    }
+
+    static func kind(_ row: WireObject) -> Kind {
+        guard let type = row.string("message_type") else { return .text }
+        return Kind(rawValue: type) ?? .unknown
+    }
+
+    static func author(_ row: WireObject) -> String? {
+        let bot = row.flag("is_bot_message") == true ? row.string("bot") : nil
+        return bot ?? row.string("owner")
+    }
+
+    static func content(_ row: WireObject) -> (html: String, plain: String) {
+        let text = row.string("text") ?? ""
+        if kind(row) == .system {
+            // Plain text on the server, with names already in it. The web app shows it without parsing it too.
+            let plain = row.string("text") ?? row.string("content") ?? ""
+            return (escaped(plain), plain)
+        }
+        let plain = row.string("content") ?? (text.isEmpty ? fileName(row) ?? "" : WireError.plain(text))
+        return (text, plain)
+    }
+
+    /// One line for the sidebar or a quote. A photo without a caption has no text of its own.
+    static func preview(_ row: WireObject) -> String? {
+        if let content = row.string("content") { return content }
+        switch kind(row) {
+        case .image: return "Photo"
+        case .file: return fileName(row) ?? "File"
+        case .poll: return "Poll"
+        case .voice: return "Voice message"
+        case .location: return "Location"
+        case .contact: return "Contact"
+        case .text, .system, .unknown: return nil
+        }
+    }
+
+    private static func fileName(_ row: WireObject) -> String? {
+        guard let name = row.string("file")?.split(separator: "?").first?.split(separator: "/").last else { return nil }
+        return name.removingPercentEncoding ?? String(name)
+    }
+
+    private static func escaped(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+}
+
+extension Message.Quote {
+    /// `row` is the reply, not the message it quotes.
+    init?(_ row: WireObject) {
+        guard let messageID = row.string("linked_message"), let details = row.object("replied_message_details"),
+              let authorID = Message.author(details)
+        else { return nil }
+        self.init(messageID: messageID, authorID: authorID, preview: Message.preview(details) ?? "")
+    }
+}
+
+extension MessagePage {
+    /// Expects the reply of `get_messages` or `get_older_messages`.
+    init?(_ reply: Any?, channelID: String) {
+        guard let page = WireObject(reply), page.fields["messages"] is [Any] else { return nil }
+        let messages = WireObject.list(page.fields["messages"]).compactMap { Message($0, channelID: channelID) }
+        self.init(messages: messages.reversed(), hasOlder: !messages.isEmpty && page.flag("has_old_messages") ?? false)
+    }
+}

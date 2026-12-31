@@ -1,0 +1,140 @@
+import Foundation
+
+/// One text frame of Socket.IO v5 over Engine.IO v4, seen from a client that uses a single namespace.
+enum SocketFrame {
+    case open(pingInterval: Duration, pingTimeout: Duration)
+    case ping
+    case joined
+    case refused(String)
+    case closed
+    case event(name: String, payload: WireObject?)
+    case ignored
+
+    init(_ text: String, site: String) {
+        let body = text.dropFirst()
+        self = switch text.first {
+        case "0": Self.open(body)
+        case "1": .closed
+        case "2": .ping
+        case "4": Self.message(body, site: site)
+        default: .ignored
+        }
+    }
+
+    static func join(site: String) -> String { "40/\(site)," }
+    static let pong = "3"
+
+    static func emit(_ event: [String], site: String) -> String {
+        let json = try? JSONSerialization.data(withJSONObject: event, options: .withoutEscapingSlashes)
+        return "42/\(site)," + String(decoding: json ?? Data("[]".utf8), as: UTF8.self)
+    }
+
+    private static func open(_ body: Substring) -> SocketFrame {
+        let handshake = WireObject(String(body))
+        func milliseconds(_ key: String, default value: Double) -> Duration {
+            // A zero or a huge number from a broken server must not spin or switch off the watchdog.
+            .milliseconds(min(max(handshake?.number(key) ?? value, 10), 300_000))
+        }
+        return .open(
+            pingInterval: milliseconds("pingInterval", default: 25_000),
+            pingTimeout: milliseconds("pingTimeout", default: 20_000))
+    }
+
+    /// `<type>[/namespace,][ack id][json]`
+    private static func message(_ body: Substring, site: String) -> SocketFrame {
+        var rest = body.dropFirst()
+        var namespace = "/"
+        if rest.first == "/" {
+            namespace = String(rest.prefix { $0 != "," })
+            rest = rest.dropFirst(namespace.count + 1)
+        }
+        guard namespace == "/\(site)" else { return .ignored }
+        switch body.first {
+        case "0": return .joined
+        case "1": return .closed
+        case "2": return event(rest.drop { ("0"..."9").contains($0) })
+        case "4": return .refused(reason(String(rest)))
+        default: return .ignored
+        }
+    }
+
+    private static func event(_ json: Substring) -> SocketFrame {
+        guard let items = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [Any],
+              let name = items.first as? String
+        else { return .ignored }
+        return .event(name: name, payload: items.count > 1 ? WireObject(items[1]) : nil)
+    }
+
+    /// Node sends {"message": text}; the Python server can also send a bare string.
+    private static func reason(_ json: String) -> String {
+        if let message = WireObject(json)?.string("message") { return message }
+        let bare = try? JSONSerialization.jsonObject(with: Data(json.utf8), options: .fragmentsAllowed) as? String
+        return bare ?? "The server refused the connection."
+    }
+}
+
+extension RealtimeEvent {
+    /// nil for events this app does not use, and for ones it cannot read.
+    init?(name: String, payload: WireObject?) {
+        if name == "channel_list_updated" {
+            self = .channelListChanged
+            return
+        }
+        guard let payload, let channelID = payload.string("channel_id") else { return nil }
+        if name == "raven:unread_channel_count_updated" {
+            self = .channelActivity(ChannelActivity(payload, channelID: channelID))
+            return
+        }
+        guard let messageID = payload.string("message_id") else { return nil }
+        let details = payload.object("message_details")
+        switch name {
+        case "message_created":
+            guard let message = details.flatMap({ Message($0, id: messageID, channelID: channelID) }) else { return nil }
+            self = .messageCreated(message)
+        case "message_edited":
+            guard let edit = details.flatMap({ MessageEdit($0, id: messageID, channelID: channelID) }) else { return nil }
+            self = .messageEdited(edit)
+        case "message_deleted":
+            self = .messageDeleted(channelID: channelID, messageID: messageID)
+        case "message_reacted":
+            self = .reactionsChanged(
+                channelID: channelID, messageID: messageID, reactions: Reaction.list(payload.fields["reactions"]))
+        case "raven_mention" where payload.flag("removed") != true:
+            self = .mentioned(channelID: channelID, messageID: messageID)
+        default:
+            return nil
+        }
+    }
+}
+
+extension MessageEdit {
+    init?(_ row: WireObject, id: String, channelID: String) {
+        // When a thread is deleted, Raven sends an "edit" that holds only is_thread.
+        // As a MessageEdit it would wipe the message's text, so it is left for the next refetch.
+        guard row.fields.keys.contains("text") else { return nil }
+        let content = Message.content(row)
+        self.init(
+            channelID: channelID, messageID: id, html: content.html, plainText: content.plain,
+            isEdited: row.flag("is_edited") ?? false, isThread: row.flag("is_thread") ?? false,
+            reactions: Reaction.list(row.fields["message_reactions"]))
+    }
+}
+
+extension ChannelActivity {
+    init(_ row: WireObject, channelID: String) {
+        let at = row.string("last_message_timestamp")
+        let kind: Kind = switch row.string("event_type") {
+        case "new_message": .newMessage
+        case "message_edited": .edited
+        case "message_deleted": .deleted
+        // Older servers name no type and only send this event for new messages.
+        case nil where at != nil: .newMessage
+        default: .other
+        }
+        self.init(
+            channelID: channelID, kind: kind, senderID: row.string("sent_by"),
+            isDirectMessage: row.flag("is_dm_channel") ?? false, at: at,
+            preview: row.object("last_message_details").flatMap(Message.preview),
+            isThread: row.flag("is_thread") ?? false)
+    }
+}
