@@ -4,7 +4,8 @@ import RavenKit
 import SwiftUI
 
 /// Checks that need the app target. `RAVEN_SELFTEST=1` runs them, plus snapshots of the views, and exits.
-/// `RAVEN_SELFTEST=live` runs two real sessions against the test server. No window ever appears.
+/// `RAVEN_SELFTEST=live` runs two real sessions against the test server, `RAVEN_SELFTEST=transcript` checks the message list.
+/// No window ever appears.
 enum SelfTest {
     private static var failures = 0
     private static var snapshotFolder: URL {
@@ -15,11 +16,14 @@ enum SelfTest {
 
     static func runAndExit() -> Never {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let isLive = ProcessInfo.processInfo.environment["RAVEN_SELFTEST"] == "live"
+        let mode = ProcessInfo.processInfo.environment["RAVEN_SELFTEST"]
         Task {
-            if isLive {
+            switch mode {
+            case "live":
                 await checkLive()
-            } else {
+            case "transcript":
+                failures = await TranscriptCheck.run(snapshots: snapshotFolder)
+            default:
                 checkWindow()
                 checkSends()
                 checkUnreadAndNotifications()
@@ -58,6 +62,9 @@ enum SelfTest {
 
     private static func checkWindow() {
         func ids(_ window: ChannelWindow) -> [String] { window.items.map(\.id) }
+        func edit(_ id: String, _ text: String) -> MessageEdit {
+            MessageEdit(channelID: "general", messageID: id, html: "<p>\(text)</p>", plainText: text, isEdited: true, isThread: false, reactions: [])
+        }
 
         var window = loaded(1...3)
         window.apply(.messageCreated(message(4)))
@@ -96,14 +103,36 @@ enum SelfTest {
         _ = window.beginLoad()
         check("a failed refresh remembers the gap", !window.overlaps(page(8...9)))
 
+        window = loaded(1...3)
+        _ = window.beginLoad()
+        window.apply(.messageEdited(edit("m1", "live")))
+        window.apply(.messageEdited(edit("m3", "live")))
+        _ = window.beginLoad()
+        window.finishLoad(page(2...4), hasOlder: true)
+        check("a second load wins over events of the first, which stay outside its page",
+              window.items.map(\.message.plainText) == ["live", "Message 2", "Message 3", "Message 4"])
+
+        func tied(_ id: String) -> Message {
+            var message = message(5)
+            message.id = id
+            return message
+        }
+        window = ChannelWindow()
+        _ = window.beginLoad()
+        window.finishLoad([message(4), tied("a"), tied("b"), tied("c")], hasOlder: true)
+        _ = window.beginLoad()
+        window.finishLoad([tied("b"), tied("c"), message(6)], hasOlder: true)
+        check("a page that starts between equal timestamps drops nothing", ids(window) == ["m4", "a", "b", "c", "m6"])
+        window = loaded(1...4)
+        for id in ["c", "a", "b"] { window.apply(.messageCreated(tied(id))) }
+        check("equal timestamps sort by id, as on the server", ids(window).suffix(3) == ["a", "b", "c"])
+
         window = loaded(5...6)
         window.prepend(MessagePage(messages: page(3...5), hasOlder: false), before: "m5")
         window.prepend(MessagePage(messages: page(1...2), hasOlder: true), before: "m5")
         check("older pages join once, late ones are ignored", ids(window) == ["m3", "m4", "m5", "m6"] && !window.hasOlder)
 
-        window.apply(.messageEdited(MessageEdit(
-            channelID: "general", messageID: "m5", html: "<p>new</p>", plainText: "new", isEdited: true, isThread: false, reactions: []
-        )))
+        window.apply(.messageEdited(edit("m5", "new")))
         window.apply(.reactionsChanged(channelID: "general", messageID: "m5", reactions: [Reaction(value: "👍", key: "👍", userIDs: ["bob"])]))
         let patched = window.items[2].message
         check("edits and reactions patch in place", patched.plainText == "new" && patched.isEdited && patched.reactions.count == 1)
@@ -134,6 +163,12 @@ enum SelfTest {
         pending.wasAttempted = true
         check("a lost answer is found: by me, newer, same text", pending.match(in: answers, claimed: [])?.id == "m5")
         check("a message of another send is not taken", pending.match(in: answers, claimed: ["m5"]) == nil)
+
+        local.html = MessageHTML.escape("a `tick and `code`\n```swift\nlet x = 1\n```")
+        pending.item = TranscriptItem(message: local, id: local.id)
+        var answer = message(6, by: "alice", "a ˋtick and `code` `let x = 1`")
+        answer.html = local.html
+        check("a lost answer with backticks and code is found", pending.match(in: [answer], claimed: [])?.id == "m6")
     }
 
     private static func checkUnreadAndNotifications() {
@@ -147,20 +182,20 @@ enum SelfTest {
         func activity(_ kind: ChannelActivity.Kind = .newMessage, by sender: String = "bob", isThread: Bool = false) -> ChannelActivity {
             ChannelActivity(channelID: "x", kind: kind, senderID: sender, isDirectMessage: false, at: "2026-12-31 10:00", preview: nil, isThread: isThread)
         }
-        func adds(_ activity: ChannelActivity, _ channel: Channel, isReading: Bool = false, readUpTo: String? = nil) -> Bool {
-            ChatLogic.addsUnread(activity, channel: channel, me: "alice", isReading: isReading, readUpTo: readUpTo)
+        func adds(_ activity: ChannelActivity, _ channel: Channel, readUpTo: String? = nil) -> Bool {
+            ChatLogic.addsUnread(activity, channel: channel, me: "alice", readUpTo: readUpTo)
         }
-        func notifies(_ activity: ChannelActivity, _ channel: Channel, isReading: Bool = false) -> Bool {
-            ChatLogic.notifies(activity, channel: channel, me: "alice", isReading: isReading)
+        func notifies(_ activity: ChannelActivity, _ channel: Channel, readUpTo: String? = nil) -> Bool {
+            ChatLogic.notifies(activity, channel: channel, me: "alice", readUpTo: readUpTo)
         }
         check("unread: from someone else", adds(activity(), room))
         check("unread: not from me, threads, edits, foreign channels", !adds(activity(by: "alice"), room)
             && !adds(activity(isThread: true), room) && !adds(activity(.edited), room) && !adds(activity(), foreign))
-        check("unread: not while reading or already read", !adds(activity(), room, isReading: true)
-            && !adds(activity(), room, readUpTo: "2026-12-31 10:00"))
+        check("unread: only past the read position", !adds(activity(), room, readUpTo: "2026-12-31 10:00")
+            && adds(activity(), room, readUpTo: "2026-12-31 09:59"))
         check("notify: a DM from someone else", notifies(activity(), direct))
-        check("notify: not from me, muted, open, edited, or a channel", !notifies(activity(by: "alice"), direct)
-            && !notifies(activity(), muted) && !notifies(activity(), direct, isReading: true)
+        check("notify: not from me, muted, read, edited, or a channel", !notifies(activity(by: "alice"), direct)
+            && !notifies(activity(), muted) && !notifies(activity(), direct, readUpTo: "2026-12-31 10:00")
             && !notifies(activity(.edited), direct) && !notifies(activity(), room))
         check("badge: DMs and mentions, no double count", ChatLogic.badge(
             unread: ["general": 7, "dm": 2, "muted": 4],
@@ -319,50 +354,93 @@ enum SelfTest {
         guard let alice = try? await Session.open(aliceLogin, notifier: aliceNotifier),
               let bob = try? await Session.open(bobLogin, notifier: bobNotifier),
               let dm = alice.channels.values.first(where: { $0.isDirectMessage && $0.peerID == bob.me.id })?.id,
-              let room = alice.channels.values.first(where: { !$0.isDirectMessage && $0.isMember && bob.channels[$0.id]?.isMember == true })?.id
+              let room = alice.channels.values.first(where: { $0.kind == .public && !$0.isDirectMessage && $0.isMember && bob.channels[$0.id]?.isMember == true })?.id
         else { return check("both sessions open and share a DM and a channel", false) }
+        await checkSessions(alice, bob, dm: dm, room: room)
+        await checkFirstMessage(alice, bob, dm: dm)
+        await checkLogin(aliceLogin)
+        for channel in [dm, room] {
+            await deleteTestMessages(of: alice, in: channel)
+            await deleteTestMessages(of: bob, in: channel)
+        }
+    }
+
+    private static func checkSessions(_ alice: Session, _ bob: Session, dm: String, room: String) async {
+        let aliceNotifier = alice.notifier, bobNotifier = bob.notifier
         alice.start()
         bob.start()
+        alice.isWindowActive = true
         alice.select(dm)
         bob.select(dm)
         await wait("the DM loads") { alice.windows[dm]?.isLoaded == true && bob.windows[dm]?.isLoaded == true }
         // Subscriptions have no confirmation.
         try? await Task.sleep(for: .seconds(2))
 
-        let text = "selftest <b>&amp;</b> नमस्ते https://example.com\n\(UUID().uuidString)"
+        let text = "selftest <b>&amp;</b> नमस्ते https://example.com a ` tick\n```swift\nlet x = `1`\n```\n\(UUID().uuidString)"
         func copies(_ session: Session) -> [TranscriptItem] {
             session.items(in: dm).filter { $0.message.plainText.contains(text.suffix(36)) }
         }
         let unreadBefore = bob.unread[dm] ?? 0, aliceUnread = alice.unread[dm]
         alice.drafts[dm] = .init(text: "  \(text)\n")
         alice.send()
-        let rowID = copies(alice).first?.id
+        let local = copies(alice).first
         check("the message shows at once and the composer is empty", copies(alice).count == 1 && alice.drafts[dm] == nil)
         var mostCopies = 1
         await wait("it gets confirmed") {
             mostCopies = max(mostCopies, copies(alice).count)
             return copies(alice).first?.state == .sent && !bobNotifier.postedIDs.isEmpty && !copies(bob).isEmpty
         }
-        check("never twice, and the row keeps its id", mostCopies == 1 && copies(alice).map(\.id) == [rowID])
+        check("never twice, and the row keeps its id", mostCopies == 1 && copies(alice).map(\.id) == [local?.id])
         check("bob gets it once, as plain text", copies(bob).count == 1)
         check("bob: one notification, unread goes up", bobNotifier.postedIDs.count == 1 && bob.unread[dm] == unreadBefore + 1)
         check("bob: divider above it", bob.firstUnreadID == copies(bob).first?.id || unreadBefore > 0)
         check("alice: no unread, no notification", alice.unread[dm] == aliceUnread && aliceNotifier.postedIDs.isEmpty)
 
-        guard let received = copies(bob).first?.message else { return }
+        guard let received = copies(bob).first?.message, let local else { return check("bob has the message", false) }
+        let lost = PendingSend(item: local, sentAfter: "", wasAttempted: true)
+        check("a retry would recognise the server's version", lost.match(in: [received], claimed: [])?.id == received.id)
+
         bob.didSee(received)
-        check("seeing it clears the count at once", bob.unread[dm] == nil)
+        check("an inactive window reads nothing", bob.unread[dm] == unreadBefore + 1)
+        bob.isWindowActive = true
+        check("becoming active reads what is on screen", bob.unread[dm] == nil)
         bob.flushReads()
         try? await Task.sleep(for: .seconds(1))
         let counts = try? await bob.client.unreadCounts()
         check("the server agrees", counts?[dm] == nil && bob.unread[dm] == nil)
 
+        // Bob looks at the channel but is scrolled up: his transcript does not report the message.
+        guard let hidden = try? await alice.client.send(html: "<p>selftest scrolled up</p>", to: dm) else { return check("alice can send", false) }
+        await wait("scrolled up: it counts and notifies") { bob.unread[dm] == 1 && bobNotifier.postedIDs.count == 2 }
+        bob.didSee(hidden)
+        check("scrolled down: it is read", bob.unread[dm] == nil)
+
+        // Bob is at the bottom: his transcript reports the message as soon as it is there.
+        guard let shown = try? await alice.client.send(html: "<p>selftest at the bottom</p>", to: dm) else { return check("alice can send", false) }
+        var flickered = false
+        await wait("at the bottom: it arrives") {
+            flickered = flickered || bob.unread[dm] != nil
+            return bob.items(in: dm).contains { $0.message.id == shown.id }
+        }
+        bob.didSee(shown)
+        let end = ContinuousClock.now + .seconds(1.5)
+        while ContinuousClock.now < end {
+            flickered = flickered || bob.unread[dm] != nil
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        check("at the bottom: no count, no notification", !flickered && bobNotifier.postedIDs.count == 2)
+
         bob.react(to: received, with: "🎉")
         await wait("a reaction reaches alice") { copies(alice).first?.message.reactions.first?.value == "🎉" }
 
         let mention = "<p><span class=\"mention\" data-type=\"userMention\" data-id=\"\(alice.me.id)\" data-label=\"Alice\">@Alice</span> selftest</p>"
+        guard let first = try? await bob.client.send(html: mention, to: room) else { return check("bob can mention", false) }
+        await wait("a mention elsewhere notifies alice once") { aliceNotifier.postedIDs == [first.id] && alice.mentions[room] == [first.id] }
+        await delete([first.id], as: bob)
+        await wait("deleting the message takes the mention back") { alice.mentions[room] == nil }
+
         _ = try? await bob.client.send(html: mention, to: room)
-        await wait("a mention elsewhere notifies alice once") { aliceNotifier.postedIDs.count == 1 && alice.mentions[room]?.count == 1 }
+        await wait("a second mention counts") { alice.mentions[room]?.count == 1 }
         alice.select(room)
         await wait("the channel loads") { alice.windows[room]?.isLoaded == true }
         if let newest = alice.windows[room]?.items.last?.message { alice.didSee(newest) }
@@ -379,7 +457,56 @@ enum SelfTest {
         await snapshot("main", MainView(session: alice), width: 900, height: 560, showsTitleBar: true)
         alice.stop()
         bob.stop()
-        try? await Task.sleep(for: .milliseconds(300))
+    }
+
+    /// A session that does not know the DM yet, as when someone writes to you for the first time.
+    private static func checkFirstMessage(_ alice: Session, _ bob: Session, dm: String) async {
+        let notifier = Notifier()
+        let session = Session(
+            credentials: bob.credentials, site: bob.site, me: bob.me, users: Array(bob.users.values),
+            channels: bob.channels.values.filter { $0.id != dm }, unread: [:], notifier: notifier
+        )
+        session.handle(.channelActivity(ChannelActivity(
+            channelID: dm, kind: .newMessage, senderID: alice.me.id, isDirectMessage: true, at: "2999-01-01 00:00:00", preview: "Hi"
+        )))
+        await wait("the first message of a new DM notifies") { notifier.postedIDs.count == 1 && session.channels[dm] != nil }
+        session.stop()
+    }
+
+    private static func checkLogin(_ login: Credentials) async {
+        let model = AppModel()
+        async let one: Void = model.connect(login)
+        async let two: Void = model.connect(login)
+        _ = await (one, two)
+        let first = model.session
+        check("two connects give one session", first?.isStopped == false)
+        await model.connect(login)
+        check("a new session stops the old one", first?.isStopped == true && model.session?.isStopped == false)
+        async let late: Void = model.connect(login)
+        await Task.yield()
+        model.logOut()
+        await late
+        check("logging out wins over a connect in flight", model.session == nil)
+        try? await model.logIn(login)
+        check("logging in again works", model.session?.isStopped == false)
+        model.logOut()
+    }
+
+    private static func delete(_ ids: [String], as session: Session) async {
+        guard !ids.isEmpty else { return }
+        let login = session.credentials
+        var request = URLRequest(url: login.siteURL.appending(path: "api/method/raven.api.raven_message.delete_messages"))
+        request.httpMethod = "POST"
+        request.setValue("token \(login.apiKey):\(login.apiSecret)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(["message_ids": ids])
+        let response = try? await URLSession.shared.data(for: request).1 as? HTTPURLResponse
+        check("test messages deleted", response?.statusCode == 200)
+    }
+
+    private static func deleteTestMessages(of session: Session, in channel: String) async {
+        let messages = (try? await session.client.messages(in: channel, limit: 100).messages) ?? []
+        await delete(messages.filter { $0.authorID == session.me.id && $0.html.contains("selftest") }.map(\.id), as: session)
     }
 }
 #endif

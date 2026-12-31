@@ -21,18 +21,20 @@ final class AppModel {
     @ObservationIgnored let notifier = Notifier()
     /// A clicked notification can start the app, before there is a session to show it in.
     @ObservationIgnored private var channelToOpen: String?
+    /// Goes up with every login and logout. An answer that belongs to an earlier one is dropped.
+    @ObservationIgnored private var generation = 0
 
     func start() {
         notifier.onOpenChannel = { [weak self] in self?.showChannel($0) }
         watchSystem()
+        let started = nextGeneration()
         Task {
             do {
-                if let credentials = TestMode.isOn ? TestMode.credentials : try await CredentialStore.load() {
-                    await connect(credentials)
-                } else {
-                    phase = .loggedOut(message: nil)
-                }
+                let credentials = TestMode.isOn ? TestMode.credentials : try await CredentialStore.load()
+                guard started == generation else { return }
+                if let credentials { await connect(credentials) } else { phase = .loggedOut(message: nil) }
             } catch {
+                guard started == generation else { return }
                 phase = .loggedOut(message: "macOS didn't allow access to your saved login. Please log in again.")
             }
         }
@@ -40,19 +42,25 @@ final class AppModel {
 
     /// Uses a saved login.
     func connect(_ credentials: Credentials) async {
+        let started = nextGeneration()
+        session?.stop()
         phase = .connecting
         do {
-            begin(try await Session.open(credentials, notifier: notifier))
-        } catch RavenError.notAuthorized {
-            phase = .loggedOut(message: "The site no longer accepts your key. Please log in again.")
+            let session = try await Session.open(credentials, notifier: notifier)
+            if started == generation { begin(session) }
         } catch {
-            phase = .failed(message: error.userText, credentials)
+            guard started == generation else { return }
+            phase = error as? RavenError == .notAuthorized
+                ? .loggedOut(message: "The site no longer accepts your key. Please log in again.")
+                : .failed(message: error.userText, credentials)
         }
     }
 
     /// Checks a new login and saves it. Throws text for the login form.
     func logIn(_ credentials: Credentials) async throws {
+        let started = nextGeneration()
         let session = try await Session.open(credentials, notifier: notifier)
+        guard started == generation else { return }
         begin(session)
         guard !TestMode.isOn else { return }
         do {
@@ -64,20 +72,30 @@ final class AppModel {
     }
 
     func logOut() {
+        let started = nextGeneration()
         session?.stop()
+        UserDefaults.standard.removeObject(forKey: Session.lastChannelKey)
         notifier.clearAll()
         URLCache.shared.removeAllCachedResponses()
         AvatarCache.clear()
+        TranscriptCache.clear()
         phase = .loggedOut(message: nil)
         guard !TestMode.isOn else { return }
         Task {
             do { try await CredentialStore.delete() } catch {
+                guard started == generation else { return }
                 phase = .loggedOut(message: "Your login is still in the Keychain. Remove the item \"Raven\" in Keychain Access.")
             }
         }
     }
 
+    private func nextGeneration() -> Int {
+        generation += 1
+        return generation
+    }
+
     private func begin(_ session: Session) {
+        self.session?.stop()
         phase = .ready(session)
         session.start()
         if let channelToOpen { session.open(channelToOpen) }
@@ -97,11 +115,11 @@ final class AppModel {
             }
         }
         Task {
-            var wasSatisfied = true
+            var last: NWPath?
             for await path in NWPathMonitor() {
-                let isSatisfied = path.status == .satisfied
-                if isSatisfied, !wasSatisfied { networkMayBeBack() }
-                wasSatisfied = isSatisfied
+                // Also a switch between Wi-Fi, cable and VPN: the socket may hang on an address that is gone.
+                if path.status == .satisfied, let last, path != last { networkMayBeBack() }
+                last = path
             }
         }
     }

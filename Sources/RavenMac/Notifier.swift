@@ -56,6 +56,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    func remove(id: String) { center?.removeDeliveredNotifications(withIdentifiers: [id]) }
+
     func clearAll() {
         postedIDs = []
         center?.removeAllDeliveredNotifications()

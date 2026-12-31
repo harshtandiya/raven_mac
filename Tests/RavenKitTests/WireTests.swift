@@ -183,7 +183,8 @@ struct WireSocketTests {
     @Test func otherEvents() {
         guard case .mentioned("c", "m") = event(#"42/chat.example.com,["raven_mention",{"channel_id":"c","user_id":"a","message_id":"m"}]"#)
         else { Issue.record("no mention"); return }
-        #expect(event(#"42/chat.example.com,["raven_mention",{"channel_id":"c","message_id":"m","removed":true}]"#) == nil)
+        guard case .mentionRemoved("m") = event(#"42/chat.example.com,["raven_mention",{"message_id":"m","removed":true}]"#)
+        else { Issue.record("no removed mention"); return }
         guard case .channelListChanged = event(#"42/chat.example.com,["channel_list_updated"]"#) else { Issue.record("no list change"); return }
         #expect(event(#"42/chat.example.com,["typing",{"channel_id":"c","message_id":"m"}]"#) == nil)
     }

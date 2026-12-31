@@ -24,10 +24,9 @@ struct ChannelWindow {
 
     mutating func beginLoad() -> UUID {
         let id = UUID()
-        if loadID == nil {
-            eventsDuringLoad = []
-            if idsBeforeGap.isEmpty { idsBeforeGap = Set(items.map(\.message.id)) }
-        }
+        if loadID == nil, idsBeforeGap.isEmpty { idsBeforeGap = Set(items.map(\.message.id)) }
+        // Events of a load that this one replaces are in `items` already, and older than the page to come.
+        eventsDuringLoad = []
         loadID = id
         error = nil
         return id
@@ -41,7 +40,7 @@ struct ChannelWindow {
     mutating func finishLoad(_ messages: [Message], hasOlder: Bool) {
         let fresh = messages.map(row)
         if isLoaded, let oldest = messages.first, overlaps(messages) {
-            items = items.filter { $0.message.createdAt < oldest.createdAt } + fresh
+            items = items.filter { $0.message.position < oldest.position } + fresh
         } else {
             items = fresh
             self.hasOlder = hasOlder
@@ -106,13 +105,18 @@ struct ChannelWindow {
 
     private mutating func insert(_ message: Message) {
         guard !items.contains(where: { $0.message.id == message.id }) else { return }
-        let index = items.lastIndex { $0.message.createdAt <= message.createdAt }.map { $0 + 1 } ?? 0
+        let index = items.lastIndex { $0.message.position < message.position }.map { $0 + 1 } ?? 0
         items.insert(row(message), at: index)
     }
 
     private func row(_ message: Message) -> TranscriptItem {
         TranscriptItem(message: message, id: rowIDs[message.id] ?? message.id)
     }
+}
+
+extension Message {
+    /// The server's order. Two messages can share a timestamp.
+    var position: (String, String) { (createdAt, id) }
 }
 
 /// A message on its way to the server.
@@ -127,14 +131,17 @@ struct PendingSend {
     /// `claimed` are messages that already belong to other sends.
     func match(in messages: [Message], claimed: Set<String>) -> Message? {
         guard wasAttempted else { return nil }
+        let text = Self.text(of: item.message)
         return messages.first {
-            $0.authorID == item.message.authorID && $0.createdAt > sentAfter && !claimed.contains($0.id)
-                && Self.squeezed($0.plainText) == Self.squeezed(item.message.plainText)
+            $0.authorID == item.message.authorID && $0.createdAt > sentAfter && !claimed.contains($0.id) && Self.text(of: $0) == text
         }
     }
 
-    /// The server turns HTML into text in its own way, so white space may differ.
-    private static func squeezed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+    /// Compares the HTML and not `plainText`, which the server derives in its own way:
+    /// it swaps backticks for a lookalike and drops the fences of code.
+    private static func text(of message: Message) -> String {
+        MessageHTML.plainText(MessageHTML.parse(message.html)).filter { !$0.isWhitespace }
+    }
 }
 
 struct SidebarSection: Identifiable {
@@ -165,13 +172,14 @@ enum ChatLogic {
         message.authorID != me && message.kind != .system
     }
 
-    static func addsUnread(_ activity: ChannelActivity, channel: Channel, me: String, isReading: Bool, readUpTo: String?) -> Bool {
+    /// The server counts unread only for members, so an open channel starts to count after the first visit.
+    static func addsUnread(_ activity: ChannelActivity, channel: Channel, me: String, readUpTo: String?) -> Bool {
         activity.kind == .newMessage && !activity.isThread && activity.senderID != me && channel.isMember
-            && !isReading && (activity.at ?? "~") > (readUpTo ?? "")
+            && (activity.at ?? "~") > (readUpTo ?? "")
     }
 
-    static func notifies(_ activity: ChannelActivity, channel: Channel, me: String, isReading: Bool) -> Bool {
-        activity.kind == .newMessage && channel.isDirectMessage && !channel.isMuted && activity.senderID != me && !isReading
+    static func notifies(_ activity: ChannelActivity, channel: Channel, me: String, readUpTo: String?) -> Bool {
+        channel.isDirectMessage && !channel.isMuted && addsUnread(activity, channel: channel, me: me, readUpTo: readUpTo)
     }
 
     /// Unread DMs plus unread mentions elsewhere. A mention inside a DM is already in the DM's count.

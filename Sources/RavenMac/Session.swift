@@ -57,9 +57,15 @@ final class Session {
     /// The main window is in front and has the user's attention.
     var isWindowActive = false {
         didSet {
-            guard oldValue, !isWindowActive else { return }
-            flushReads()
-            dividerCanMove = openID.map { unread[$0] == nil } ?? false
+            guard oldValue != isWindowActive else { return }
+            if isWindowActive {
+                // The transcript can notice the change before this session does.
+                if let visibleWhileInactive, visibleWhileInactive.channelID == openID { didSee(visibleWhileInactive) }
+                visibleWhileInactive = nil
+            } else {
+                flushReads()
+                dividerCanMove = openID.map { unread[$0] == nil } ?? false
+            }
         }
     }
 
@@ -68,12 +74,12 @@ final class Session {
     var selectedChannel: Channel? { selectedID.flatMap { channels[$0] } }
 
     @ObservationIgnored let client: RavenClient
-    @ObservationIgnored private let notifier: Notifier
+    @ObservationIgnored let notifier: Notifier
     @ObservationIgnored private var connection: RealtimeConnection?
     @ObservationIgnored private var connectionWork: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
     @ObservationIgnored private var timers: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var isStopped = false
+    @ObservationIgnored private(set) var isStopped = false
     /// Keeps App Nap from delaying messages while the window is closed.
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
 
@@ -83,6 +89,7 @@ final class Session {
     /// Furthest position the user has read, and the part of it the server does not know yet.
     @ObservationIgnored private var readUpTo: [String: String] = [:]
     @ObservationIgnored private var unsentReads: [String: String] = [:]
+    @ObservationIgnored private var visibleWhileInactive: Message?
     /// Goes up with every local change of `unread`, so a count fetched before the change is thrown away.
     @ObservationIgnored private var unreadRevision = 0
     @ObservationIgnored private var dividerCanMove = false
@@ -91,14 +98,14 @@ final class Session {
     @ObservationIgnored private var heldEchoes: [String: [Message]] = [:]
     /// Server messages that already belong to a local send.
     @ObservationIgnored private var claimedIDs: Set<String> = []
-    /// Threads the user takes part in. Marking any other thread as read would make the user join it.
-    @ObservationIgnored private var joinedThreads: Set<String> = []
     /// Ids that a refetch did not explain. Asking again for each event would flood the server.
     @ObservationIgnored private var unknownIDs: Set<String> = []
 
     private static let warmLimit = 10
     private static let pageLimit = 4
-    private static let lastChannelKey = "lastChannel"
+    /// How long the transcript gets to show a new message at the bottom before it counts as unread.
+    private static let timeToSee = Duration.seconds(1)
+    static let lastChannelKey = "lastChannel"
 
     init(
         credentials: Credentials, site: SiteInfo, me: User, users: [User], channels: [Channel],
@@ -143,7 +150,6 @@ final class Session {
         timers.values.forEach { $0.cancel() }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         tellConnection { await $0.stop() }
-        UserDefaults.standard.removeObject(forKey: Self.lastChannelKey)
     }
 
     // MARK: Names
@@ -213,8 +219,13 @@ final class Session {
             receive(message)
         case .messageEdited(let edit):
             windows[edit.channelID]?.apply(event)
-        case .messageDeleted(let channelID, _), .reactionsChanged(let channelID, _, _):
+        case .reactionsChanged(let channelID, _, _):
             windows[channelID]?.apply(event)
+        case .messageDeleted(let channelID, let messageID):
+            windows[channelID]?.apply(event)
+            forgetMention(messageID)
+        case .mentionRemoved(let messageID):
+            forgetMention(messageID)
         case .channelActivity(let activity):
             receive(activity)
         case .mentioned(let channelID, let messageID):
@@ -277,7 +288,8 @@ final class Session {
         unread[channelID] = count > 0 ? count : nil
     }
 
-    private func isReading(_ channelID: String) -> Bool { isWindowActive && openID == channelID }
+    /// In front of the user, who may still be scrolled up in the history.
+    private func isInFront(_ channelID: String) -> Bool { isWindowActive && openID == channelID }
 
     private func receive(_ activity: ChannelActivity) {
         let id = activity.channelID
@@ -285,8 +297,11 @@ final class Session {
         guard !activity.isThread else { return }
         guard var channel = channels[id] else {
             // This event also comes for private channels of other people, so ask only once per channel.
-            if unknownIDs.insert(id).inserted {
-                refetchChannels(after: .milliseconds(500))
+            // DMs go to their two people only. A new one must not lose its first message.
+            guard unknownIDs.insert(id).inserted || activity.isDirectMessage else { return }
+            Task {
+                await refreshChannels()
+                if channels[id] != nil { receive(activity) }
                 refetchUnread()
             }
             return
@@ -307,11 +322,26 @@ final class Session {
         if channels[id] != channel { channels[id] = channel }
 
         if activity.kind != .newMessage { return refetchUnread() }
-        let isReading = isReading(id)
-        if ChatLogic.addsUnread(activity, channel: channel, me: me.id, isReading: isReading, readUpTo: readUpTo[id]) {
-            setUnread((unread[id] ?? 0) + 1, for: id)
+        if isInFront(id) {
+            later("see \(id) \(activity.at ?? "")", after: Self.timeToSee) { self.countUnseen(activity, wasInFront: true) }
+        } else {
+            countUnseen(activity, wasInFront: false)
         }
-        if ChatLogic.notifies(activity, channel: channel, me: me.id, isReading: isReading) {
+    }
+
+    private func countUnseen(_ activity: ChannelActivity, wasInFront: Bool) {
+        let id = activity.channelID
+        guard let channel = channels[id],
+              ChatLogic.addsUnread(activity, channel: channel, me: me.id, readUpTo: readUpTo[id]) else { return }
+        let count = unread[id] ?? 0
+        if wasInFront {
+            // A count from the server may include the message by now, so do not simply add one.
+            let below = readUpTo[id].map { ChatLogic.unread(after: $0, in: windows[id]?.items ?? [], me: me.id) } ?? 0
+            setUnread(max(count, below, 1), for: id)
+        } else {
+            setUnread(count + 1, for: id)
+        }
+        if ChatLogic.notifies(activity, channel: channel, me: me.id, readUpTo: readUpTo[id]) {
             notifier.post(
                 id: "\(id) \(activity.at ?? UUID().uuidString)", channelID: id,
                 title: title(of: channel), body: activity.preview ?? "New message"
@@ -323,8 +353,12 @@ final class Session {
         if channels[channelID] == nil { await refreshChannels() }
         // A DM already notifies and counts by itself.
         guard !isStopped, channels[channelID]?.isDirectMessage != true else { return }
-        if channels[channelID] == nil { joinedThreads.insert(channelID) }
-        guard !isReading(channelID) else { return }
+        if isInFront(channelID) {
+            try? await Task.sleep(for: Self.timeToSee)
+            // Not there any more means deleted.
+            guard !isStopped, let item = windows[channelID]?.items.last(where: { $0.message.id == messageID }),
+                  item.message.createdAt > (readUpTo[channelID] ?? "") else { return }
+        }
         mentions[channelID, default: []].insert(messageID)
 
         let message = try? await client.messages(in: channelID).messages.first { $0.id == messageID }
@@ -336,6 +370,13 @@ final class Session {
             title: message.map { "\(name(of: $0.authorID)) in \(place)" } ?? "Mention in \(place)",
             body: message.map(\.plainText).flatMap { $0.isEmpty ? nil : $0 } ?? "You were mentioned."
         )
+    }
+
+    private func forgetMention(_ messageID: String) {
+        for id in mentions.keys where mentions[id]?.remove(messageID) != nil {
+            if mentions[id]?.isEmpty == true { mentions[id] = nil }
+        }
+        notifier.remove(id: messageID)
     }
 
     private func updateBadge() {
@@ -537,8 +578,13 @@ final class Session {
 
     // MARK: Reading
 
+    /// The only way a message gets read. The transcript calls it for the newest message on screen.
     func didSee(_ message: Message) {
         let id = message.channelID
+        guard isWindowActive else {
+            visibleWhileInactive = message
+            return
+        }
         guard let window = windows[id], message.createdAt > (readUpTo[id] ?? ""),
               window.items.contains(where: { $0.message.id == message.id }) else { return }
         readUpTo[id] = message.createdAt
@@ -547,10 +593,8 @@ final class Session {
             mentions[id] = nil
             notifier.clear(channelID: id)
         }
-        // Marking as read makes a person a member on the server, so leave channels alone that they only look at.
-        let isMember = channels[id]?.isMember ?? (joinedThreads.contains(id) || thread?.root?.authorID == me.id
-            || window.items.contains { $0.message.authorID == me.id })
-        guard isMember else { return }
+        // The server ignores this for a channel that the user has not joined, except for an open one: that makes them a member.
+        if let channel = channels[id], !channel.isMember, channel.kind != .open { return }
         unsentReads[id] = message.createdAt
         if timers["reads"] == nil { later("reads", after: .seconds(1)) { self.flushReads() } }
     }

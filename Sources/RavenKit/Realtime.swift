@@ -12,6 +12,8 @@ public enum RealtimeEvent: Sendable {
     case reactionsChanged(channelID: String, messageID: String, reactions: [Reaction])
     case channelActivity(ChannelActivity)
     case mentioned(channelID: String, messageID: String)
+    /// A message that mentioned the user was deleted. The server does not say in which channel.
+    case mentionRemoved(messageID: String)
     case channelListChanged
 }
 
@@ -135,7 +137,7 @@ public actor RealtimeConnection {
         // The socket may be fine, and a reconnect makes the app refetch. So ask it first.
         expect(answerWithin: Self.probeTimeout, on: socket)
         socket.sendPing { [weak self] error in
-            guard error == nil else { return }
+            guard error == nil else { return socket.cancel() }
             Task { await self?.probeAnswered(on: socket) }
         }
     }

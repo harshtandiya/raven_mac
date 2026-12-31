@@ -80,6 +80,11 @@ extension RealtimeEvent {
             self = .channelListChanged
             return
         }
+        if name == "raven_mention", let payload, payload.flag("removed") == true {
+            guard let messageID = payload.string("message_id") else { return nil }
+            self = .mentionRemoved(messageID: messageID)
+            return
+        }
         guard let payload, let channelID = payload.string("channel_id") else { return nil }
         if name == "raven:unread_channel_count_updated" {
             self = .channelActivity(ChannelActivity(payload, channelID: channelID))
@@ -99,7 +104,7 @@ extension RealtimeEvent {
         case "message_reacted":
             self = .reactionsChanged(
                 channelID: channelID, messageID: messageID, reactions: Reaction.list(payload.fields["reactions"]))
-        case "raven_mention" where payload.flag("removed") != true:
+        case "raven_mention":
             self = .mentioned(channelID: channelID, messageID: messageID)
         default:
             return nil

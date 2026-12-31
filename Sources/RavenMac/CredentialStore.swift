@@ -3,6 +3,7 @@ import RavenKit
 import Security
 
 /// The login in the user's file-based Keychain. The data protection Keychain needs a real signing identity.
+/// Calls run one after another in the order they are made, so an old delete cannot remove a new login.
 nonisolated enum CredentialStore {
     struct AccessDenied: Error {}
 
@@ -11,7 +12,7 @@ nonisolated enum CredentialStore {
     }
 
     /// Returns nil when there is no saved login. Can wait for a long time: after a rebuild macOS asks the user.
-    static func load() async throws -> Credentials? {
+    nonisolated(nonsending) static func load() async throws -> Credentials? {
         try await offMain {
             var result: CFTypeRef?
             let status = SecItemCopyMatching(query.merging([kSecReturnData: true]) { $1 } as CFDictionary, &result)
@@ -21,28 +22,29 @@ nonisolated enum CredentialStore {
         }
     }
 
-    static func save(_ credentials: Credentials) async throws {
+    nonisolated(nonsending) static func save(_ credentials: Credentials) async throws {
         let data = try JSONEncoder().encode(credentials)
         try await offMain {
-            var status = SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary)
-            if status == errSecItemNotFound {
-                status = SecItemAdd(query.merging([kSecValueData: data, kSecAttrLabel: "Raven"]) { $1 } as CFDictionary, nil)
-            }
+            // Not an update: an item of an earlier build refuses that when the user denied access to it.
+            SecItemDelete(query as CFDictionary)
+            let status = SecItemAdd(query.merging([kSecValueData: data, kSecAttrLabel: "Raven"]) { $1 } as CFDictionary, nil)
             guard status == errSecSuccess else { throw AccessDenied() }
         }
     }
 
-    static func delete() async throws {
+    nonisolated(nonsending) static func delete() async throws {
         try await offMain {
             let status = SecItemDelete(query as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { throw AccessDenied() }
         }
     }
 
+    private static let queue = DispatchQueue(label: "local.raven-mac.keychain", qos: .userInitiated)
+
     /// Security calls block on a system dialog, so they get a real thread and not one of Swift's few.
-    private static func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    private nonisolated(nonsending) static func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
+            queue.async { continuation.resume(with: Result { try work() }) }
         }
     }
 }
