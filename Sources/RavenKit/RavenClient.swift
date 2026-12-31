@@ -75,6 +75,22 @@ public struct RavenClient: Sendable {
         return Dictionary(counts) { first, _ in first }
     }
 
+    /// Channel or thread id to the unread messages that mention me. Only the latest 100.
+    public func unreadMentions() async throws -> [String: Set<String>] {
+        let rows = try rows(await http.get(
+            "raven.api.notifications.get_notifications",
+            [("notification_type", "mention"), ("unread_only", "true"), ("limit", "100")]))
+        return rows.reduce(into: [:]) { result, row in
+            guard let channelID = row.string("channel_id"), let messageID = row.string("message_id") else { return }
+            result[channelID, default: []].insert(messageID)
+        }
+    }
+
+    /// Reading a channel does not mark its mentions as read. Raven keeps the two apart.
+    public func markMentionsRead(_ messageIDs: Set<String>) async throws {
+        try await http.post("raven.api.notifications.mark_message_notifications_read", ["message_ids": messageIDs.sorted()])
+    }
+
     /// The latest page. Never moves the read marker; use `markRead`.
     public func messages(in channelID: String, limit: Int = 30) async throws -> MessagePage {
         try await page("get_messages", in: channelID, limit: limit, ("update_last_visit", "false"))

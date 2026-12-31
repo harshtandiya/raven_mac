@@ -130,6 +130,20 @@ struct ClientTests {
         #expect(body.string("text") == "<p>Hi</p>" && body.flag("is_reply") == true && body.string("linked_message") == "m0")
     }
 
+    @Test func unreadMentionsByChannel() async throws {
+        let client = client("mentions.test") { url in
+            .init(body: url.path().contains("mark_message") ? #"{"message": "ok"}"# : #"""
+            {"message": [{"channel_id": "a", "message_id": "1"}, {"channel_id": "b", "message_id": "2"},
+                         {"channel_id": "a", "message_id": "3"}, {"channel_id": null, "message_id": "4"}]}
+            """#)
+        }
+        #expect(try await client.unreadMentions() == ["a": ["1", "3"], "b": ["2"]])
+        try await client.markMentionsRead(["3", "1"])
+        let seen = StubProtocol.seen("mentions.test")
+        #expect(seen.map(\.method) == ["GET", "POST"])
+        #expect(seen.last?.body == #"{"message_ids":["1","3"]}"#)
+    }
+
     @Test func customReactionSendsItsName() async throws {
         let client = client("react.test") { _ in .init(body: #"{"message": "Ok"}"#) }
         try await client.toggleReaction(Reaction(value: "/files/p.gif", key: "parrot", isCustom: true, userIDs: []), on: "m")
