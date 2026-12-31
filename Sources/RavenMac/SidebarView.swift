@@ -55,14 +55,27 @@ struct SidebarRow: View {
         .badge(badge)
     }
 
+    /// Messages that wait for me: all of them in a DM, only mentions in a channel.
+    private var count: Int {
+        if channel.isDirectMessage { return isLoud ? unread : 0 }
+        return session.mentions[channel.id]?.count ?? 0
+    }
+
+    private var hasDraft: Bool {
+        channel.id != session.selectedID && session.drafts[channel.id]?.text.allSatisfy(\.isWhitespace) == false
+    }
+
     private var badge: Text? {
-        if isLoud { return Text(unread > 99 ? "99+" : String(unread)).monospacedDigit() }
+        if count > 0 { return Text(count > 99 ? "99+" : String(count)).monospacedDigit() }
+        if hasDraft { return Text(Image(systemName: "pencil")) }
         return channel.isMuted ? Text(Image(systemName: "bell.slash.fill")) : nil
     }
 
     private var accessibilityText: String {
         var parts = [session.title(of: channel)]
         if isLoud { parts.append("\(unread) unread") }
+        if count > 0, !channel.isDirectMessage { parts.append(count == 1 ? "1 mention" : "\(count) mentions") }
+        if hasDraft { parts.append("draft") }
         if channel.isMuted { parts.append("muted") }
         return parts.joined(separator: ", ")
     }
