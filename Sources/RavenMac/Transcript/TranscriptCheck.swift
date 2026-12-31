@@ -20,6 +20,9 @@ enum TranscriptCheck {
         await check.resizing()
         await check.callbacks()
         await check.pointer()
+        await check.hoverToolbar()
+        await check.jumpButton()
+        check.copying()
         await check.manyRows()
         await check.pictures()
         print(check.failures == 0 ? "ALL PASSED" : "\(check.failures) FAILED")
@@ -68,6 +71,7 @@ private final class Theater {
     let stage = Stage()
     let window: NSWindow
     var isKey = false
+    let menuStandIn = NSMenu()
 
     init(size: CGSize = CGSize(width: 720, height: 600), items: [TranscriptItem], unread: String? = nil, dark: Bool = false) {
         stage.items = items
@@ -80,7 +84,7 @@ private final class Theater {
         host.frame = CGRect(origin: .zero, size: size)
         window.contentView = host
         layout()
-        controller.isActive = { [unowned self] in isKey }
+        controller.isActive = { [weak self] in self?.isKey == true }
     }
 
     var controller: TranscriptController { table.delegate as! TranscriptController }
@@ -432,6 +436,126 @@ private final class Run {
         expect("menu", cell?.menu(for: click)?.items.map(\.title) ?? [], is: ["Copy Text", "Reply", "", "Open in Browser"])
     }
 
+    func hoverToolbar() async {
+        for width in [720.0, 300] {
+            let theater = Theater(size: CGSize(width: width, height: 600), items: Sample.many(40, sameAuthor: true))
+            theater.isKey = true
+            await theater.rest()
+            let controller = theater.controller, toolbar = controller.toolbar, scrollView = theater.table.enclosingScrollView!
+            var pointer: NSPoint?
+            controller.pointerLocation = { pointer }
+            func rowRect(_ index: Int) -> NSRect { theater.table.convert(theater.table.rect(ofRow: index), to: scrollView) }
+            func move(_ point: NSPoint) async {
+                pointer = point
+                controller.updateHover()
+                await theater.rest(2)
+            }
+            func hovered() -> String { controller.modelForChecks.hoveredID ?? "" }
+            let name = "toolbar at \(Int(width))"
+
+            let index = controller.rows.count - 3
+            await move(NSPoint(x: 100, y: rowRect(index).midY))
+            expect("\(name): shown", !toolbar.isHidden, is: true)
+            expect("\(name): middle on the row's top edge", toolbar.frame.midY - rowRect(index).minY)
+            expect("\(name): from the right edge", scrollView.contentView.frame.maxX - toolbar.frame.maxX, near: 16)
+            expect("\(name): inside the view \(toolbar.frame)", scrollView.bounds.contains(toolbar.frame), is: true)
+
+            let raised = NSPoint(x: toolbar.frame.midX, y: toolbar.frame.minY + 2)
+            expect("\(name): raised part is over the row above", rowRect(index - 1).contains(raised), is: true)
+            await move(raised)
+            expect("\(name): pointer on it keeps the row", hovered(), is: controller.rows[index].id)
+            let root = theater.window.contentView!
+            let hit = root.hitTest(scrollView.convert(raised, to: root.superview))
+            expect("\(name): a click there hits the toolbar", hit?.isDescendant(of: toolbar) == true, is: true)
+
+            await move(NSPoint(x: 20, y: raised.y))
+            expect("\(name): beside it, the row above", hovered(), is: controller.rows[index - 1].id)
+            expect("\(name): it moved there", toolbar.frame.midY - rowRect(index - 1).minY)
+
+            // Scrolling under a still pointer.
+            let still = NSPoint(x: 20, y: 300)
+            await move(still)
+            theater.scroll(by: -100)
+            await theater.rest(3)
+            let under = theater.table.row(at: theater.table.convert(still, from: scrollView))
+            expect("\(name): after scrolling, the row under the pointer", hovered(), is: controller.rows[under].id)
+            expect("\(name): after scrolling, on its edge", toolbar.frame.midY - rowRect(under).minY)
+
+            // The topmost row, cut by the top edge.
+            theater.scroll(by: -1200)
+            await theater.rest()
+            let top = theater.table.rows(in: theater.clip.bounds).location + 1
+            theater.scroll(by: theater.table.rect(ofRow: top).minY + 4 - theater.clip.bounds.minY)
+            await theater.rest()
+            await move(NSPoint(x: 20, y: rowRect(top).maxY - 3))
+            expect("\(name): topmost row, kept inside", toolbar.frame.minY)
+            expect("\(name): topmost row, shown for it", hovered(), is: controller.rows[top].id)
+
+            NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: theater.menuStandIn)
+            await move(NSPoint(x: 20, y: 500))
+            expect("\(name): stays while a menu is open", hovered(), is: controller.rows[top].id)
+            NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: theater.menuStandIn)
+            await theater.rest(2)
+            expect("\(name): follows again after it", hovered() != controller.rows[top].id, is: true)
+
+            pointer = nil
+            controller.updateHover()
+            expect("\(name): hidden without a pointer", toolbar.isHidden, is: true)
+        }
+    }
+
+    func jumpButton() async {
+        let items = Sample.many(90)
+        let theater = Theater(items: Array(items.prefix(80)))
+        await theater.rest(20)
+        let model = theater.controller.modelForChecks
+        expect("jump: off at the bottom", model.isFarFromNewest, is: false)
+        theater.scroll(by: -theater.clip.bounds.height * 1.4)
+        await theater.rest()
+        expect("jump: off 1.4 screens up", model.isFarFromNewest, is: false)
+        theater.scroll(by: -theater.clip.bounds.height * 0.2)
+        await theater.rest()
+        expect("jump: on 1.6 screens up", model.isFarFromNewest, is: true)
+        await theater.rest(20)
+        theater.picture(folder.appending(path: "jump-latest-light.png"))
+        theater.window.appearance = NSAppearance(named: .darkAqua)
+        await theater.rest()
+        theater.picture(folder.appending(path: "jump-latest-dark.png"))
+        theater.stage.items = items
+        await theater.rest(20)
+        theater.picture(folder.appending(path: "new-messages-dark.png"))
+        theater.scroll(by: 100_000)
+        await theater.rest()
+        expect("jump: off after scrolling down", model.isFarFromNewest, is: false)
+        theater.scroll(by: -2000)
+        await theater.rest()
+        model.jumpToNewest()
+        await theater.rest()
+        expect("jump: off after using it", model.isFarFromNewest, is: false)
+
+        for dark in [false, true] {
+            let narrow = Theater(size: CGSize(width: 300, height: 400), items: Sample.conversation(), dark: dark)
+            await narrow.rest(20)
+            narrow.controller.hover("message c11")
+            await narrow.rest()
+            expect("toolbar at 300, \(dark ? "dark" : "light") picture: shown", !narrow.controller.toolbar.isHidden, is: true)
+            narrow.picture(folder.appending(path: "toolbar-300-\(dark ? "dark" : "light").png"))
+        }
+    }
+
+    func copying() {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        func copied() -> String { pasteboard.string(forType: .string) ?? "" }
+        let message = Sample.item("x", "bob", "<p>One <strong>two</strong></p><ul><li><p>three</p></li></ul>", minute: 1).message
+        message.copyText(to: pasteboard)
+        expect("copy text", copied(), is: "One two\n- three")
+        let file = Sample.item("f", "bob", "", minute: 1, kind: .file) { $0.plainText = "a.pdf" }.message
+        expect("copy text: none for a file without caption", file.hasText, is: false)
+        file.copyText(to: pasteboard)
+        expect("copy text: then the pasteboard is left alone", copied(), is: "One two\n- three")
+    }
+
     /// A mouse wheel turn, or a trackpad gesture with its phases: may begin, began without a direction, changed, ended.
     private static func wheel(x: Int32, y: Int32, isGesture: Bool, at point: NSPoint, in window: NSWindow) -> [NSEvent] {
         let phases: [(phase: Int64, moves: Bool)] = isGesture ? [(128, false), (1, false), (2, true), (2, true), (4, false)] : [(0, true), (0, true)]
@@ -464,14 +588,22 @@ private final class Run {
         expect("1000 rows, prepend: visible row moved", theater.edges(of: anchor).bottom - before)
         let resize = clock.measure { theater.resize(CGSize(width: 640, height: 600)); theater.layout() }
         print("time: one resize step with 1050 rows: \(resize)")
+        // Hovered means a still pointer, so the toolbar is placed again on every step.
         for step in [CGFloat(-40), -180] {
-            var frames: [Duration] = []
-            for _ in 0..<200 {
-                frames.append(clock.measure { theater.scroll(by: step); theater.layout() })
-                try? await Task.sleep(for: .milliseconds(1))
+            for isHovered in [false, true] {
+                theater.controller.pointerLocation = { isHovered ? NSPoint(x: 100, y: 300) : nil }
+                theater.controller.modelForChecks.jumpToNewest()
+                theater.scroll(by: -8000)
+                await theater.rest()
+                var frames: [Duration] = []
+                for _ in 0..<200 {
+                    frames.append(clock.measure { theater.scroll(by: step); theater.layout() })
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+                frames.sort()
+                let name = "200 scroll steps of \(Int(-step)) pt\(isHovered ? ", hovered" : "")"
+                print("time: \(name): median \(frames[100]), 95% under \(frames[190]), slowest \(frames[199])")
             }
-            frames.sort()
-            print("time: 200 scroll steps of \(Int(-step)) pt: median \(frames[100]), 95% under \(frames[190]), slowest \(frames[199])")
         }
         print("heights corrected after drawing: \(theater.controller.corrections)")
     }
@@ -485,7 +617,7 @@ private final class Run {
                 let hovered = name != "conversation" ? nil : dark ? "message c5" : "message c3"
                 let row = theater.controller.rows.firstIndex { $0.id == hovered }
                 let height = row.map { theater.table.rect(ofRow: $0).height }
-                theater.controller.modelForChecks.hoveredID = hovered
+                theater.controller.hover(hovered)
                 await theater.rest()
                 if let row, let height { expect("hover, \(suffix): row height change", theater.table.rect(ofRow: row).height - height, within: 0) }
                 theater.picture(folder.appending(path: "\(name)-\(suffix).png"))

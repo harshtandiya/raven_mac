@@ -54,21 +54,30 @@ struct TranscriptView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if model.newCount > 0 {
-                    newMessagesButton
+                if showsJump {
+                    jumpButton
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
                 }
             }
-            .animation(.easeOut(duration: 0.16), value: model.newCount > 0)
+            .animation(.easeOut(duration: 0.16), value: showsJump)
             .sheet(item: $model.preview) { ImagePreview(item: $0, loadData: actions.loadData) }
     }
 
-    private var newMessagesButton: some View {
-        Button { model.jumpToNewest() } label: {
-            Label(model.newCount == 1 ? "1 new message" : "\(model.newCount) new messages", systemImage: "arrow.down")
-                .monospacedDigit()
+    private var showsJump: Bool { model.newCount > 0 || model.isFarFromNewest }
+
+    /// Quiet when the reader is only far up, prominent with a count when messages came in.
+    @ViewBuilder private var jumpButton: some View {
+        let count = model.newCount
+        let button = Button { model.jumpToNewest() } label: {
+            Label(
+                count == 0 ? "Jump to latest" : count == 1 ? "1 new message" : "\(count) new messages",
+                systemImage: "arrow.down"
+            )
+            .monospacedDigit()
         }
-        .buttonStyle(.borderedProminent)
+        Group {
+            if count > 0 { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
+        }
         .buttonBorderShape(.capsule)
         .controlSize(.large)
         // An inactive window draws the button see-through, over the messages.
@@ -96,6 +105,8 @@ final class TranscriptModel {
     /// Code blocks and spoilers the reader opened. Kept here because rows are rebuilt while scrolling.
     var opened: Set<String> = []
     var newCount = 0
+    /// More than one and a half screens above the newest message.
+    var isFarFromNewest = false
     var preview: Preview?
     @ObservationIgnored var jumpToNewest: () -> Void = {}
 

@@ -41,6 +41,15 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     private(set) var rows: [TranscriptRow] = []
     /// Tests replace this: their window is never on screen.
     var isActive: () -> Bool
+    /// In scroll view coordinates, nil when the pointer is elsewhere. Tests replace this too.
+    var pointerLocation: () -> NSPoint? = { nil }
+    /// Above the table, not inside a row, which would clip it and lose its clicks.
+    let toolbar: NSHostingView<HoverToolbar>
+    private var hoveredID: String?
+    /// The same for every message, and too slow to ask for on every scroll step.
+    private lazy var toolbarSize = toolbar.fittingSize
+    /// While a menu is open the hover stays, so the toolbar does not go from under it.
+    private var openMenu: NSMenu?
 
     private let model: TranscriptModel
     private var view: TranscriptView?
@@ -59,6 +68,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     /// How often a measured row had another height once on screen. The self-check reads it.
     private(set) var corrections = 0
     private var newCount = 0
+    private var isFar = false
     private var lastSeenAt = ""
     /// The oldest message when `loadOlder` was last called. Nil allows another call.
     private var olderRequestedAt: String?
@@ -70,8 +80,14 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     init(model: TranscriptModel) {
         self.model = model
         isActive = { false }
+        toolbar = NSHostingView(rootView: HoverToolbar(message: nil, model: model))
         super.init()
         isActive = { [weak self] in self?.scrollView.window?.isKeyWindow == true }
+        pointerLocation = { [weak self] in
+            guard let self, let window = scrollView.window, isActive(), scrollView.isPointerInside else { return nil }
+            let point = scrollView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            return scrollView.bounds.contains(point) ? point : nil
+        }
 
         let column = NSTableColumn(identifier: .init("row"))
         column.resizingMask = []
@@ -99,6 +115,9 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(top: Self.inset, left: 0, bottom: Self.inset, right: 0)
         scrollView.pointerMoved = { [weak self] in self?.updateHover() }
+        toolbar.safeAreaRegions = []
+        toolbar.isHidden = true
+        scrollView.addSubview(toolbar)
 
         clip.postsBoundsChangedNotifications = true
         clip.postsFrameChangedNotifications = true
@@ -106,6 +125,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         center.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: clip)
         center.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: clip)
         center.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(menuOpened), name: NSMenu.didBeginTrackingNotification, object: nil)
+        center.addObserver(self, selector: #selector(menuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
         model.jumpToNewest = { [weak self] in self?.jumpToNewest() }
     }
 
@@ -136,6 +157,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             lastSeenAt = ""
             hasUserScrolled = false
             setNewCount(0)
+            setFar(false)
+            hover(nil)
         } else if old?.isLoadingOlder == true, !new.isLoadingOlder {
             // It ended. If it brought nothing, the next scroll may try again.
             olderRequestedAt = nil
@@ -149,6 +172,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             settle()
         }
         if !isReset, !hasNewRows { afterMove() }
+        if rows.isEmpty { hover(nil) }
     }
 
     private func reset(to new: [TranscriptRow]) {
@@ -285,9 +309,13 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     /// `isOurs` is true when we did the scrolling. Then "at the bottom" is still what was asked for,
     /// and reading it back would only collect rounding.
     private func rememberPosition(isOurs: Bool = false) {
-        if isOurs, case .bottom = position { return setNewCount(0) }
+        if isOurs, case .bottom = position {
+            setFar(false)
+            return setNewCount(0)
+        }
         let visible = scrollView.contentView.bounds
         let distance = lowestOrigin - visible.minY
+        setFar(distance > viewportHeight * 1.5)
         guard distance > Self.followDistance else {
             position = .bottom(slack: max(0, distance))
             setNewCount(0)
@@ -468,20 +496,64 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         }
     }
 
+    private func setFar(_ far: Bool) {
+        guard far != isFar else { return }
+        isFar = far
+        DispatchQueue.main.async { [weak self] in
+            guard let self, model.isFarFromNewest != isFar else { return }
+            model.isFarFromNewest = isFar
+        }
+    }
+
     // MARK: Hover
 
     /// The table tracks the pointer, not the rows: rows that scroll under a still pointer get no events.
-    private func updateHover() {
-        guard let window = scrollView.window else { return }
+    func updateHover() {
+        // First, so that the toolbar is where the row is now.
+        placeToolbar()
+        guard openMenu == nil else { return }
         var id: String?
-        let point = scrollView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        if isActive(), scrollView.isPointerInside, scrollView.bounds.contains(point) {
+        if let point = pointerLocation() {
+            // The part of the toolbar above its row still belongs to that row.
+            if !toolbar.isHidden, toolbar.frame.contains(point) { return }
             let index = table.row(at: table.convert(point, from: scrollView))
             if rows.indices.contains(index), let kind = rows[index].item?.message.kind, kind != .system { id = rows[index].id }
         }
-        guard id != model.hoveredID else { return }
-        // Can run inside a SwiftUI update.
-        DispatchQueue.main.async { [model] in model.hoveredID = id }
+        hover(id)
+    }
+
+    func hover(_ id: String?) {
+        let changed = id != hoveredID
+        hoveredID = id
+        placeToolbar()
+        // Later, because this can run inside a SwiftUI update.
+        if changed { DispatchQueue.main.async { [weak self] in self?.model.hoveredID = self?.hoveredID } }
+    }
+
+    /// Straddles the top edge of the hovered row, and stays inside the view.
+    private func placeToolbar() {
+        guard let hoveredID, let index = indexes[hoveredID], index < table.numberOfRows,
+              let item = rows[index].item, item.state == .sent
+        else { return toolbar.isHidden = true }
+        let row = table.convert(table.rect(ofRow: index), to: scrollView)
+        guard row.intersects(scrollView.bounds) else { return toolbar.isHidden = true }
+        if toolbar.rootView.message != item.message { toolbar.rootView = HoverToolbar(message: item.message, model: model) }
+        let size = toolbarSize
+        let y = min(max(row.minY - size.height / 2, 0), scrollView.bounds.height - size.height)
+        let frame = NSRect(x: scrollView.contentView.frame.maxX - 16 - size.width, y: y.rounded(), width: size.width, height: size.height)
+        if toolbar.frame != frame { toolbar.frame = frame }
+        toolbar.isHidden = false
+    }
+
+    @objc private func menuOpened(_ notification: Notification) {
+        if openMenu == nil { openMenu = notification.object as? NSMenu }
+    }
+
+    @objc private func menuClosed(_ notification: Notification) {
+        guard notification.object as? NSMenu === openMenu else { return }
+        openMenu = nil
+        // Later: the chosen item has not run yet.
+        DispatchQueue.main.async { [weak self] in self?.updateHover() }
     }
 
     // MARK: Table
@@ -528,11 +600,9 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         if let responder = table.window?.firstResponder as? NSView, responder !== table, responder.isDescendant(of: table) {
             menu.addItem(NSMenuItem(title: "Copy Selection", action: #selector(NSText.copy(_:)), keyEquivalent: ""))
         }
-        menu.addItem(MenuAction.item("Copy Text", symbol: "doc.on.doc") {
-            let text = message.html.isEmpty ? message.plainText : MessageHTML.plainText(MessageHTML.parse(message.html))
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-        })
+        if message.hasText {
+            menu.addItem(MenuAction.item("Copy Text", symbol: "doc.on.doc") { message.copyText() })
+        }
         switch item.state {
         case .sending: break
         case .failed:

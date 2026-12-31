@@ -1,3 +1,4 @@
+import AppKit
 import RavenKit
 import SwiftUI
 
@@ -108,12 +109,10 @@ private struct MessageRow: View {
         .padding(.top, isFirst ? 9 : 2).padding(.bottom, 3)
         .frame(minHeight: 24, alignment: .top)
         .background { HoverHighlight(rowID: rowID, model: model) }
-        .overlay(alignment: .topTrailing) {
-            if item.state == .sent { HoverToolbar(rowID: rowID, message: message, model: model) }
-        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel(name))
         .accessibilityAction(named: "Reply") { if item.state == .sent { model.actions?.reply(message) } }
+        .accessibilityActions { if message.hasText { Button("Copy Text") { message.copyText() } } }
     }
 
     private func header(_ name: String, isBot: Bool) -> some View {
@@ -229,35 +228,70 @@ private struct GutterTime: View {
     }
 }
 
-private struct HoverToolbar: View {
-    let rowID: String
-    let message: Message
+/// One for the whole transcript. It lies over the table, so it can stand out of its row.
+struct HoverToolbar: View {
+    let message: Message?
     let model: TranscriptModel
 
     private static let quickReactions = ["👍", "❤️", "😂", "🎉", "👀"]
+    private static let moreReactions = [
+        "✅", "🙏", "🙌", "👏", "🔥", "💯", "🚀", "😄", "😊", "😍", "🤔", "😅", "😢", "😮", "👎", "💪", "➕", "⭐️",
+    ]
 
     var body: some View {
-        // No animation: it appears hundreds of times a day.
-        if model.hoveredID == rowID {
+        if let message {
             HStack(spacing: 0) {
                 ForEach(Self.quickReactions, id: \.self) { emoji in
                     button("React with \(emoji)", action: { model.actions?.react(message, emoji) }) { Text(emoji) }
                 }
                 Divider().frame(height: 14)
                 button("Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }
+                more(message)
             }
             .buttonStyle(.accessoryBar)
             .controlSize(.small)
             .padding(1)
-            .background(.regularMaterial, in: .capsule)
-            .padding(.trailing, 16)
+            // The default continuous curve leaves a stray tick at each end of the outline.
+            .background(.background, in: Capsule(style: .circular))
+            .overlay { Capsule(style: .circular).strokeBorder(.separator).allowsHitTesting(false) }
+            .fixedSize()
         }
+    }
+
+    private func more(_ message: Message) -> some View {
+        Menu {
+            // A submenu, not a palette: a menu always draws text items.
+            Menu("Add Reaction", systemImage: "face.smiling") {
+                ForEach(Self.moreReactions, id: \.self) { emoji in
+                    Button(emoji) { model.actions?.react(message, emoji) }
+                }
+            }
+            Button("Copy Text", systemImage: "doc.on.doc") { message.copyText() }.disabled(!message.hasText)
+            Button("Open in Browser", systemImage: "safari") { model.actions?.openInBrowser(message) }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .help("More")
+        .accessibilityLabel("More")
     }
 
     private func button(_ title: String, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
         Button(action: action, label: label)
             .help(title)
             .accessibilityLabel(title)
+    }
+}
+
+extension Message {
+    /// Without HTML, a file's plain text is only its name.
+    var hasText: Bool { !html.isEmpty || (kind != .image && kind != .file && !plainText.isEmpty) }
+
+    func copyText(to pasteboard: NSPasteboard = .general) {
+        guard hasText else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(html.isEmpty ? plainText : MessageHTML.plainText(MessageHTML.parse(html)), forType: .string)
     }
 }
 
