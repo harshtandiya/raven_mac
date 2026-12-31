@@ -16,25 +16,24 @@ struct LoginView: View {
     var body: some View {
         VStack(spacing: 20) {
             VStack(spacing: 6) {
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.system(size: 34))
-                    .foregroundStyle(.tint)
-                    .padding(.bottom, 6)
+                Image(nsImage: NSApplication.shared.applicationIconImage)
+                    .resizable()
+                    .frame(width: 64, height: 64)
+                    .accessibilityHidden(true)
                 Text("Log in to Raven").font(.title2.weight(.semibold))
                 Text("Use an API key from your Frappe site.").foregroundStyle(.secondary)
             }
-            VStack(alignment: .leading, spacing: 12) {
-                field("Site address") { TextField("chat.example.com", text: $site).textContentType(.URL) }
-                field("API key") { TextField("", text: $key) }
-                field("API secret") { SecureField("", text: $secret) }
+            Form {
+                TextField("Site address", text: $site, prompt: Text("chat.example.com")).textContentType(.URL)
+                TextField("API key", text: $key)
+                SecureField("API secret", text: $secret)
                 if isLocal {
                     DisclosureGroup("Local bench", isExpanded: $showsSocket) {
-                        field("Socket address") { TextField("http://localhost:9000", text: $socket) }
-                            .padding(.top, 6)
+                        TextField("Socket address", text: $socket, prompt: Text("http://localhost:9000"))
                     }
-                    .font(.callout)
                 }
             }
+            .formStyle(.columns)
             .textFieldStyle(.roundedBorder)
             .controlSize(.large)
             .disabled(isBusy)
@@ -70,13 +69,6 @@ struct LoginView: View {
     }
 
     private var isLocal: Bool { site.contains("localhost") || site.contains("127.0.0.1") }
-
-    private func field(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.callout).foregroundStyle(.secondary).accessibilityHidden(true)
-            content().accessibilityLabel(title)
-        }
-    }
 
     private func submit() {
         guard !isBusy else { return }

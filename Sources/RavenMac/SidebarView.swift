@@ -42,25 +42,22 @@ struct SidebarRow: View {
     private var isLoud: Bool { unread > 0 && !channel.isMuted }
 
     var body: some View {
-        HStack(spacing: 7) {
-            ChannelIcon(session: session, channel: channel)
+        Label {
             Text(session.title(of: channel))
                 .fontWeight(isLoud ? .semibold : .regular)
                 .lineLimit(1)
-            Spacer(minLength: 4)
-            if isLoud {
-                Text(unread > 99 ? "99+" : String(unread))
-                    .font(.caption.weight(.semibold).monospacedDigit())
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(.quaternary, in: .capsule)
-            } else if channel.isMuted {
-                Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(.secondary)
-            }
+        } icon: {
+            ChannelIcon(session: session, channel: channel)
         }
         .opacity(channel.isMuted ? 0.55 : 1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+        .badge(badge)
+    }
+
+    private var badge: Text? {
+        if isLoud { return Text(unread > 99 ? "99+" : String(unread)).monospacedDigit() }
+        return channel.isMuted ? Text(Image(systemName: "bell.slash.fill")) : nil
     }
 
     private var accessibilityText: String {

@@ -5,6 +5,7 @@ struct MainView: View {
     let session: Session
 
     var body: some View {
+        @Bindable var session = session
         NavigationSplitView {
             SidebarView(session: session).navigationSplitViewColumnWidth(min: 190, ideal: 230, max: 340)
         } detail: {
@@ -14,15 +15,7 @@ struct MainView: View {
                 .navigationSubtitle(subtitle)
                 .toolbar { toolbar }
         }
-        .overlay(alignment: .top) {
-            if session.isSwitcherShown {
-                ZStack(alignment: .top) {
-                    Color.black.opacity(0.08).contentShape(.rect).onTapGesture { session.isSwitcherShown = false }
-                    QuickSwitcher(session: session).padding(.top, 70)
-                }
-                .ignoresSafeArea()
-            }
-        }
+        .sheet(isPresented: $session.isSwitcherShown) { QuickSwitcher(session: session) }
     }
 
     @ViewBuilder private var detail: some View {
@@ -110,15 +103,11 @@ struct StatusBar: View {
     var body: some View {
         if let rejection = session.rejection {
             bar {
-                Image(systemName: "bolt.slash.fill")
-                Text("Live updates are off: \(rejection)").lineLimit(2)
+                Label("Live updates are off: \(rejection)", systemImage: "bolt.slash.fill").lineLimit(2)
                 Button("Try Again", action: session.retryConnection).controlSize(.small)
             }
         } else if let notice = session.notice {
-            bar {
-                Image(systemName: "exclamationmark.triangle.fill")
-                Text(notice).lineLimit(2)
-            }
+            bar { Label(notice, systemImage: "exclamationmark.triangle.fill").lineLimit(2) }
         } else if session.isOffline {
             bar {
                 ProgressView().controlSize(.mini)

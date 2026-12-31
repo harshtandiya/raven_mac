@@ -5,12 +5,13 @@ import SwiftUI
 struct ChatTextView: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
-    var fontSize: CGFloat = 14
-    var maxHeight: CGFloat = 180
     /// A change moves the keyboard focus here.
     var focus = 0
     /// Gets commands such as `insertNewline:`. Returns true when it handled the command.
     let onCommand: (Selector) -> Bool
+
+    private let fontSize: CGFloat = 14
+    private let maxHeight: CGFloat = 180
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ChatTextView
