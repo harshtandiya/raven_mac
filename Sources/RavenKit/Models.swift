@@ -1,0 +1,194 @@
+import Foundation
+
+/// How to reach a Raven site. The secret never goes into logs or error messages.
+public struct Credentials: Codable, Sendable, Equatable {
+    public var siteURL: URL
+    public var apiKey: String
+    public var apiSecret: String
+    /// Only for a local bench, where the socket server has its own port. `nil` means the site origin.
+    public var socketURL: URL?
+
+    public init(siteURL: URL, apiKey: String, apiSecret: String, socketURL: URL? = nil) {
+        self.siteURL = siteURL
+        self.apiKey = apiKey
+        self.apiSecret = apiSecret
+        self.socketURL = socketURL
+    }
+}
+
+/// From `raven.api.raven_mobile.get_client_id`, which needs no login.
+public struct SiteInfo: Sendable, Equatable {
+    /// The socket namespace. It can differ from the URL's host on custom domains.
+    public var siteName: String
+    /// Frappe sends dates without an offset, in this zone.
+    public var timeZone: TimeZone
+    public var ravenVersion: String?
+    public var frappeVersion: String?
+
+    public init(siteName: String, timeZone: TimeZone, ravenVersion: String? = nil, frappeVersion: String? = nil) {
+        self.siteName = siteName
+        self.timeZone = timeZone
+        self.ravenVersion = ravenVersion
+        self.frappeVersion = frappeVersion
+    }
+}
+
+public struct User: Identifiable, Sendable, Hashable {
+    public var id: String
+    public var fullName: String
+    /// Site-relative or absolute. Private files need the auth header: load with `RavenClient.data(at:)`.
+    public var imagePath: String?
+    public var isBot: Bool
+    public var isEnabled: Bool
+
+    public init(id: String, fullName: String, imagePath: String? = nil, isBot: Bool = false, isEnabled: Bool = true) {
+        self.id = id
+        self.fullName = fullName
+        self.imagePath = imagePath
+        self.isBot = isBot
+        self.isEnabled = isEnabled
+    }
+}
+
+public struct Channel: Identifiable, Sendable, Hashable {
+    public enum Kind: String, Sendable { case `public` = "Public", `private` = "Private", open = "Open" }
+
+    public var id: String
+    public var name: String
+    public var kind: Kind
+    public var workspace: String?
+    public var about: String?
+    public var isDirectMessage: Bool
+    /// The other person in a DM. In a note-to-self DM it is the current user.
+    public var peerID: String?
+    /// False for a public channel the user can read but has not joined.
+    public var isMember: Bool
+    public var isMuted: Bool
+    /// Raw server timestamp; compares correctly as a string.
+    public var lastMessageAt: String?
+    public var lastMessagePreview: String?
+
+    public init(
+        id: String, name: String, kind: Kind = .public, workspace: String? = nil, about: String? = nil,
+        isDirectMessage: Bool = false, peerID: String? = nil, isMember: Bool = true, isMuted: Bool = false,
+        lastMessageAt: String? = nil, lastMessagePreview: String? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.workspace = workspace
+        self.about = about
+        self.isDirectMessage = isDirectMessage
+        self.peerID = peerID
+        self.isMember = isMember
+        self.isMuted = isMuted
+        self.lastMessageAt = lastMessageAt
+        self.lastMessagePreview = lastMessagePreview
+    }
+}
+
+public struct Reaction: Sendable, Hashable, Identifiable {
+    /// The emoji, or an image path when `isCustom`.
+    public var value: String
+    /// The server's key: the emoji itself, or the custom emoji's name.
+    public var key: String
+    public var isCustom: Bool
+    public var userIDs: [String]
+    public var id: String { key }
+
+    public init(value: String, key: String, isCustom: Bool = false, userIDs: [String]) {
+        self.value = value
+        self.key = key
+        self.isCustom = isCustom
+        self.userIDs = userIDs
+    }
+}
+
+public struct Message: Identifiable, Sendable, Hashable {
+    public enum Kind: String, Sendable {
+        case text = "Text", image = "Image", file = "File", poll = "Poll", system = "System"
+        case voice = "Voice", location = "Location", contact = "Contact"
+        /// A type this app does not know yet. Shown as plain content with an "Open in browser" link.
+        case unknown
+    }
+
+    public struct Quote: Sendable, Hashable {
+        public var messageID: String
+        public var authorID: String
+        public var preview: String
+
+        public init(messageID: String, authorID: String, preview: String) {
+            self.messageID = messageID
+            self.authorID = authorID
+            self.preview = preview
+        }
+    }
+
+    public var id: String
+    public var channelID: String
+    /// The person or bot to show as the sender.
+    public var authorID: String
+    public var kind: Kind
+    /// Untrusted HTML from Raven's editor. Render only through `MessageHTML.parse`.
+    public var html: String
+    /// Plain text of the message. For files, the caption or the file name.
+    public var plainText: String
+    /// Raw server timestamp ("2026-12-31 19:13:05.123456"). Compares correctly as a string.
+    public var createdAt: String
+    public var filePath: String?
+    public var thumbnailPath: String?
+    public var imageWidth: Double?
+    public var imageHeight: Double?
+    public var reactions: [Reaction]
+    public var quote: Quote?
+    public var isEdited: Bool
+    public var isForwarded: Bool
+    /// True when a thread hangs off this message. The thread's channel id equals the message id.
+    public var isThread: Bool
+
+    public init(
+        id: String, channelID: String, authorID: String, kind: Kind = .text, html: String = "",
+        plainText: String = "", createdAt: String, filePath: String? = nil, thumbnailPath: String? = nil,
+        imageWidth: Double? = nil, imageHeight: Double? = nil, reactions: [Reaction] = [], quote: Quote? = nil,
+        isEdited: Bool = false, isForwarded: Bool = false, isThread: Bool = false
+    ) {
+        self.id = id
+        self.channelID = channelID
+        self.authorID = authorID
+        self.kind = kind
+        self.html = html
+        self.plainText = plainText
+        self.createdAt = createdAt
+        self.filePath = filePath
+        self.thumbnailPath = thumbnailPath
+        self.imageWidth = imageWidth
+        self.imageHeight = imageHeight
+        self.reactions = reactions
+        self.quote = quote
+        self.isEdited = isEdited
+        self.isForwarded = isForwarded
+        self.isThread = isThread
+    }
+}
+
+public struct MessagePage: Sendable {
+    /// Oldest first (the server sends newest first; the client reverses it).
+    public var messages: [Message]
+    public var hasOlder: Bool
+
+    public init(messages: [Message], hasOlder: Bool) {
+        self.messages = messages
+        self.hasOlder = hasOlder
+    }
+}
+
+public enum RavenError: Error, Sendable, Equatable {
+    /// 401/403 on login, or a revoked key.
+    case notAuthorized
+    /// The site answered but has no Raven app, or the user has no Raven User role.
+    case ravenUnavailable
+    case offline
+    /// Readable text from the server, already stripped of HTML.
+    case server(status: Int, message: String)
+    case badResponse
+}
