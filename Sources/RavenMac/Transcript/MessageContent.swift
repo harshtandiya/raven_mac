@@ -340,30 +340,29 @@ private struct CodeBlock: View {
         let canFold = lines.count > Self.unfoldedLimit
         let isOpen = model.opened.contains(key)
         let shown = lines.prefix(canFold && !isOpen ? Self.foldedLines : Self.maximumLines)
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal) {
-                Text(shown.map { $0.count > Self.maximumColumns ? $0.prefix(Self.maximumColumns) + "…" : $0 }.joined(separator: "\n"))
-                    .font(.system(size: 12, design: .monospaced))
-                    .lineSpacing(2)
-                    .textSelection(.enabled)
-                    .fixedSize()
-                    .padding(.horizontal, 12).padding(.vertical, 9)
-                    .padding(.trailing, 28)
-            }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            if canFold {
-                Divider()
-                Button(isOpen ? "Show less" : "Show all \(lines.count) lines") {
-                    if isOpen { model.opened.remove(key) } else { model.opened.insert(key) }
+        GroupBox {
+            VStack(alignment: .leading, spacing: 4) {
+                ScrollView(.horizontal) {
+                    Text(shown.map { $0.count > Self.maximumColumns ? $0.prefix(Self.maximumColumns) + "…" : $0 }.joined(separator: "\n"))
+                        .font(.system(size: 12, design: .monospaced))
+                        .lineSpacing(2)
+                        .textSelection(.enabled)
+                        .fixedSize()
+                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        .padding(.trailing, 30)
                 }
-                .buttonStyle(.link).font(.callout)
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                if canFold {
+                    Divider()
+                    Button(isOpen ? "Show less" : "Show all \(lines.count) lines") {
+                        if isOpen { model.opened.remove(key) } else { model.opened.insert(key) }
+                    }
+                    .buttonStyle(.link).font(.callout)
+                    .padding(.horizontal, 6).padding(.bottom, 2)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.4))
-        .clipShape(.rect(cornerRadius: 8, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.08)) }
         .overlay(alignment: .topTrailing) { copyButton }
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement(children: .contain)
@@ -371,22 +370,15 @@ private struct CodeBlock: View {
     }
 
     private var copyButton: some View {
-        Button {
+        Button(didCopy ? "Copied" : "Copy code", systemImage: didCopy ? "checkmark" : "square.on.square") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(code, forType: .string)
             didCopy = true
-        } label: {
-            Image(systemName: didCopy ? "checkmark" : "square.on.square")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(didCopy ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
-                .frame(width: 24, height: 22)
-                .background(.regularMaterial, in: .rect(cornerRadius: 5, style: .continuous))
-                .contentShape(.rect)
         }
-        .buttonStyle(PressButtonStyle())
+        .labelStyle(.iconOnly)
+        .controlSize(.small)
         .padding(5)
         .help("Copy code")
-        .accessibilityLabel(didCopy ? "Copied" : "Copy code")
         .task(id: didCopy) {
             guard didCopy else { return }
             try? await Task.sleep(for: .seconds(1.5))

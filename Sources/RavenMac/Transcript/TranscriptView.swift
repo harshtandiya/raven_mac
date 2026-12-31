@@ -66,14 +66,13 @@ struct TranscriptView: View {
     private var newMessagesButton: some View {
         Button { model.jumpToNewest() } label: {
             Label(model.newCount == 1 ? "1 new message" : "\(model.newCount) new messages", systemImage: "arrow.down")
-                .font(.callout.weight(.medium)).monospacedDigit()
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .foregroundStyle(.white)
-                .background(Color.accentColor, in: .capsule)
-                .contentShape(.capsule)
+                .monospacedDigit()
         }
-        .buttonStyle(PressButtonStyle())
-        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+        // An inactive window draws the button see-through, over the messages.
+        .background(.background, in: .capsule)
         .padding(.bottom, 12)
         .accessibilityHint("Jumps to the newest message")
     }
@@ -101,15 +100,4 @@ final class TranscriptModel {
     @ObservationIgnored var jumpToNewest: () -> Void = {}
 
     func name(of userID: String) -> String? { users[userID]?.fullName }
-}
-
-struct PressButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-    }
 }

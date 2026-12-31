@@ -239,39 +239,25 @@ private struct HoverToolbar: View {
     var body: some View {
         // No animation: it appears hundreds of times a day.
         if model.hoveredID == rowID {
-            HStack(spacing: 1) {
+            HStack(spacing: 0) {
                 ForEach(Self.quickReactions, id: \.self) { emoji in
                     button("React with \(emoji)", action: { model.actions?.react(message, emoji) }) { Text(emoji) }
                 }
-                Divider().frame(height: 14).padding(.horizontal, 2)
-                button("Reply", action: { model.actions?.reply(message) }) {
-                    Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
-                }
+                Divider().frame(height: 14)
+                button("Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }
             }
-            .font(.system(size: 12))
+            .buttonStyle(.accessoryBar)
+            .controlSize(.small)
             .padding(1)
-            .background(.regularMaterial, in: .rect(cornerRadius: 7, style: .continuous))
-            .background(Color(nsColor: .controlBackgroundColor), in: .rect(cornerRadius: 7, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(.primary.opacity(0.12)) }
+            .background(.regularMaterial, in: .capsule)
             .padding(.trailing, 16)
         }
     }
 
     private func button(_ title: String, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
-        Button(action: action) { label().frame(width: 25, height: 21).contentShape(.rect) }
-            .buttonStyle(HoverButtonStyle())
+        Button(action: action, label: label)
             .help(title)
             .accessibilityLabel(title)
-    }
-}
-
-private struct HoverButtonStyle: ButtonStyle {
-    @ViewState private var isHovered = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(.primary.opacity(configuration.isPressed ? 0.16 : isHovered ? 0.08 : 0), in: .rect(cornerRadius: 5))
-            .onHover { isHovered = $0 }
     }
 }
 
@@ -301,21 +287,21 @@ private struct FileCard: View {
 
     var body: some View {
         let name = message.safeFileName
-        HStack(spacing: 10) {
-            Image(systemName: "doc").font(.title3).foregroundStyle(.secondary).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(name)
-                Text(kind(of: name)).font(.caption).foregroundStyle(.secondary)
+        GroupBox {
+            HStack(spacing: 10) {
+                Image(systemName: "doc").font(.title3).foregroundStyle(.secondary).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(name)
+                    Text(kind(of: name)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                if let path = message.filePath, let load = model.actions?.loadData {
+                    SaveButton(path: path, name: name, loadData: load).controlSize(.small)
+                }
             }
-            Spacer(minLength: 12)
-            if let path = message.filePath, let load = model.actions?.loadData {
-                SaveButton(path: path, name: name, loadData: load).controlSize(.small)
-            }
+            .padding(4)
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
         .frame(maxWidth: 360)
-        .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 8, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.08)) }
     }
 
     private func kind(of name: String) -> String {
@@ -332,26 +318,22 @@ private struct ReactionChips: View {
         FlowLayout(spacing: 4) {
             ForEach(message.reactions) { reaction in
                 let isMine = reaction.userIDs.contains(model.currentUserID)
-                Button { model.actions?.react(message, reaction.value) } label: {
+                Toggle(isOn: Binding(get: { isMine }, set: { _ in model.actions?.react(message, reaction.value) })) {
                     HStack(spacing: 4) {
                         if reaction.isCustom {
                             CustomEmoji(path: reaction.value, name: reaction.key, model: model)
                         } else {
-                            Text(reaction.value).font(.system(size: 13))
+                            Text(reaction.value)
                         }
-                        Text("\(reaction.userIDs.count)").font(.caption.weight(.medium)).monospacedDigit()
-                            .foregroundStyle(isMine ? Color.accentColor : .secondary)
+                        Text("\(reaction.userIDs.count)").monospacedDigit()
                     }
-                    .padding(.horizontal, 7).frame(height: 22)
-                    .background(isMine ? Color.accentColor.opacity(0.15) : .primary.opacity(0.06), in: .capsule)
-                    .overlay { RoundedRectangle(cornerRadius: 11, style: .circular).strokeBorder(isMine ? Color.accentColor.opacity(0.5) : .clear) }
-                    .contentShape(.capsule)
                 }
-                .buttonStyle(PressButtonStyle())
+                .toggleStyle(.button)
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
                 .help(names(reaction))
                 .accessibilityLabel("\(reaction.key), \(reaction.userIDs.count)")
                 .accessibilityHint(isMine ? "Removes your reaction" : "Adds your reaction")
-                .accessibilityAddTraits(isMine ? .isSelected : [])
             }
         }
     }
@@ -373,7 +355,7 @@ private struct CustomEmoji: View {
     var body: some View {
         Group {
             if let image = loaded ?? ImageStore.cached(path, maxPixels: 48) {
-                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 16, height: 16)
+                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 14, height: 14)
             } else {
                 Text(":\(name):").font(.caption).lineLimit(1)
             }

@@ -482,8 +482,12 @@ private final class Run {
             for (name, items, size) in Sample.scenes() {
                 let theater = Theater(size: size, items: items, unread: name == "conversation" ? "c4" : nil, dark: dark)
                 await theater.rest(25)
-                if name == "conversation" { theater.controller.modelForChecks.hoveredID = dark ? "message c5" : "message c3" }
+                let hovered = name != "conversation" ? nil : dark ? "message c5" : "message c3"
+                let row = theater.controller.rows.firstIndex { $0.id == hovered }
+                let height = row.map { theater.table.rect(ofRow: $0).height }
+                theater.controller.modelForChecks.hoveredID = hovered
                 await theater.rest()
+                if let row, let height { expect("hover, \(suffix): row height change", theater.table.rect(ofRow: row).height - height, within: 0) }
                 theater.picture(folder.appending(path: "\(name)-\(suffix).png"))
             }
         }

@@ -120,7 +120,7 @@ struct RemoteImage: View {
             .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.1)) }
             .contentShape(.rect)
         }
-        .buttonStyle(PressButtonStyle())
+        .buttonStyle(.plain)
         .accessibilityLabel(hasFailed ? "Load image \(label) again" : "Open image \(label)")
         .task(id: attempt) {
             guard image == nil, let load = model.actions?.loadData else { return }
@@ -168,7 +168,7 @@ struct ImagePreview: View {
                 Text(item.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 Spacer()
                 SaveButton(path: item.path, name: item.name, loadData: loadData)
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(12)
         }
