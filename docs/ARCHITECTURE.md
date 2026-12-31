@@ -35,3 +35,4 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 - **Own Socket.IO client.** Raven needs one namespace and plain JSON events. The Swift library is old and pulls in Starscream.
 - **`NSTableView` for the transcript.** It keeps the scroll position when older pages load. `LazyVStack` guesses heights and jumps.
 - **Ad-hoc signing.** There is no certificate on this Mac. After a rebuild, macOS asks once before the app can read its Keychain item. Debug builds can take a login from the environment to avoid that.
+- **`@ViewState` instead of `@State`.** In the macOS 27 SDK `@State` is a macro whose plugin ships only with Xcode. `ViewState` in `App.swift` is an alias for the old property wrapper.

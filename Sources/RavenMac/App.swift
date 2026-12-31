@@ -2,8 +2,120 @@ import RavenKit
 import SwiftUI
 
 @main
-struct RavenMacApp: App {
-    var body: some Scene {
-        WindowGroup { Text("Raven").frame(width: 400, height: 300) }
+enum Main {
+    static func main() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["RAVEN_SELFTEST"] != nil { SelfTest.runAndExit() }
+        #endif
+        RavenMacApp.main()
     }
 }
+
+struct RavenMacApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+
+    var body: some Scene {
+        Window("Raven", id: "main") {
+            RootView(model: delegate.model)
+        }
+        .defaultSize(width: 1000, height: 680)
+        .defaultLaunchBehavior(.presented)
+        .commands { AppCommands(model: delegate.model) }
+
+        Settings { SettingsView(model: delegate.model) }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = AppModel()
+
+    func applicationDidFinishLaunching(_ notification: Notification) { model.start() }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { model.openMainWindow() }
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let count = model.session?.unsentCount, count > 0 else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "A message has not been sent yet." : "\(count) messages have not been sent yet."
+        alert.informativeText = "If you quit now, you lose the text."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+    }
+}
+
+struct AppCommands: Commands {
+    let model: AppModel
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {}
+        CommandGroup(replacing: .help) {}
+        SidebarCommands()
+        CommandMenu("Go") {
+            Group {
+                Button("Quick Switcher…") {
+                    model.openMainWindow()
+                    model.session?.isSwitcherShown.toggle()
+                }
+                .keyboardShortcut("k")
+                Divider()
+                Button("Previous Channel") { model.session?.selectNeighbor(-1) }
+                    .keyboardShortcut(.upArrow, modifiers: .option)
+                Button("Next Channel") { model.session?.selectNeighbor(1) }
+                    .keyboardShortcut(.downArrow, modifiers: .option)
+                Divider()
+                Button("Open in Browser") { model.session?.openInBrowser() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+            }
+            .disabled(model.session == nil)
+            Button("Back to Channel") { model.session?.closeThread() }
+                .keyboardShortcut("[")
+                .disabled(model.session?.thread == nil)
+        }
+    }
+}
+
+/// The main window.
+struct RootView: View {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.appearsActive) private var appearsActive
+
+    var body: some View {
+        content
+            .frame(minWidth: 640, minHeight: 420)
+            .onAppear { model.openMainWindow = { openWindow(id: "main") } }
+            .onChange(of: appearsActive && model.session != nil, initial: true) { model.session?.isWindowActive = appearsActive }
+            .onDisappear { model.session?.isWindowActive = false }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch model.phase {
+        case .connecting:
+            ProgressView("Connecting…").controlSize(.small)
+        case .loggedOut(let message):
+            LoginView(message: message, logIn: model.logIn)
+        case .failed(let message, let credentials):
+            ContentUnavailableView {
+                Label("Can't Connect", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Try Again") { Task { await model.connect(credentials) } }
+                    .buttonStyle(.borderedProminent)
+                Button("Log Out") { model.logOut() }
+            }
+        case .ready(let session):
+            MainView(session: session)
+        }
+    }
+}
+
+/// `@State` for view files. In the macOS 27 SDK `@State` is a macro whose plugin comes only with Xcode;
+/// this name reaches the property wrapper, which the Command Line Tools can build.
+typealias ViewState = SwiftUI.State

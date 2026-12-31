@@ -1,0 +1,230 @@
+import Foundation
+import RavenKit
+
+/// The loaded history of one channel. Pure value: no network, no clock.
+struct ChannelWindow {
+    /// Confirmed messages, oldest first. Local sends live in `Session.outbox`.
+    private(set) var items: [TranscriptItem] = []
+    private(set) var hasOlder = false
+    private(set) var isLoaded = false
+    var isLoadingOlder = false
+    var error: String?
+
+    /// The running load of the latest page. A newer load takes over from an older one.
+    private(set) var loadID: UUID?
+    /// Events that came in during a load. The page may be older than them, so they are applied again on top.
+    private var eventsDuringLoad: [RealtimeEvent] = []
+    /// Message ids known before the gap. Live messages that arrive after a reconnect do not count:
+    /// they would look like an overlap and hide the gap.
+    private(set) var idsBeforeGap: Set<String> = []
+    /// Row ids of messages that began as local sends, by message id.
+    private var rowIDs: [String: String] = [:]
+
+    var newestAt: String { items.last?.message.createdAt ?? "" }
+
+    mutating func beginLoad() -> UUID {
+        let id = UUID()
+        if loadID == nil {
+            eventsDuringLoad = []
+            if idsBeforeGap.isEmpty { idsBeforeGap = Set(items.map(\.message.id)) }
+        }
+        loadID = id
+        error = nil
+        return id
+    }
+
+    /// True when a refresh has fetched far enough back, or when this is the first load.
+    func overlaps(_ fetched: [Message]) -> Bool {
+        !isLoaded || fetched.contains { idsBeforeGap.contains($0.id) }
+    }
+
+    mutating func finishLoad(_ messages: [Message], hasOlder: Bool) {
+        let fresh = messages.map(row)
+        if isLoaded, let oldest = messages.first, overlaps(messages) {
+            items = items.filter { $0.message.createdAt < oldest.createdAt } + fresh
+        } else {
+            items = fresh
+            self.hasOlder = hasOlder
+        }
+        isLoaded = true
+        loadID = nil
+        idsBeforeGap = []
+        for event in eventsDuringLoad { patch(event) }
+        eventsDuringLoad = []
+    }
+
+    mutating func failLoad(_ text: String) {
+        loadID = nil
+        if !isLoaded { error = text }
+    }
+
+    /// Ignores the page when the window moved on while it was loading.
+    mutating func prepend(_ page: MessagePage, before anchorID: String) {
+        guard items.first?.message.id == anchorID else { return }
+        let known = Set(items.map(\.message.id))
+        items = page.messages.filter { !known.contains($0.id) }.map(row) + items
+        hasOlder = page.hasOlder && !page.messages.isEmpty
+    }
+
+    mutating func apply(_ event: RealtimeEvent) {
+        if loadID != nil { eventsDuringLoad.append(event) }
+        patch(event)
+    }
+
+    private mutating func patch(_ event: RealtimeEvent) {
+        switch event {
+        case .messageCreated(let message):
+            insert(message)
+        case .messageEdited(let edit):
+            update(edit.messageID) {
+                $0.html = edit.html
+                $0.plainText = edit.plainText
+                $0.isEdited = edit.isEdited
+                $0.isThread = edit.isThread
+                $0.reactions = edit.reactions
+            }
+        case .messageDeleted(_, let messageID):
+            items.removeAll { $0.message.id == messageID }
+        case .reactionsChanged(_, let messageID, let reactions):
+            update(messageID) { $0.reactions = reactions }
+        default:
+            break
+        }
+    }
+
+    private mutating func update(_ messageID: String, _ change: (inout Message) -> Void) {
+        guard let index = items.lastIndex(where: { $0.message.id == messageID }) else { return }
+        change(&items[index].message)
+    }
+
+    /// Adds the answer to a local send. The row keeps the id of that send.
+    mutating func confirm(_ message: Message, rowID: String) {
+        rowIDs[message.id] = rowID
+        if let index = items.lastIndex(where: { $0.message.id == message.id }) { items[index].id = rowID }
+        apply(.messageCreated(message))
+    }
+
+    private mutating func insert(_ message: Message) {
+        guard !items.contains(where: { $0.message.id == message.id }) else { return }
+        let index = items.lastIndex { $0.message.createdAt <= message.createdAt }.map { $0 + 1 } ?? 0
+        items.insert(row(message), at: index)
+    }
+
+    private func row(_ message: Message) -> TranscriptItem {
+        TranscriptItem(message: message, id: rowIDs[message.id] ?? message.id)
+    }
+}
+
+/// A message on its way to the server.
+struct PendingSend {
+    var item: TranscriptItem
+    /// Newest server timestamp in the channel when the user pressed Return.
+    /// A server value, so a wrong clock on this Mac does not matter.
+    var sentAfter: String
+    var wasAttempted = false
+
+    /// Finds this send among server messages, for when the answer to it got lost.
+    /// `claimed` are messages that already belong to other sends.
+    func match(in messages: [Message], claimed: Set<String>) -> Message? {
+        guard wasAttempted else { return nil }
+        return messages.first {
+            $0.authorID == item.message.authorID && $0.createdAt > sentAfter && !claimed.contains($0.id)
+                && Self.squeezed($0.plainText) == Self.squeezed(item.message.plainText)
+        }
+    }
+
+    /// The server turns HTML into text in its own way, so white space may differ.
+    private static func squeezed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+}
+
+struct SidebarSection: Identifiable {
+    enum Kind: Hashable { case workspace(String), directMessages, notJoined }
+    var kind: Kind
+    var title: String
+    var channels: [Channel]
+    var id: Kind { kind }
+}
+
+enum ChatLogic {
+    /// Row id for the "New" divider: the `count`-th message from the end that is not mine.
+    static func firstUnread(in items: [TranscriptItem], count: Int, me: String) -> String? {
+        var left = count
+        var candidate: String?
+        for item in items.reversed() where left > 0 && countsAsUnread(item.message, me: me) {
+            candidate = item.id
+            left -= 1
+        }
+        return candidate
+    }
+
+    static func unread(after createdAt: String, in items: [TranscriptItem], me: String) -> Int {
+        items.count { $0.message.createdAt > createdAt && countsAsUnread($0.message, me: me) }
+    }
+
+    private static func countsAsUnread(_ message: Message, me: String) -> Bool {
+        message.authorID != me && message.kind != .system
+    }
+
+    static func addsUnread(_ activity: ChannelActivity, channel: Channel, me: String, isReading: Bool, readUpTo: String?) -> Bool {
+        activity.kind == .newMessage && !activity.isThread && activity.senderID != me && channel.isMember
+            && !isReading && (activity.at ?? "~") > (readUpTo ?? "")
+    }
+
+    static func notifies(_ activity: ChannelActivity, channel: Channel, me: String, isReading: Bool) -> Bool {
+        activity.kind == .newMessage && channel.isDirectMessage && !channel.isMuted && activity.senderID != me && !isReading
+    }
+
+    /// Unread DMs plus unread mentions elsewhere. A mention inside a DM is already in the DM's count.
+    static func badge(unread: [String: Int], mentions: [String: Set<String>], channels: [String: Channel]) -> Int {
+        let direct = unread.filter { channels[$0.key].map { $0.isDirectMessage && !$0.isMuted } ?? false }
+        let elsewhere = mentions.filter { channels[$0.key]?.isDirectMessage != true }
+        return direct.values.reduce(0, +) + elsewhere.values.reduce(0) { $0 + $1.count }
+    }
+
+    /// Channels by name, DMs by latest message, channels the user has not joined last.
+    static func sections(_ channels: [Channel], name: (Channel) -> String) -> [SidebarSection] {
+        func byName(_ list: [Channel]) -> [Channel] {
+            list.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+        }
+        let direct = channels.filter(\.isDirectMessage).sorted {
+            ($0.lastMessageAt ?? "", $1.id) > ($1.lastMessageAt ?? "", $0.id)
+        }
+        let rooms = channels.filter { !$0.isDirectMessage }
+        let joined = Dictionary(grouping: rooms.filter { $0.isMember || $0.kind == .open }) { $0.workspace ?? "" }
+        let workspaces = joined.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        var result = workspaces.map { workspace in
+            SidebarSection(
+                kind: .workspace(workspace),
+                title: workspaces.count > 1 && !workspace.isEmpty ? workspace : "Channels",
+                channels: byName(joined[workspace]!)
+            )
+        }
+        result.append(SidebarSection(kind: .directMessages, title: "Direct Messages", channels: direct))
+        result.append(SidebarSection(kind: .notJoined, title: "Not Joined", channels: byName(rooms.filter { !$0.isMember && $0.kind != .open })))
+        return result.filter { !$0.channels.isEmpty }
+    }
+
+    /// Quick switcher order: name starts with the query, then every typed word starts a word in the name,
+    /// then plain substring. Ties go to unread, then to recent channels.
+    static func rank(_ query: String, _ channels: [Channel], unread: [String: Int], name: (Channel) -> String) -> [Channel] {
+        func fold(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+        func words(_ text: String) -> [Substring] { text.split { !$0.isLetter && !$0.isNumber } }
+
+        let query = fold(query.trimmingCharacters(in: CharacterSet(charactersIn: "#@").union(.whitespacesAndNewlines)))
+        let queryWords = words(query)
+        let scored: [(channel: Channel, score: Int)] = channels.compactMap { channel in
+            let name = fold(name(channel))
+            if name.hasPrefix(query) { return (channel, 0) }
+            let nameWords = words(name)
+            let everyWordFits = queryWords.allSatisfy { part in nameWords.contains { $0.hasPrefix(part) } }
+            if !queryWords.isEmpty, everyWordFits { return (channel, 1) }
+            return name.contains(query) ? (channel, 2) : nil
+        }
+        return scored.sorted { a, b in
+            if a.score != b.score { return a.score < b.score }
+            let (aUnread, bUnread) = (unread[a.channel.id] != nil, unread[b.channel.id] != nil)
+            if aUnread != bUnread { return aUnread }
+            return (a.channel.lastMessageAt ?? "", a.channel.id) > (b.channel.lastMessageAt ?? "", b.channel.id)
+        }.map(\.channel)
+    }
+}
