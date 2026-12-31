@@ -5,6 +5,7 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 ## Rules
 
 - No third-party packages. Foundation, SwiftUI, AppKit, Network, Security, UserNotifications only.
+- **Apple UI components only**, unless the owner says otherwise. Use the standard SwiftUI or AppKit control with a built-in style. No custom `ButtonStyle`, and no hand-drawn copy of a control that Apple ships. Draw by hand only what has no Apple equivalent, such as avatars and message layout, and use system colors, fonts and materials for it.
 - The app runs in the App Sandbox: network client and user-selected files, nothing else.
 - Build and test only through `scripts/`. All caches stay in `.build/`, nothing is installed on the Mac.
 - `RavenKit` has no UI and no main-actor default. `RavenMac` is main-actor by default.
