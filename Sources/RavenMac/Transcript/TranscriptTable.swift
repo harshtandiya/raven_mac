@@ -1,0 +1,704 @@
+import AppKit
+import RavenKit
+import SwiftUI
+
+struct TranscriptTable: NSViewRepresentable {
+    let view: TranscriptView
+    let model: TranscriptModel
+
+    func makeCoordinator() -> TranscriptController { TranscriptController(model: model) }
+    func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
+    func updateNSView(_ scrollView: NSScrollView, context: Context) { context.coordinator.update(view) }
+    static func dismantleNSView(_ scrollView: NSScrollView, coordinator: TranscriptController) { coordinator.stop() }
+}
+
+/// Runs the table and owns the scroll position.
+///
+/// The table never measures rows itself. Rows near the viewport have exact heights before they can be seen.
+/// The others start as estimates and get exact in short slices when the app is idle. `position` says what the
+/// reader looks at, and every change ends with `settle()`, which puts exactly that back in place.
+final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    private struct Height {
+        var value: CGFloat
+        var isExact: Bool
+    }
+
+    private struct Anchor {
+        var id: String
+        /// From the top edge of the viewport to the top of the row.
+        var offset: CGFloat
+        var height: CGFloat
+    }
+
+    private enum Position {
+        /// Follows new messages. `slack` is how far above the very end the reader is, at most a few points.
+        case bottom(slack: CGFloat)
+        case rows([Anchor])
+    }
+
+    let scrollView = TranscriptScrollView()
+    let table = TranscriptNSTableView()
+    private(set) var rows: [TranscriptRow] = []
+    /// Tests replace this: their window is never on screen.
+    var isActive: () -> Bool
+
+    private let model: TranscriptModel
+    private var view: TranscriptView?
+    private var indexes: [String: Int] = [:]
+    private var heights: [String: Height] = [:]
+    private var width: CGFloat = 0
+    private var viewportHeight: CGFloat = 0
+    private var position = Position.bottom(slack: 0)
+    private var hasUserScrolled = false
+    private var isUpdating = false
+    private var hasResizedDuringUpdate = false
+    private var reported: [String: CGFloat] = [:]
+    private var idleTask: Task<Void, Never>?
+    private lazy var sizer = NSHostingController(rootView: RowRoot(row: nil, model: model, report: nil))
+
+    /// How often a measured row had another height once on screen. The self-check reads it.
+    private(set) var corrections = 0
+    private var newCount = 0
+    private var lastSeenAt = ""
+    /// The oldest message when `loadOlder` was last called. Nil allows another call.
+    private var olderRequestedAt: String?
+
+    /// Space above the first row and below the last. The same on both sides: AppKit mixes them up while it lays out.
+    private static let inset: CGFloat = 10
+    private static let followDistance: CGFloat = 24
+
+    init(model: TranscriptModel) {
+        self.model = model
+        isActive = { false }
+        super.init()
+        isActive = { [weak self] in self?.scrollView.window?.isKeyWindow == true }
+
+        let column = NSTableColumn(identifier: .init("row"))
+        column.resizingMask = []
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
+        table.intercellSpacing = .zero
+        table.usesAutomaticRowHeights = false
+        table.columnAutoresizingStyle = .noColumnAutoresizing
+        table.allowsColumnSelection = false
+        table.dataSource = self
+        table.delegate = self
+        table.setAccessibilityLabel("Messages")
+
+        let clip = TranscriptClipView()
+        clip.lowestOrigin = { [weak self] in self?.lowestOrigin ?? 0 }
+        clip.drawsBackground = false
+        scrollView.contentView = clip
+        scrollView.documentView = table
+        scrollView.drawsBackground = false
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.automaticallyAdjustsContentInsets = false
+        scrollView.contentInsets = NSEdgeInsets(top: Self.inset, left: 0, bottom: Self.inset, right: 0)
+        scrollView.pointerMoved = { [weak self] in self?.updateHover() }
+
+        clip.postsBoundsChangedNotifications = true
+        clip.postsFrameChangedNotifications = true
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: clip)
+        center.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: clip)
+        center.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
+        model.jumpToNewest = { [weak self] in self?.jumpToNewest() }
+    }
+
+    #if DEBUG
+    var modelForChecks: TranscriptModel { model }
+    var isMeasuring: Bool { idleTask != nil }
+    #endif
+
+    func stop() {
+        idleTask?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    // MARK: Updates
+
+    func update(_ new: TranscriptView) {
+        let old = view
+        view = new
+        model.actions = new.actions
+        var needsMeasuring = false
+        if model.users != new.users { model.users = new.users; needsMeasuring = true }
+        if model.channelNames != new.channelNames { model.channelNames = new.channelNames; needsMeasuring = true }
+        if model.currentUserID != new.currentUserID { model.currentUserID = new.currentUserID; needsMeasuring = true }
+
+        let isReset = old?.channelID != new.channelID
+        if isReset {
+            olderRequestedAt = nil
+            lastSeenAt = ""
+            hasUserScrolled = false
+            setNewCount(0)
+        } else if old?.isLoadingOlder == true, !new.isLoadingOlder {
+            // It ended. If it brought nothing, the next scroll may try again.
+            olderRequestedAt = nil
+        }
+        if needsMeasuring { forgetHeights() }
+        let hasNewRows = isReset || old?.items != new.items || old?.firstUnreadID != new.firstUnreadID || old?.timeZone != new.timeZone
+        if hasNewRows {
+            let rows = TranscriptRow.rows(for: new.items, in: new.timeZone, firstUnreadID: new.firstUnreadID)
+            if isReset { reset(to: rows) } else { apply(rows) }
+        } else if needsMeasuring {
+            settle()
+        }
+        if !isReset, !hasNewRows { afterMove() }
+    }
+
+    private func reset(to new: [TranscriptRow]) {
+        heights = [:]
+        reported = [:]
+        setRows(new)
+        updating {
+            table.reloadData()
+            noteAllHeights()
+        }
+        openAtStart()
+        settle()
+    }
+
+    private func openAtStart() {
+        if indexes["unread"] != nil {
+            position = .rows([Anchor(id: "unread", offset: Self.inset, height: -1)])
+        } else {
+            position = .bottom(slack: 0)
+        }
+    }
+
+    private func apply(_ new: [TranscriptRow]) {
+        let old = rows, oldIndexes = indexes
+        let changes = new.map(\.id).difference(from: old.map(\.id))
+        var removed = IndexSet(), inserted = IndexSet()
+        for change in changes {
+            switch change {
+            case .remove(let offset, _, _): removed.insert(offset)
+            case .insert(let offset, _, _): inserted.insert(offset)
+            }
+        }
+        setRows(new)
+        updating {
+            if !changes.isEmpty {
+                table.beginUpdates()
+                table.removeRows(at: removed)
+                table.insertRows(at: inserted)
+                table.endUpdates()
+                noteAllHeights()
+            }
+            for (index, row) in new.enumerated() {
+                guard let oldIndex = oldIndexes[row.id], old[oldIndex] != row, !inserted.contains(index) else { continue }
+                heights[row.id]?.isExact = false
+                cell(at: index)?.show(row)
+            }
+            for index in removed where indexes[old[index].id] == nil { heights[old[index].id] = nil }
+        }
+
+        let lastOld = old.last(where: { $0.item != nil }).flatMap { indexes[$0.id] } ?? -1
+        let arrived = inserted.filter { $0 > lastOld }.compactMap { new[$0].item }
+        let isOwnSend = arrived.contains {
+            $0.message.authorID == model.currentUserID && ($0.state != .sent || $0.id != $0.message.id)
+        }
+        if isOwnSend {
+            position = .bottom(slack: 0)
+        } else if case .bottom = position {
+            if !arrived.isEmpty { position = .bottom(slack: 0) }
+        } else {
+            setNewCount(newCount + arrived.count { $0.message.authorID != model.currentUserID })
+        }
+        // The unread position can come a moment after the messages.
+        if !hasUserScrolled, arrived.isEmpty, oldIndexes["unread"] == nil, indexes["unread"] != nil { openAtStart() }
+        settle(prefersUnchangedRows: !inserted.isEmpty || !removed.isEmpty)
+    }
+
+    private func setRows(_ new: [TranscriptRow]) {
+        rows = new
+        indexes = Dictionary(uniqueKeysWithValues: new.enumerated().map { ($1.id, $0) })
+    }
+
+    private func jumpToNewest() {
+        position = .bottom(slack: 0)
+        settle()
+    }
+
+    // MARK: Position
+
+    private var contentHeight: CGFloat { rows.isEmpty ? 0 : table.rect(ofRow: rows.count - 1).maxY }
+
+    /// Scroll origin with the newest message at the bottom. Negative when the messages do not fill the view.
+    private var lowestOrigin: CGFloat { contentHeight + Self.inset - scrollView.contentView.bounds.height }
+
+    /// Measures what can be seen and puts the reader back where `position` says.
+    private func settle(prefersUnchangedRows: Bool = false) {
+        guard width > 0, viewportHeight > 0, !rows.isEmpty else { return }
+        updating {
+            // Exact heights can bring other rows into view, so go again until all of them are exact.
+            for _ in 0..<12 {
+                restorePosition(prefersUnchangedRows: prefersUnchangedRows)
+                let stale = nearbyRows().filter { heights[rows[$0].id]?.isExact != true }
+                if stale.isEmpty { break }
+                measure(stale)
+            }
+            restorePosition(prefersUnchangedRows: prefersUnchangedRows)
+        }
+        if hasResizedDuringUpdate {
+            hasResizedDuringUpdate = false
+            return settle(prefersUnchangedRows: prefersUnchangedRows)
+        }
+        rememberPosition(isOurs: true)
+        afterMove()
+        measureWhenIdle()
+    }
+
+    private func restorePosition(prefersUnchangedRows: Bool) {
+        table.tile()
+        let lowest = lowestOrigin
+        var target = lowest
+        switch position {
+        case .bottom(let slack): target -= slack
+        case .rows(let anchors):
+            if let origin = origin(for: anchors, prefersUnchangedRows: prefersUnchangedRows) { target = origin }
+        }
+        target = min(max(target, -Self.inset), lowest)
+        if abs(target - scrollView.contentView.bounds.minY) > 0.01 {
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: target))
+        }
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    private func origin(for anchors: [Anchor], prefersUnchangedRows: Bool) -> CGFloat? {
+        let present = anchors.compactMap { anchor in
+            indexes[anchor.id].map { (anchor, table.rect(ofRow: $0)) }
+        }
+        let unchanged = present.first { $0.0.height == $0.1.height }
+        // A row whose top is in view keeps its top, so opening a code block grows down. When rows came or went,
+        // the first row may only have lost its header, and the text below it is what must stay.
+        let steady = prefersUnchangedRows ? unchanged : present.first { $0.0.height == $0.1.height || $0.0.offset >= 0 }
+        guard let (anchor, rect) = steady ?? unchanged ?? present.first else { return nil }
+        return rect.minY - anchor.offset
+    }
+
+    /// `isOurs` is true when we did the scrolling. Then "at the bottom" is still what was asked for,
+    /// and reading it back would only collect rounding.
+    private func rememberPosition(isOurs: Bool = false) {
+        if isOurs, case .bottom = position { return setNewCount(0) }
+        let visible = scrollView.contentView.bounds
+        let distance = lowestOrigin - visible.minY
+        guard distance > Self.followDistance else {
+            position = .bottom(slack: max(0, distance))
+            setNewCount(0)
+            return
+        }
+        let range = table.rows(in: visible)
+        let anchors = (range.location..<NSMaxRange(range)).map { index in
+            let rect = table.rect(ofRow: index)
+            return Anchor(id: rows[index].id, offset: rect.minY - visible.minY, height: rect.height)
+        }
+        // Dividers move when a page is added above them, so they are the last choice.
+        let messages = anchors.filter { $0.id.hasPrefix("message") }
+        position = .rows(messages.isEmpty ? anchors : messages)
+    }
+
+    // MARK: Heights
+
+    private func nearbyRows() -> Range<Int> {
+        let margin = viewportHeight * 0.75
+        let range = table.rows(in: scrollView.contentView.bounds.insetBy(dx: 0, dy: -margin))
+        return range.location..<min(NSMaxRange(range), rows.count)
+    }
+
+    private func measure(_ stale: some Sequence<Int>, until deadline: ContinuousClock.Instant? = nil) {
+        var changed = IndexSet()
+        for index in stale {
+            let row = rows[index]
+            sizer.rootView = RowRoot(row: row, model: model, report: nil)
+            let height = max(1, sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up))
+            if heights[row.id]?.value != height { changed.insert(index) }
+            heights[row.id] = Height(value: height, isExact: true)
+            if let deadline, deadline <= .now { break }
+        }
+        noteHeights(changed)
+    }
+
+    /// The table asks for heights lazily and guesses until then, which would move rows behind our back.
+    private func noteAllHeights() { table.noteHeightOfRows(withIndexesChanged: IndexSet(rows.indices)) }
+
+    private func noteHeights(_ changed: IndexSet) {
+        guard !changed.isEmpty else { return }
+        table.noteHeightOfRows(withIndexesChanged: changed)
+    }
+
+    private func forgetHeights() {
+        for id in heights.keys { heights[id]?.isExact = false }
+    }
+
+    private func measureWhenIdle() {
+        guard idleTask == nil, rows.contains(where: { heights[$0.id]?.isExact != true }) else { return }
+        idleTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(10))
+                guard let self, measureSlice() else { break }
+            }
+            self?.idleTask = nil
+        }
+    }
+
+    /// Returns whether there is more to do.
+    private func measureSlice() -> Bool {
+        guard !scrollView.inLiveResize else { return true }
+        let near = nearbyRows()
+        let order = [Array((0..<near.lowerBound).reversed()), Array(near.lowerBound..<rows.count)].joined()
+        let stale = order.filter { heights[rows[$0].id]?.isExact != true }
+        guard !stale.isEmpty else { return false }
+        updating {
+            measure(stale, until: .now + .milliseconds(5))
+            restorePosition(prefersUnchangedRows: false)
+        }
+        rememberPosition(isOurs: true)
+        return true
+    }
+
+    /// A row on screen says it is not as high as we thought: an image came, or the reader opened something.
+    fileprivate func report(_ id: String, _ size: CGSize) {
+        let height = max(1, size.height.rounded(.up))
+        guard abs(size.width - width) < 0.5, let known = heights[id], known.value != height else {
+            reported[id] = nil
+            return
+        }
+        reported[id] = height
+        if known.isExact { corrections += 1 }
+        // Not now: SwiftUI is in the middle of its own layout.
+        DispatchQueue.main.async { [weak self] in self?.applyReports() }
+    }
+
+    private func applyReports() {
+        guard !reported.isEmpty else { return }
+        var changed = IndexSet()
+        for (id, height) in reported {
+            guard let index = indexes[id] else { continue }
+            heights[id] = Height(value: height, isExact: true)
+            changed.insert(index)
+        }
+        reported = [:]
+        updating { noteHeights(changed) }
+        settle()
+    }
+
+    /// AppKit animates row changes, and tells us about our own scrolling, unless we stop it.
+    private func updating(_ change: () -> Void) {
+        let wasUpdating = isUpdating
+        isUpdating = true
+        NSAnimationContext.beginGrouping()
+        NSAnimationContext.current.duration = 0
+        NSAnimationContext.current.allowsImplicitAnimation = false
+        change()
+        NSAnimationContext.endGrouping()
+        isUpdating = wasUpdating
+    }
+
+    // MARK: Scrolling and resizing
+
+    @objc private func boundsChanged() {
+        let size = scrollView.contentView.bounds.size
+        guard !isUpdating, size.width == width, size.height == viewportHeight else { return }
+        hasUserScrolled = true
+        rememberPosition()
+        if nearbyRows().contains(where: { heights[rows[$0].id]?.isExact != true }) { settle() } else { afterMove() }
+    }
+
+    @objc private func frameChanged() {
+        let size = scrollView.contentView.bounds.size
+        guard size.width != width || size.height != viewportHeight else { return }
+        if size.width != width {
+            width = size.width
+            table.tableColumns[0].width = width
+            forgetHeights()
+        }
+        viewportHeight = size.height
+        // A scroller that comes or goes changes the width in the middle of our own work.
+        if isUpdating { hasResizedDuringUpdate = true } else { settle() }
+    }
+
+    @objc private func windowBecameKey(_ notification: Notification) {
+        if notification.object as? NSWindow === scrollView.window { reportSeen() }
+    }
+
+    private func afterMove() {
+        guard viewportHeight > 0, !rows.isEmpty else { return }
+        updateHover()
+        reportSeen()
+        loadOlderIfNeeded()
+    }
+
+    private func loadOlderIfNeeded() {
+        guard let view, view.hasOlder, !view.isLoadingOlder, let oldest = view.items.first?.id, olderRequestedAt != oldest,
+              scrollView.contentView.bounds.minY < max(400, viewportHeight * 0.75)
+        else { return }
+        olderRequestedAt = oldest
+        // Later, because this can run inside a SwiftUI update.
+        DispatchQueue.main.async { view.actions.loadOlder() }
+    }
+
+    func reportSeen() {
+        guard let view, isActive() else { return }
+        let visible = scrollView.contentView.bounds
+        let range = table.rows(in: visible)
+        for index in (range.location..<min(NSMaxRange(range), rows.count)).reversed() {
+            guard let item = rows[index].item, item.state == .sent else { continue }
+            let rect = table.rect(ofRow: index)
+            // A sliver at the bottom edge does not count. A message higher than the view does.
+            guard min(rect.height, 40) <= visible.maxY - rect.minY else { continue }
+            guard item.message.createdAt > lastSeenAt else { return }
+            lastSeenAt = item.message.createdAt
+            DispatchQueue.main.async { view.actions.didSee(item.message) }
+            return
+        }
+    }
+
+    private func setNewCount(_ count: Int) {
+        guard count != newCount else { return }
+        newCount = count
+        DispatchQueue.main.async { [weak self] in
+            guard let self, model.newCount != newCount else { return }
+            model.newCount = newCount
+        }
+    }
+
+    // MARK: Hover
+
+    /// The table tracks the pointer, not the rows: rows that scroll under a still pointer get no events.
+    private func updateHover() {
+        guard let window = scrollView.window else { return }
+        var id: String?
+        let point = scrollView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if isActive(), scrollView.isPointerInside, scrollView.bounds.contains(point) {
+            let index = table.row(at: table.convert(point, from: scrollView))
+            if rows.indices.contains(index), let kind = rows[index].item?.message.kind, kind != .system { id = rows[index].id }
+        }
+        guard id != model.hoveredID else { return }
+        // Can run inside a SwiftUI update.
+        DispatchQueue.main.async { [model] in model.hoveredID = id }
+    }
+
+    // MARK: Table
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow index: Int) -> CGFloat {
+        guard rows.indices.contains(index) else { return 1 }
+        let row = rows[index]
+        if let height = heights[row.id] { return height.value }
+        let estimate = Self.estimate(row, width: width)
+        heights[row.id] = Height(value: estimate, isExact: false)
+        return estimate
+    }
+
+    private static func estimate(_ row: TranscriptRow, width: CGFloat) -> CGFloat {
+        guard case .message(let item, _, let isFirst) = row.content else { return 34 }
+        let lines = max(1, CGFloat(item.message.plainText.utf16.count) * 7 / max(width - 74, 100)).rounded(.up)
+        let image = item.message.kind == .image ? RemoteImage.box(for: item.message.imageSize).height : 0
+        return (isFirst ? 32 : 5) + min(lines, 400) * 18 + image + (item.message.reactions.isEmpty ? 0 : 26)
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
+        guard rows.indices.contains(index) else { return nil }
+        let identifier = NSUserInterfaceItemIdentifier("row")
+        let cell = tableView.makeView(withIdentifier: identifier, owner: nil) as? RowCell ?? RowCell(controller: self, model: model)
+        cell.identifier = identifier
+        cell.show(rows[index])
+        return cell
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+
+    private func cell(at index: Int) -> RowCell? {
+        table.view(atColumn: 0, row: index, makeIfNecessary: false) as? RowCell
+    }
+
+    // MARK: Menu
+
+    fileprivate func menu(for row: TranscriptRow) -> NSMenu? {
+        guard let item = row.item, item.message.kind != .system, let actions = model.actions else { return nil }
+        let message = item.message
+        let menu = NSMenu()
+        if let responder = table.window?.firstResponder as? NSView, responder !== table, responder.isDescendant(of: table) {
+            menu.addItem(NSMenuItem(title: "Copy Selection", action: #selector(NSText.copy(_:)), keyEquivalent: ""))
+        }
+        menu.addItem(MenuAction.item("Copy Text", symbol: "doc.on.doc") {
+            let text = message.html.isEmpty ? message.plainText : MessageHTML.plainText(MessageHTML.parse(message.html))
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        })
+        switch item.state {
+        case .sending: break
+        case .failed:
+            menu.addItem(.separator())
+            menu.addItem(MenuAction.item("Retry", symbol: "arrow.clockwise") { actions.retry(item) })
+            menu.addItem(MenuAction.item("Discard", symbol: "trash") { actions.discard(item) })
+        case .sent:
+            menu.addItem(MenuAction.item("Reply", symbol: "arrowshape.turn.up.left") { actions.reply(message) })
+            if message.isThread {
+                menu.addItem(MenuAction.item("View Thread", symbol: "bubble.left.and.bubble.right") { actions.openThread(message) })
+            }
+            menu.addItem(.separator())
+            menu.addItem(MenuAction.item("Open in Browser", symbol: "safari") { actions.openInBrowser(message) })
+        }
+        return menu
+    }
+}
+
+/// A menu item keeps its target weakly, so the item also holds this as its represented object.
+private final class MenuAction: NSObject {
+    private let run: () -> Void
+    init(run: @escaping () -> Void) { self.run = run }
+    @objc func choose() { run() }
+
+    static func item(_ title: String, symbol: String, run: @escaping () -> Void) -> NSMenuItem {
+        let action = MenuAction(run: run)
+        let item = NSMenuItem(title: title, action: #selector(choose), keyEquivalent: "")
+        item.target = action
+        item.representedObject = action
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        return item
+    }
+}
+
+// MARK: - Views
+
+private struct RowRoot: View {
+    let row: TranscriptRow?
+    let model: TranscriptModel
+    /// Nil when this copy only measures.
+    let report: ((String, CGSize) -> Void)?
+
+    var body: some View {
+        if let row {
+            RowView(row: row, model: model)
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { report?(row.id, $0) }
+                .frame(maxHeight: report == nil ? nil : .infinity, alignment: .top)
+                // A reused cell must not keep the state of the message it showed before.
+                .id(row.id)
+        }
+    }
+}
+
+final class RowCell: NSView {
+    private let host: NSHostingView<RowRoot>
+    private weak var controller: TranscriptController?
+    private let model: TranscriptModel
+    private var row: TranscriptRow?
+    private weak var wheelTarget: NSScrollView?
+    private var waitingWheelEvents: [NSEvent] = []
+    #if DEBUG
+    var wheelTargetForChecks: NSScrollView? { wheelTarget }
+    #endif
+
+    init(controller: TranscriptController, model: TranscriptModel) {
+        self.controller = controller
+        self.model = model
+        host = NSHostingView(rootView: RowRoot(row: nil, model: model, report: nil))
+        super.init(frame: .zero)
+        // The table gives the size. Without this the hosting view adds constraints that fight it.
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        host.autoresizingMask = [.width, .height]
+        host.frame = bounds
+        addSubview(host)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+
+    func show(_ row: TranscriptRow) {
+        guard row != self.row else { return }
+        self.row = row
+        host.rootView = RowRoot(row: row, model: model) { [weak controller] id, size in controller?.report(id, size) }
+    }
+
+    /// Two kinds of events must not go to the content. Selectable text has its own menu, which would hide ours,
+    /// and a wide code block would swallow the wheel and stop the transcript.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit != nil, let event = NSApp.currentEvent else { return hit }
+        return switch event.type {
+        case .rightMouseDown, .scrollWheel: self
+        case .leftMouseDown where event.modifierFlags.contains(.control): self
+        default: hit
+        }
+    }
+
+    /// Sends a sideways gesture to the code block or table under the pointer, and all others to the transcript.
+    /// A trackpad gesture starts without a direction, so its first events wait until there is one.
+    override func scrollWheel(with event: NSEvent) {
+        let isGesture = !event.phase.isEmpty || !event.momentumPhase.isEmpty
+        if !isGesture || event.phase == .mayBegin || event.phase == .began {
+            if event.phase != .began { waitingWheelEvents = [] }
+            wheelTarget = nil
+        }
+        waitingWheelEvents.append(event)
+        if wheelTarget == nil {
+            let sideways = abs(event.scrollingDeltaX), upright = abs(event.scrollingDeltaY)
+            let isOver = event.phase == .ended || event.phase == .cancelled
+            guard sideways > 0 || upright > 0 || isOver else { return }
+            wheelTarget = (sideways > upright ? sidewaysScrollView(under: event) : nil) ?? enclosingScrollView
+        }
+        for waiting in waitingWheelEvents { wheelTarget?.scrollWheel(with: waiting) }
+        waitingWheelEvents = []
+    }
+
+    private func sidewaysScrollView(under event: NSEvent) -> NSScrollView? {
+        let hit = host.hitTest(convert(event.locationInWindow, from: nil))
+        let scrollView = hit as? NSScrollView ?? hit?.enclosingScrollView
+        return scrollView === enclosingScrollView ? nil : scrollView
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { row.flatMap { controller?.menu(for: $0) } }
+}
+
+final class TranscriptNSTableView: NSTableView {
+    /// Clicks go straight to the content: text selection, buttons, links.
+    override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
+}
+
+final class TranscriptClipView: NSClipView {
+    var lowestOrigin: () -> CGFloat = { 0 }
+
+    /// Messages that do not fill the view sit at the bottom.
+    override func constrainBoundsRect(_ proposed: NSRect) -> NSRect {
+        var bounds = super.constrainBoundsRect(proposed)
+        let lowest = lowestOrigin()
+        if lowest < -contentInsets.top { bounds.origin.y = lowest }
+        return bounds
+    }
+}
+
+final class TranscriptScrollView: NSScrollView {
+    var pointerMoved: () -> Void = {}
+    private(set) var isPointerInside = false
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(
+            rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { setPointer(inside: true) }
+    override func mouseMoved(with event: NSEvent) { setPointer(inside: true) }
+    override func mouseExited(with event: NSEvent) { setPointer(inside: false) }
+
+    private func setPointer(inside: Bool) {
+        isPointerInside = inside
+        pointerMoved()
+    }
+}
