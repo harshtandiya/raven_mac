@@ -75,13 +75,14 @@ struct WireDecodingTests {
 
     @Test func oneBadRowDoesNotFailThePage() throws {
         let page = try #require(MessagePage(WireObject(#"""
-        {"has_old_messages": 1, "messages": [
+        {"has_old_messages": 1, "last_visit": "2026-12-31 19:13:05.000001", "messages": [
           {"name": "new", "owner": "o", "creation": "2"}, 7, null, {"name": "no date", "owner": "o"},
           {"name": "old", "owner": "o", "creation": "1", "message_reactions": "not json", "replied_message_details": "[]"}]}
         """#)?.fields, channelID: "c"))
         #expect(page.messages.map(\.id) == ["old", "new"])
         #expect(page.messages.allSatisfy { $0.channelID == "c" })
         #expect(page.hasOlder)
+        #expect(page.lastVisit == "2026-12-31 19:13:05.000001")
     }
 
     @Test func pageWithoutAListIsRefused() {

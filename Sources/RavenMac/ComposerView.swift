@@ -7,7 +7,7 @@ struct ComposerView: View {
 
     var body: some View {
         Group {
-            if let channel = session.channelToJoin {
+            if let channel = session.channelToJoin(for: channelID) {
                 joinBar(channel)
             } else {
                 input
@@ -26,14 +26,19 @@ struct ComposerView: View {
                     Divider()
                 }
                 HStack(alignment: .bottom, spacing: 8) {
-                    ChatTextView(text: text, placeholder: placeholder, focus: session.composerFocus, onCommand: handle)
+                    ChatTextView(
+                        text: text, placeholder: placeholder,
+                        focus: session.composerFocus.id == channelID ? session.composerFocus.count : nil,
+                        channelID: channelID, onFocus: { session.lastComposerID = channelID },
+                        isActive: { session.activeComposerID == channelID }, onCommand: handle
+                    )
                         .id(channelID)
                         .padding(.vertical, 4)
-                    Button("Send", systemImage: "arrow.up", action: session.send)
+                    Button("Send", systemImage: "arrow.up", action: { session.send(in: channelID) })
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderedProminent)
                         .buttonBorderShape(.circle)
-                        .disabled(!session.canSend)
+                        .disabled(!session.canSend(in: channelID))
                         .help("Send (Return)")
                 }
             }
@@ -46,17 +51,22 @@ struct ComposerView: View {
     }
 
     private var placeholder: String {
-        if session.thread != nil { return "Reply in thread" }
-        guard let channel = session.selectedChannel else { return "Message" }
+        if session.thread?.id == channelID { return "Reply in thread" }
+        guard let channel = session.channels[channelID] else { return "Message" }
         return "Message \(channel.isDirectMessage ? "" : "#")\(session.title(of: channel))"
     }
 
     private func handle(_ command: Selector) -> Bool {
         switch command {
         case #selector(NSResponder.insertNewline):
-            session.send()
+            session.send(in: channelID)
+        // The input method gets Esc first while text is being composed.
         case #selector(NSResponder.cancelOperation):
-            session.drafts[channelID]?.replyTo = nil
+            if session.drafts[channelID]?.replyTo != nil {
+                session.drafts[channelID]?.replyTo = nil
+            } else if session.thread?.id == channelID {
+                session.closeThread()
+            }
         default:
             return false
         }

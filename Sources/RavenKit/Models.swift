@@ -175,10 +175,13 @@ public struct MessagePage: Sendable {
     /// Oldest first (the server sends newest first; the client reverses it).
     public var messages: [Message]
     public var hasOlder: Bool
+    /// How far the user has read, as a raw timestamp. Only the latest page has it.
+    public var lastVisit: String?
 
-    public init(messages: [Message], hasOlder: Bool) {
+    public init(messages: [Message], hasOlder: Bool, lastVisit: String? = nil) {
         self.messages = messages
         self.hasOlder = hasOlder
+        self.lastVisit = lastVisit
     }
 }
 

@@ -133,11 +133,11 @@ struct ClientTests {
     @Test func unreadMentionsByChannel() async throws {
         let client = client("mentions.test") { url in
             .init(body: url.path().contains("mark_message") ? #"{"message": "ok"}"# : #"""
-            {"message": [{"channel_id": "a", "message_id": "1"}, {"channel_id": "b", "message_id": "2"},
+            {"message": [{"channel_id": "a", "message_id": "1", "creation": "2026-01-01 10:00:00"}, {"channel_id": "b", "message_id": "2"},
                          {"channel_id": "a", "message_id": "3"}, {"channel_id": null, "message_id": "4"}]}
             """#)
         }
-        #expect(try await client.unreadMentions() == ["a": ["1", "3"], "b": ["2"]])
+        #expect(try await client.unreadMentions() == ["a": ["1": "2026-01-01 10:00:00", "3": ""], "b": ["2": ""]])
         try await client.markMentionsRead(["3", "1"])
         let seen = StubProtocol.seen("mentions.test")
         #expect(seen.map(\.method) == ["GET", "POST"])

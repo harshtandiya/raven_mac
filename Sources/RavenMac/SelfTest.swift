@@ -28,6 +28,10 @@ enum SelfTest {
                 checkSends()
                 checkUnreadAndNotifications()
                 checkOrdering()
+                await checkThreads()
+                await checkThreadViews()
+                await checkWrappedDraft()
+                await checkRealWindow()
                 await takeSnapshots()
             }
             print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
@@ -231,6 +235,369 @@ enum SelfTest {
         check("sidebar order", ChatLogic.sections(list, name: \.name).map { $0.channels.map(\.name) } == [["apple", "zebra"], ["new", "old"], ["closed"]])
     }
 
+    // MARK: Channel and thread side by side
+
+    private static func reply(_ number: Int, in channel: String, by author: String = "u1") -> Message {
+        var reply = message(number, by: author)
+        reply.id = "\(channel)-\(number)"
+        reply.channelID = channel
+        return reply
+    }
+
+    /// A DM with two unread messages, and a thread on its second message.
+    private static func seededSession() -> (Session, root: Message) {
+        let session = syntheticSession()
+        let history = (1...4).map { reply($0, in: "dm1") }
+        session.seed(history, in: "dm1")
+        session.seed([reply(10, in: "dm1-2")], in: "dm1-2")
+        session.seed([reply(1, in: "design")], in: "design")
+        return (session, history[1])
+    }
+
+    private static func checkThreads() async {
+        let (session, root) = seededSession()
+        let thread = root.id, main = "dm1", notifier = session.notifier
+        session.isWindowActive = true
+        session.handle(.mentioned(channelID: thread, messageID: "dm1-2-10"))
+        await wait("threads: a mention in a closed thread notifies") { notifier.postedIDs == ["dm1-2-10"] }
+
+        session.handle(.channelActivity(ChannelActivity(channelID: main, kind: .newMessage, senderID: "u1", isDirectMessage: true, at: reply(4, in: main).createdAt, preview: nil)))
+        session.select(main)
+        session.didSee(reply(2, in: main))
+        session.select("design")
+        session.handle(.messageCreated(reply(5, in: main)))
+        session.handle(.channelActivity(ChannelActivity(channelID: main, kind: .newMessage, senderID: "u1", isDirectMessage: false, at: reply(5, in: main).createdAt, preview: nil)))
+        session.select(main)
+        let divider = session.firstUnreadIDs[main]
+        session.drafts[main] = .init(text: "main draft")
+        session.openThread(root)
+        check("threads: the channel stays, the thread is beside it", session.visibleIDs == [main, thread] && session.selectedID == main)
+        check("threads: opening it leaves the channel's divider and draft", divider != nil && session.firstUnreadIDs[main] == divider && session.drafts[main]?.text == "main draft")
+        check("threads: the thread composer is asked to focus", session.composerFocus.id == thread)
+
+        session.didSee(reply(5, in: main))
+        session.didSee(reply(10, in: thread))
+        check("threads: both conversations get read", session.unread[main] == nil && session.mentions[thread] == nil)
+
+        let posted = notifier.postedIDs
+        let new = [reply(20, in: main), reply(21, in: thread)]
+        new.forEach { session.handle(.messageCreated($0)) }
+        session.handle(.channelActivity(ChannelActivity(channelID: main, kind: .newMessage, senderID: "u1", isDirectMessage: true, at: new[0].createdAt, preview: nil)))
+        session.handle(.mentioned(channelID: thread, messageID: new[1].id))
+        new.forEach(session.didSee)
+        try? await Task.sleep(for: .seconds(1.5))
+        check("threads: no notification for either", notifier.postedIDs == posted && session.unread[main] == nil && session.mentions[thread] == nil)
+
+        session.isWindowActive = false
+        let away = [reply(30, in: main), reply(31, in: thread)]
+        away.forEach { session.handle(.messageCreated($0)) }
+        check("threads: each gets a divider while the window is away",
+              session.firstUnreadIDs[main] == away[0].id && session.firstUnreadIDs[thread] == away[1].id)
+        session.handle(.channelActivity(ChannelActivity(channelID: main, kind: .newMessage, senderID: "u1", isDirectMessage: true, at: away[0].createdAt, preview: nil)))
+        away.forEach(session.didSee)
+        check("threads: an inactive window reads nothing", session.unread[main] == 1)
+        session.isWindowActive = true
+        check("threads: activating reads what both show", session.unread[main] == nil)
+
+        session.openThread(root)
+        check("threads: opening the same thread again only focuses it", session.composerFocus.id == thread && session.firstUnreadIDs[thread] == away[1].id)
+
+        session.drafts[thread] = .init(text: "to the thread")
+        session.send(in: thread)
+        check("threads: a thread send goes to the thread", session.outbox[thread]?.map(\.item.message.plainText) == ["to the thread"]
+            && session.outbox[main] == nil && session.drafts[main]?.text == "main draft")
+        session.send(in: main)
+        check("threads: a channel send goes to the channel", session.outbox[main]?.map(\.item.message.plainText) == ["main draft"] && session.outbox[thread]?.count == 1)
+
+        session.reply(to: reply(5, in: main))
+        check("threads: a reply focuses the composer of its conversation", session.composerFocus.id == main)
+        session.select(main)
+        check("threads: selecting the same channel keeps the thread", session.thread?.id == thread)
+
+        let divided = session.firstUnreadIDs[main]
+        session.closeThread()
+        check("threads: closing it returns to the channel", session.visibleIDs == [main] && session.composerFocus.id == main && session.firstUnreadIDs[main] == divided)
+        session.openThread(root)
+        session.select("design")
+        check("threads: selecting another channel closes it", session.thread == nil && session.visibleIDs == ["design"])
+
+        session.select(main)
+        for number in 100..<112 {
+            session.seed([], in: "t\(number)")
+            session.open("t\(number)")
+        }
+        check("threads: the channel is never evicted while on screen", session.windows[main] != nil && session.windows["t100"] == nil)
+        let loads = [main, "t111"].map { session.windows[$0]?.loadID }
+        session.handle(.connected(isReconnect: true))
+        check("threads: a reconnect reloads both", zip(loads, [main, "t111"]).allSatisfy { $0 != session.windows[$1]?.loadID } && session.windows["design"] == nil)
+        session.stop()
+
+        let (front, _) = seededSession()
+        front.isWindowActive = true
+        front.select("design")
+        front.handle(.mentioned(channelID: "design", messageID: "late"))
+        await wait("mentions: one not there yet in front still notifies") { front.notifier.postedIDs == ["late"] }
+        check("mentions: and counts until the server says it is gone", front.mentions["design"] == ["late"])
+        front.stop()
+
+        let orphan = syntheticSession()
+        orphan.seed([reply(1, in: "gone")], in: "gone")
+        orphan.open("gone")
+        check("threads: from a notification, with no channel selected", orphan.visibleIDs == ["gone"] && orphan.channelToJoin(for: "gone") == nil)
+        orphan.select("design")
+        orphan.seed([reply(1, in: "design")], in: "design")
+        orphan.open("gone")
+        check("threads: no web page without a known parent", orphan.webURL(for: reply(1, in: "gone")) == nil)
+        var first = reply(2, in: "design")
+        first.id = "gone"
+        orphan.seed([first], in: "design")
+        check("threads: the parent is found in a loaded channel", orphan.webURL(for: reply(1, in: "gone"))?.path().contains("design") == true)
+        orphan.stop()
+    }
+
+    private static func inputs(in view: NSView) -> [InputTextView] {
+        (view as? InputTextView).map { [$0] } ?? view.subviews.flatMap(inputs)
+    }
+
+    private static func anywhere(in view: NSView) -> TypeAnywhereView? {
+        view as? TypeAnywhereView ?? view.subviews.lazy.compactMap(anywhere).first
+    }
+
+    /// Focus and keys in the real view tree, in a window that is never shown.
+    private static func checkThreadViews() async {
+        let (session, root) = seededSession()
+        let main = "dm1", thread = root.id
+        session.select(main)
+        let window = offscreenWindow(MainView(session: session), width: 1000, height: 600)
+        guard let content = window.contentView else { return }
+        func settle() async { try? await Task.sleep(for: .milliseconds(300)) }
+        func focused() -> String? { (window.firstResponder as? InputTextView)?.channelID }
+        await settle()
+        check("views: opening a channel focuses its composer", focused() == main)
+        session.openThread(root)
+        await settle()
+        check("views: two composers, the thread's has the focus", Set(inputs(in: content).map(\.channelID)) == [main, thread] && focused() == thread)
+
+        check("views: each composer wraps at its own width",
+              inputs(in: content).allSatisfy { $0.textContainer?.size.width == $0.frame.width && $0.frame.width > 0 })
+
+        func key(_ characters: String, _ flags: NSEvent.ModifierFlags = [], unmodified: String? = nil) {
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: characters, charactersIgnoringModifiers: unmodified ?? characters, isARepeat: false, keyCode: 0
+            )!
+            anywhere(in: content)?.redirect(event)
+        }
+        window.makeFirstResponder(nil)
+        for ignored in [" ", "\r", "\t", "\u{1b}", "\u{F700}"] { key(ignored) }
+        key("k", .command)
+        check("views: space, Return, Tab, Esc, arrows and shortcuts move nothing", focused() == nil)
+        key("a")
+        check("views: typing goes to the composer used last", focused() == thread)
+        (window.firstResponder as? NSTextView)?.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
+        check("views: and the character lands there", session.drafts[thread]?.text == "a")
+        if let input = inputs(in: content).first(where: { $0.channelID == main }) { window.makeFirstResponder(input) }
+        window.makeFirstResponder(nil)
+        key("b")
+        check("views: the main composer once it was used last", focused() == main)
+
+        window.makeFirstResponder(nil)
+        key("", .option, unmodified: "e")
+        check("views: a dead key reaches the composer too", focused() == main)
+
+        // As the input method does it: marked text, then news from outside.
+        session.drafts[main] = .init(text: "typed ")
+        await settle()
+        if let input = window.firstResponder as? NSTextView {
+            input.setSelectedRange(NSRange(location: input.string.utf16.count, length: 0))
+            input.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            let composed = input.string
+            session.drafts[thread] = .init(text: "news")
+            session.handle(.messageCreated(reply(50, in: main)))
+            await settle()
+            check("views: a live update keeps text being composed", input.hasMarkedText() && input.string == composed)
+            session.drafts[main] = nil
+            await settle()
+            check("views: a send still empties the composer", input.string.isEmpty && !input.hasMarkedText())
+        }
+        session.drafts[thread] = nil
+
+        // A window opened again: the composer used last, not the one asked for last.
+        session.focusComposer(thread)
+        await settle()
+        if let input = inputs(in: content).first(where: { $0.channelID == main }) { window.makeFirstResponder(input) }
+        let reopened = offscreenWindow(MainView(session: session), width: 1000, height: 600)
+        await settle()
+        check("views: a new window focuses the composer used last", (reopened.firstResponder as? InputTextView)?.channelID == main)
+        reopened.contentView = nil
+        await settle()
+
+        session.reply(to: reply(10, in: thread))
+        await settle()
+        let escape = #selector(NSResponder.cancelOperation)
+        (window.firstResponder as? NSTextView)?.doCommand(by: escape)
+        check("views: Esc first drops the quoted reply", focused() == thread && session.drafts[thread]?.replyTo == nil && session.thread != nil)
+        (window.firstResponder as? NSTextView)?.doCommand(by: escape)
+        await settle()
+        check("views: then closes the thread, focus returns", session.thread == nil && focused() == main)
+        session.stop()
+        window.contentView = nil
+    }
+
+    /// Once a constraint loop: a composer that measured with its own text view, beside a thread.
+    private static func checkWrappedDraft() async {
+        let (session, root) = seededSession()
+        let long = "selftest channel 161FA8B5-1479-40DE-A866-BFF9C0F51BE3"
+        session.seed((1...20).map { number in
+            var message = reply(number, in: "dm1")
+            message.plainText = String(repeating: long + " ", count: number % 4 * 3 + 1)
+            message.html = "<p>\(message.plainText)</p>"
+            return message
+        }, in: "dm1")
+        session.select("dm1")
+        session.drafts["dm1"] = .init(text: long)
+        session.openThread(root)
+        let window = offscreenWindow(MainView(session: session), width: 1000, height: 600)
+        try? await Task.sleep(for: .milliseconds(300))
+        check("views: a wrapped draft beside a thread lays out", inputs(in: window.contentView!).count == 2)
+        window.contentView = nil
+        session.stop()
+    }
+
+    // MARK: Real window
+
+    // A constraint loop ends the process here, so these checks fail by not finishing.
+    // To look into one without the system's crash dialog, run the self-test under lldb.
+
+    /// Ordered in, so AppKit lays it out and animates it as on screen, but far outside every screen.
+    private final class OffscreenWindow: NSWindow {
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    }
+
+    private static func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+        // Also inside a match: the split views are nested.
+        ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
+    }
+
+    private static func checkRealWindow() async {
+        let (session, root) = seededSession()
+        let main = "dm1", thread = root.id
+        session.seed((1...60).map { reply($0, in: main) }, in: main)
+        session.seed((1...40).map { reply($0, in: thread) }, in: thread)
+        session.select(main)
+
+        // The minimum is the one `RootView` sets.
+        let minimum = NSSize(width: 880, height: 420)
+        let window = OffscreenWindow(
+            contentRect: NSRect(x: -30000, y: -30000, width: 1600, height: 700),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: MainView(session: session).frame(minWidth: minimum.width, minHeight: minimum.height))
+        host.sceneBridgingOptions = .all
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderFrontRegardless()
+        guard window.screen == nil else {
+            window.orderOut(nil)
+            return check("window: stays off screen", false)
+        }
+
+        func pause(_ milliseconds: Int = 60) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
+        func resize(_ width: CGFloat, _ height: CGFloat = 700) async {
+            window.setContentSize(NSSize(width: width, height: height))
+            await pause()
+        }
+        func splits() -> [NSSplitViewController] { views(NSSplitView.self, in: host).compactMap { $0.delegate as? NSSplitViewController } }
+        func composers() -> [InputTextView] { inputs(in: host) }
+        let widths: [CGFloat] = [1600, 1400, 1200, 1100, 1000, 940, 900, minimum.width]
+
+        await pause(300)
+        for _ in 0..<5 {
+            session.openThread(root)
+            await pause()
+            session.closeThread()
+            await pause()
+        }
+        // Past the closing animation: its end would close a thread opened during it.
+        await pause(600)
+        session.openThread(root)
+        await pause(600)
+        check("window: channel and thread are laid out", composers().count == 2 && splits().count == 2)
+        for width in widths + widths.reversed() { await resize(width) }
+        await resize(minimum.width, minimum.height)
+
+        // A thread opened while the panel is still closing must stay, and be seen.
+        let panel = splits().flatMap(\.splitViewItems).first { $0.behavior == .inspector }
+        for gap in [0, 30, 60, 150, 250, 400] {
+            session.closeThread()
+            await pause(gap)
+            session.openThread(root)
+            await pause(900)
+            check("window: reopened \(gap) ms after closing, the thread stays open", session.thread?.id == thread && panel?.isCollapsed == false)
+        }
+        // As a drag of the divider as far as it goes.
+        if let split = splits().last(where: { $0.splitViewItems.contains { $0.behavior == .inspector } }) {
+            split.splitView.setPosition(window.frame.width, ofDividerAt: 0)
+            await pause(900)
+            check("window: the panel cannot be dragged shut", session.thread != nil && panel?.isCollapsed == false)
+            print("      inspector canCollapse \(panel?.canCollapse == true), width \(panel?.viewController.view.frame.width ?? 0)")
+        }
+
+        // The outer split holds the sidebar.
+        let sidebar = splits().first { $0.splitViewItems.first?.behavior == .sidebar }?.splitViewItems.first
+        check("window: has a sidebar to collapse", sidebar != nil)
+        for width in [1600, minimum.width] {
+            await resize(width, minimum.height)
+            for isCollapsed in [true, false, true, false] {
+                sidebar?.isCollapsed = isCollapsed
+                await pause(120)
+            }
+            for split in splits() {
+                for position in [0, width, 0, width / 2] {
+                    split.splitView.setPosition(position, ofDividerAt: 0)
+                    await pause()
+                }
+            }
+            // A drag past the limit may have closed the panel.
+            session.openThread(root)
+            await pause(200)
+        }
+
+        session.closeThread()
+        await resize(minimum.width, minimum.height)
+        await pause(600)
+        session.openThread(root)
+        await pause(300)
+        check("window: a thread opens at the minimum width", composers().count == 2)
+        let long = Array(repeating: "A long line that wraps in a narrow composer, again and again.", count: 30).joined(separator: "\n")
+        for text in [long, "", long] {
+            session.drafts[main] = .init(text: text)
+            session.drafts[thread] = .init(text: text)
+            await pause(150)
+        }
+        for width in widths.reversed() + widths { await resize(width, minimum.height) }
+        sidebar?.isCollapsed = true
+        await pause(200)
+        sidebar?.isCollapsed = false
+        await pause(500)
+        // Off screen the panel's slide does not run. A change of the sidebar puts it in its place.
+        session.drafts = [:]
+        await resize(1000, 600)
+        for isCollapsed in [true, false] {
+            sidebar?.isCollapsed = isCollapsed
+            await pause(400)
+        }
+        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            window.appearance = NSAppearance(named: appearance)
+            await pause(400)
+            if let frame = host.superview { save(frame, as: "window-\(suffix)") }
+        }
+        print("      window \(window.contentView!.frame.size), columns \(splits().map { $0.splitViewItems.map { $0.viewController.view.frame.width } })")
+        window.orderOut(nil)
+        session.stop()
+    }
+
     // MARK: Snapshots
 
     private static func syntheticSession() -> Session {
@@ -246,7 +613,7 @@ enum SelfTest {
             Channel(id: "dm\($0)", name: "dm", isDirectMessage: true, peerID: "u\($0)", isMuted: $0 == 3, lastMessageAt: "2026-12-31 0\($0)")
         }
         return Session(
-            credentials: Credentials(siteURL: URL(string: "https://chat.example.com")!, apiKey: "", apiSecret: ""),
+            credentials: Credentials(siteURL: URL(string: "http://127.0.0.1:9")!, apiKey: "", apiSecret: ""),
             site: SiteInfo(siteName: "chat.example.com", timeZone: .gmt), me: users[0], users: users, channels: channels,
             unread: ["design": 3, "dm2": 120, "random": 9], notifier: Notifier()
         )
@@ -291,19 +658,24 @@ enum SelfTest {
             try? await Task.sleep(for: .milliseconds(150))
             // The frame view, so the toolbar and title are in the picture as well.
             guard let frame = window.contentView?.superview,
-                  let content = showsTitleBar ? frame : window.contentView,
-                  let bitmap = NSBitmapImageRep(
-                      bitmapDataPlanes: nil, pixelsWide: Int(width) * 2, pixelsHigh: Int(content.bounds.height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
-                      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-                  ) else { return check("snapshot \(name)", false) }
-            bitmap.size = content.bounds.size
-            content.cacheDisplay(in: content.bounds, to: bitmap)
-            let file = snapshotFolder.appending(path: "shell-\(name)-\(suffix).png")
-            do {
-                try FileManager.default.createDirectory(at: snapshotFolder, withIntermediateDirectories: true)
-                try bitmap.representation(using: .png, properties: [:])?.write(to: file)
-            } catch { check("snapshot \(name): \(error)", false) }
+                  let content = showsTitleBar ? frame : window.contentView
+            else { return check("snapshot \(name)", false) }
+            save(content, as: "\(name)-\(suffix)")
         }
+    }
+
+    private static func save(_ content: NSView, as name: String) {
+        guard let bitmap = NSBitmapImageRep(
+                  bitmapDataPlanes: nil, pixelsWide: Int(content.bounds.width) * 2, pixelsHigh: Int(content.bounds.height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
+                  hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+              ) else { return check("snapshot \(name)", false) }
+        bitmap.size = content.bounds.size
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        let file = snapshotFolder.appending(path: "shell-\(name).png")
+        do {
+            try FileManager.default.createDirectory(at: snapshotFolder, withIntermediateDirectories: true)
+            try bitmap.representation(using: .png, properties: [:])?.write(to: file)
+        } catch { check("snapshot \(name): \(error)", false) }
     }
 
     // MARK: Keyboard
@@ -382,7 +754,7 @@ enum SelfTest {
         }
         let unreadBefore = bob.unread[dm] ?? 0, aliceUnread = alice.unread[dm]
         alice.drafts[dm] = .init(text: "  \(text)\n")
-        alice.send()
+        alice.send(in: dm)
         let local = copies(alice).first
         check("the message shows at once and the composer is empty", copies(alice).count == 1 && alice.drafts[dm] == nil)
         var mostCopies = 1
@@ -393,7 +765,7 @@ enum SelfTest {
         check("never twice, and the row keeps its id", mostCopies == 1 && copies(alice).map(\.id) == [local?.id])
         check("bob gets it once, as plain text", copies(bob).count == 1)
         check("bob: one notification, unread goes up", bobNotifier.postedIDs.count == 1 && bob.unread[dm] == unreadBefore + 1)
-        check("bob: divider above it", bob.firstUnreadID == copies(bob).first?.id || unreadBefore > 0)
+        check("bob: divider above it", bob.firstUnreadIDs[dm] == copies(bob).first?.id || unreadBefore > 0)
         check("alice: no unread, no notification", alice.unread[dm] == aliceUnread && aliceNotifier.postedIDs.isEmpty)
 
         guard let received = copies(bob).first?.message, let local else { return check("bob has the message", false) }
@@ -434,29 +806,120 @@ enum SelfTest {
         await wait("a reaction reaches alice") { copies(alice).first?.message.reactions.first?.value == "🎉" }
 
         let mention = "<p><span class=\"mention\" data-type=\"userMention\" data-id=\"\(alice.me.id)\" data-label=\"Alice\">@Alice</span> selftest</p>"
+        let before = alice.mentions[room] ?? []
         guard let first = try? await bob.client.send(html: mention, to: room) else { return check("bob can mention", false) }
-        await wait("a mention elsewhere notifies alice once") { aliceNotifier.postedIDs == [first.id] && alice.mentions[room] == [first.id] }
+        await wait("a mention elsewhere notifies alice once") { aliceNotifier.postedIDs == [first.id] && alice.mentions[room] == before.union([first.id]) }
         await delete([first.id], as: bob)
-        await wait("deleting the message takes the mention back") { alice.mentions[room] == nil }
+        await wait("deleting the message takes the mention back") { alice.mentions[room] ?? [] == before }
 
         _ = try? await bob.client.send(html: mention, to: room)
-        await wait("a second mention counts") { alice.mentions[room]?.count == 1 }
+        await wait("a second mention counts") { alice.mentions[room]?.count == before.count + 1 }
+        let later = try? await Session.open(alice.credentials, notifier: Notifier())
+        await wait("a new session knows the mention") { later?.mentions[room]?.isSuperset(of: alice.mentions[room] ?? []) == true }
+        let mentioned = alice.mentions[room] ?? []
+        if let later, let listed = try? await alice.client.unreadMentions()[room] {
+            func session(channels: [Channel], unread: [String: Int], mentions: [String: [String: String]] = [:]) -> Session {
+                Session(
+                    credentials: alice.credentials, site: alice.site, me: alice.me, users: Array(alice.users.values),
+                    channels: channels, unread: unread, mentions: mentions, notifier: Notifier()
+                )
+            }
+            // "old" was read with its channel, as far as the read position says. "gone" is on no server.
+            var found = listed
+            found["old"] = "2000-01-01 00:00:00"
+            found["gone"] = "2999-01-01 00:00:00"
+            let stale = session(channels: Array(alice.channels.values), unread: later.unread, mentions: [room: found])
+            await wait("a mention from before the read position does not count") {
+                stale.mentions[room].map { $0.contains("gone") && $0.isSuperset(of: mentioned) && !$0.contains("old") } == true
+            }
+            stale.handle(.connected(isReconnect: true))
+            await wait("a reconnect drops a mention the server no longer has") {
+                stale.mentions[room].map { !$0.contains("gone") && $0.isSuperset(of: mentioned) } == true
+            }
+            stale.stop()
+            let joined = session(channels: alice.channels.values.filter { $0.id != room }, unread: [:])
+            joined.handle(.connected(isReconnect: true))
+            await wait("a mention in a channel joined while away counts") {
+                joined.mentions[room]?.isSuperset(of: mentioned) == true
+            }
+            joined.stop()
+        } else {
+            check("the server lists the mention", false)
+        }
         alice.select(room)
         await wait("the channel loads") { alice.windows[room]?.isLoaded == true }
         if let newest = alice.windows[room]?.items.last?.message { alice.didSee(newest) }
         check("reading it clears the mention", alice.mentions[room] == nil && alice.unread[room] == nil)
         alice.flushReads()
-
-        if let root = alice.windows[room]?.items.last(where: { $0.message.isThread })?.message {
-            alice.openThread(root)
-            await wait("a thread loads") { alice.windows[root.id]?.isLoaded == true }
-            check("a thread has replies of its own", alice.windows[root.id]?.items.isEmpty == false)
-            alice.closeThread()
-            check("back shows the channel", alice.openID == room)
+        var left = mentioned
+        for _ in 0..<50 where !left.isEmpty {
+            try? await Task.sleep(for: .milliseconds(100))
+            // A room with nothing unread is missing from the answer. Only a failed request says nothing.
+            if let found = try? await alice.client.unreadMentions() { left = mentioned.filter { found[room]?[$0] != nil } }
         }
-        await snapshot("main", MainView(session: alice), width: 900, height: 560, showsTitleBar: true)
+        check("the server knows the mention is read", left.isEmpty)
+
+        await snapshot("main", MainView(session: alice), width: 1000, height: 600, showsTitleBar: true)
+        await checkThread(alice, bob, room: room)
         alice.stop()
         bob.stop()
+    }
+
+    private static func checkThread(_ alice: Session, _ bob: Session, room: String) async {
+        guard let root = alice.windows[room]?.items.last(where: { $0.message.isThread })?.message else {
+            return check("the channel has a thread", false)
+        }
+        let draft = "selftest channel \(UUID().uuidString)", answer = "selftest thread \(UUID().uuidString)"
+        let divider = alice.firstUnreadIDs[room]
+        alice.drafts[room] = .init(text: draft)
+        alice.openThread(root)
+        await wait("a thread loads") { alice.windows[root.id]?.isLoaded == true }
+        check("a thread has replies of its own", alice.windows[root.id]?.items.isEmpty == false)
+        check("the channel stays beside it, divider and draft unchanged", alice.visibleIDs == [room, root.id]
+            && alice.firstUnreadIDs[room] == divider && alice.drafts[room]?.text == draft)
+        await snapshot("main-thread", MainView(session: alice), width: 1000, height: 600, showsTitleBar: true)
+        try? await Task.sleep(for: .seconds(2))
+
+        let posted = alice.notifier.postedIDs
+        let mention = "<p><span class=\"mention\" data-type=\"userMention\" data-id=\"\(alice.me.id)\" data-label=\"Alice\">@Alice</span> selftest</p>"
+        guard let inRoom = try? await bob.client.send(html: mention, to: room),
+              let inThread = try? await bob.client.send(html: mention, to: root.id) else { return check("bob can write in both", false) }
+        for sent in [inRoom, inThread] {
+            await wait("it reaches alice") { alice.items(in: sent.channelID).contains { $0.message.id == sent.id } }
+            alice.didSee(sent)
+        }
+        try? await Task.sleep(for: .seconds(2))
+        check("both on screen: read, and no notification", alice.notifier.postedIDs == posted
+            && [room, root.id].allSatisfy { alice.unread[$0] == nil && alice.mentions[$0] == nil })
+        var isReadThere = false
+        for _ in 0..<50 where !isReadThere {
+            // A mark that the server refused goes out again with the next flush.
+            alice.flushReads()
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let found = try? await alice.client.unreadMentions() else { continue }
+            isReadThere = found[room]?[inRoom.id] == nil && found[root.id]?[inThread.id] == nil
+        }
+        check("mentions seen on arrival are read on the server too", isReadThere)
+
+        func has(_ text: String, in id: String) async -> Bool {
+            (try? await alice.client.messages(in: id).messages.contains { $0.plainText == text }) == true
+        }
+        func isSent(_ id: String) -> Bool { alice.outbox[id]?.isEmpty != false }
+        alice.drafts[root.id] = .init(text: answer)
+        alice.send(in: root.id)
+        await wait("the thread send is confirmed") { isSent(root.id) }
+        var landed = await has(answer, in: root.id), strayed = await has(answer, in: room)
+        check("a thread send goes to the thread", landed && !strayed && alice.drafts[room]?.text == draft)
+        alice.send(in: room)
+        await wait("the channel send is confirmed") { isSent(room) }
+        landed = await has(draft, in: room)
+        strayed = await has(draft, in: root.id)
+        check("a channel send goes to the channel", landed && !strayed)
+
+        alice.closeThread()
+        check("closing the thread leaves the channel", alice.thread == nil && alice.selectedID == room && alice.composerFocus.id == room)
+        await deleteTestMessages(of: alice, in: root.id)
+        await deleteTestMessages(of: bob, in: root.id)
     }
 
     /// A session that does not know the DM yet, as when someone writes to you for the first time.

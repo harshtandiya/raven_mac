@@ -73,7 +73,7 @@ struct AppCommands: Commands {
                     .keyboardShortcut("o", modifiers: [.command, .shift])
             }
             .disabled(model.session == nil)
-            Button("Back to Channel") { model.session?.closeThread() }
+            Button("Close Thread") { model.session?.closeThread() }
                 .keyboardShortcut("[")
                 .disabled(model.session?.thread == nil)
         }
@@ -88,7 +88,8 @@ struct RootView: View {
 
     var body: some View {
         content
-            .frame(minWidth: 640, minHeight: 420)
+            // Room for the sidebar, the channel and a thread.
+            .frame(minWidth: 880, minHeight: 420)
             .onAppear { model.openMainWindow = { openWindow(id: "main") } }
             .onChange(of: appearsActive && model.session != nil, initial: true) { model.session?.isWindowActive = appearsActive }
             .onDisappear { model.session?.isWindowActive = false }

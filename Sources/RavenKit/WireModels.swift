@@ -137,6 +137,7 @@ extension MessagePage {
     init?(_ reply: Any?, channelID: String) {
         guard let page = WireObject(reply), page.fields["messages"] is [Any] else { return nil }
         let messages = WireObject.list(page.fields["messages"]).compactMap { Message($0, channelID: channelID) }
-        self.init(messages: messages.reversed(), hasOlder: !messages.isEmpty && page.flag("has_old_messages") ?? false)
+        self.init(messages: messages.reversed(), hasOlder: !messages.isEmpty && page.flag("has_old_messages") ?? false,
+            lastVisit: page.string("last_visit"))
     }
 }

@@ -5,8 +5,12 @@ import SwiftUI
 struct ChatTextView: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
-    /// A change moves the keyboard focus here.
-    var focus = 0
+    /// Not nil when this input should have the keyboard focus. A new value moves it here again.
+    var focus: Int?
+    var channelID = ""
+    var onFocus: () -> Void = {}
+    /// Whether a new or delayed input should still take the focus.
+    var isActive: () -> Bool = { true }
     /// Gets commands such as `insertNewline:`. Returns true when it handled the command.
     let onCommand: (Selector) -> Bool
 
@@ -15,10 +19,16 @@ struct ChatTextView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ChatTextView
-        init(_ parent: ChatTextView) { self.parent = parent }
+        /// The draft as the view and the session last agreed on it.
+        var draft: String
+        init(_ parent: ChatTextView) {
+            self.parent = parent
+            draft = parent.text
+        }
 
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
+            draft = view.string
             parent.text = view.string
         }
 
@@ -53,6 +63,9 @@ struct ChatTextView: NSViewRepresentable {
         view.minSize = .zero
         view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
         view.string = text
+        view.channelID = channelID
+        view.onFocus = onFocus
+        view.wantsFocus = isActive
 
         let scroll = NSScrollView()
         scroll.documentView = view
@@ -65,36 +78,58 @@ struct ChatTextView: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? InputTextView else { return }
-        let hasNewFocus = context.coordinator.parent.focus != focus
+        let hasNewFocus = focus != nil && context.coordinator.parent.focus != focus
         context.coordinator.parent = self
+        view.channelID = channelID
+        view.onFocus = onFocus
+        view.wantsFocus = isActive
         view.placeholder = placeholder
         view.setAccessibilityLabel(placeholder)
-        if view.string != text {
+        // Text being composed is in the view and not yet in the draft. Only a change from outside replaces it.
+        if view.string != text, !view.hasMarkedText() || text != context.coordinator.draft {
             view.inputContext?.discardMarkedText()
             view.string = text
         }
+        context.coordinator.draft = text
         // Later, because the view that gives up the focus may still be going away.
-        if hasNewFocus { Task { view.takeFocus() } }
+        if hasNewFocus { Task { if view.wantsFocus() { view.takeFocus() } } }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        guard let view = nsView.documentView as? NSTextView, let container = view.textContainer, let layout = view.layoutManager,
+        guard let view = nsView.documentView as? NSTextView,
               let width = proposal.width, width > 0, width.isFinite else { return nil }
-        container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+        // Measured aside: SwiftUI also asks for widths it does not use, and the view's own text must not wrap at those.
+        let storage = NSTextStorage(string: view.string, attributes: [.font: NSFont.systemFont(ofSize: fontSize)])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
         layout.ensureLayout(for: container)
         let lineHeight = layout.defaultLineHeight(for: .systemFont(ofSize: fontSize))
         return CGSize(width: width, height: min(max(layout.usedRect(for: container).height, lineHeight), maxHeight).rounded(.up))
     }
 }
 
-private final class InputTextView: NSTextView {
+final class InputTextView: NSTextView {
     var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
 
     override var string: String { didSet { needsDisplay = true } }
 
+    var channelID = ""
+    var onFocus: () -> Void = {}
+    var wantsFocus: () -> Bool = { false }
+
+    // Only the input in use: two of them can appear at once.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        takeFocus()
+        if wantsFocus() { takeFocus() }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let isFirst = super.becomeFirstResponder()
+        if isFirst { onFocus() }
+        return isFirst
     }
 
     func takeFocus() {
@@ -115,5 +150,54 @@ private final class InputTextView: NSTextView {
         // `string` includes half-composed text, so the placeholder never sits behind it.
         guard string.isEmpty else { return }
         placeholder.draw(at: textContainerOrigin, withAttributes: [.font: font!, .foregroundColor: NSColor.placeholderTextColor])
+    }
+}
+
+/// Typing while no text field has the focus goes to the composer that had it last. One per main window.
+struct TypeAnywhere: NSViewRepresentable {
+    let session: Session
+
+    func makeNSView(context: Context) -> TypeAnywhereView { TypeAnywhereView(session: session) }
+
+    func updateNSView(_ view: TypeAnywhereView, context: Context) { view.session = session }
+}
+
+final class TypeAnywhereView: NSView {
+    var session: Session
+    private var monitor: Any?
+
+    init(session: Session) {
+        self.session = session
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.redirect(event)
+            return event
+        }
+    }
+
+    /// Only moves the focus. The event then reaches the input, and its input method, as usual.
+    func redirect(_ event: NSEvent) {
+        guard let window, event.window === window, window.attachedSheet == nil,
+              (window.firstResponder as? NSTextView)?.isEditable != true,
+              event.modifierFlags.isDisjoint(with: [.command, .control]),
+              // A dead key, such as Option-E, has no characters yet.
+              let first = (event.characters.flatMap { $0.isEmpty ? nil : $0 } ?? event.charactersIgnoringModifiers)?.unicodeScalars.first,
+              // Not space, Return, Tab, Esc or Delete, and not the private range of arrows and function keys.
+              !first.properties.isWhitespace, first.properties.generalCategory != .control,
+              !(0xF700...0xF8FF).contains(first.value) else { return }
+        var inputs: [InputTextView] = []
+        func collect(_ view: NSView) {
+            if let input = view as? InputTextView { inputs.append(input) }
+            view.subviews.forEach(collect)
+        }
+        window.contentView.map(collect)
+        if let input = inputs.first(where: { $0.channelID == session.activeComposerID }) { window.makeFirstResponder(input) }
     }
 }
