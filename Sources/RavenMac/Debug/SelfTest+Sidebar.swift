@@ -7,6 +7,7 @@ import SwiftUI
 extension SelfTest {
     static func checkSidebar() async {
         await checkOneWorkspace()
+        await checkRailLine()
         await checkJoining()
         checkMissingServer()
         await checkPanes()
@@ -20,11 +21,43 @@ extension SelfTest {
         session.workspaces = [Workspace(id: "Acme", name: "Acme")]
         session.go(to: "general")
         guard let (window, host) = realWindow(session, width: 1200, height: 600) else { return }
-        await wait(until: { table(1, in: host)?.numberOfRows == 7 })
-        // Search, the four areas, the header and the workspace.
-        check("workspaces: one workspace still has its section", table(1, in: host)?.numberOfRows == 7)
+        await wait(until: { table(1, in: host)?.numberOfRows == 6 })
+        // The four areas, the line and the workspace.
+        check("workspaces: one workspace still has its line", table(1, in: host)?.numberOfRows == 6)
         check("workspaces: and column 2 is called by its name",
               ListColumn(session: session).title == "Acme")
+        window.orderOut(nil)
+        session.stop()
+    }
+
+    /// The line over the workspaces is a row of the list, which the keyboard must step over.
+    private static func checkRailLine() async {
+        let (session, _) = seededSession()
+        session.go(to: "general")
+        session.show(.saved)
+        guard let (window, host) = realWindow(session, width: 1200, height: 600) else { return }
+        await wait(until: { table(1, in: host)?.selectedRow == 3 })
+        guard let rail = table(1, in: host), rail.selectedRow == 3 else {
+            return check("rail line: Saved is selected in the rail", false)
+        }
+        window.makeFirstResponder(rail)
+        func press(_ key: Int, _ code: UInt16) {
+            let characters = String(UnicodeScalar(key)!)
+            rail.keyDown(with: NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
+        }
+        press(NSDownArrowFunctionKey, 125)
+        await wait("rail line: ↓ goes from Saved to the first workspace") {
+            session.area == .workspace("Acme") && rail.selectedRow == 5
+        }
+        press(NSUpArrowFunctionKey, 126)
+        await wait("rail line: and ↑ back") { session.area == .saved && rail.selectedRow == 3 }
+        // No workspace at all, so nothing to set apart.
+        session.channels = session.channels.filter { $0.value.isDirectMessage }
+        await wait(until: { rail.numberOfRows == 4 })
+        check("rail line: no line without workspaces", rail.numberOfRows == 4)
         window.orderOut(nil)
         session.stop()
     }

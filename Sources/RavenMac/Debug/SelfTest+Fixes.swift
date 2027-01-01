@@ -555,12 +555,19 @@ extension SelfTest {
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })
         session.show(.notifications)
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })
-        let needed = ["Search", "DMs", "Threads", "Notifications", "Saved", "More"].map {
+        let needed = ["DMs", "Threads", "Notifications", "Saved", "More"].map {
             NSHostingView(rootView: Text($0).font(AreaRow<Image>.labelFont).fixedSize()).fittingSize.width
         }.max()!
         /// The row's content reaches past its cell, into the list's inset.
         func room() -> CGFloat { areas.view(atColumn: 0, row: areas.selectedRow, makeIfNecessary: false)?.frame.width ?? 0 }
+        /// The system's pill behind the selected row, which it draws as a view of its own.
+        func pill() -> CGFloat {
+            areas.rowView(atRow: areas.selectedRow, makeIfNecessary: false)
+                .flatMap { views(NSVisualEffectView.self, in: $0).first }?.frame.width ?? 0
+        }
         await wait(until: { room() > 0 })
+        print("      rail: the selection is \(pill()) wide")
+        check("rail: a label stays inside the selection's shape", AreaRow<Image>.labelWidth <= pill())
         print("      rail: the widest label needs \(needed), a row is \(AreaRow<Image>.labelWidth), its cell \(room()), the rail \(areas.enclosingScrollView?.frame.width ?? 0)")
         check("rail: every label fits in full",
               needed <= AreaRow<Image>.labelWidth && room() + 16 >= AreaRow<Image>.labelWidth)

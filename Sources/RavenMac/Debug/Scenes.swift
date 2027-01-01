@@ -228,6 +228,11 @@ struct UIScene {
                 name: "डिज़ाइन समीक्षा and the very long planning of everything for the release of next year", kind: .open,
                 about: "A description that goes on for much longer than the field can show at once")
         },
+        view("new-workspace", "the form for a new workspace", width: 320, height: 250) { SelfTest.newWorkspaceView() },
+        view("new-workspace-refused", "a workspace the server refused", width: 320, height: 300) {
+            SelfTest.newWorkspaceView(
+                name: "Design Guild", kind: .private, about: "Crits and reviews", failure: "Only Raven admins can create workspaces.")
+        },
         view("switcher", "⌘K", width: 540, height: 480) { AnyView(QuickSwitcher(session: SelfTest.syntheticSession()).padding(40)) },
         view("switcher-query", "⌘K with a search", width: 540, height: 200) {
             AnyView(QuickSwitcher(session: SelfTest.syntheticSession(), query: "des").padding(40))

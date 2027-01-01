@@ -83,6 +83,8 @@ final class Session {
     var workspaces: [Workspace] = []
     /// Public ones I am not in. Kept apart, so none of them can look joined.
     var joinableWorkspaces: [Workspace] = []
+    /// Whether the server lets me make a workspace.
+    var canCreateWorkspaces = false
     var pinnedIDs: Set<String> = [] { didSet { if oldValue != pinnedIDs { keepPlace() } } }
     /// Who is in a channel, for the faces in its header.
     var memberIDs: [String: [String]] = [:]

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// In full screen the system keeps the title bar in a window of its own. It comes down with the menu bar and lies over
-/// the app, solid over the lists. This moves the app down by as much, so that it covers nothing.
+/// The toolbar strip is always there, and the app starts under it. In full screen the system keeps the strip in a
+/// window of its own, which comes down with the menu bar and would lie over the top of the app. This moves the app down
+/// by as much as the strip has come down, so that it covers nothing.
 struct RoomForTitleBar: ViewModifier {
     @ViewState private var drop: CGFloat = 0
 
@@ -57,7 +58,11 @@ final class TitleBarWatchView: NSView {
 
     private func measure() {
         var next: CGFloat = 0
-        if let window, let bar = titleBar, bar.isVisible { next = max(0, window.frame.maxY - bar.frame.minY) }
+        if let window, let bar = titleBar, bar.isVisible {
+            // Where the strip always is, the app keeps room for it. Only what it comes down by counts.
+            let strip = window.frame.height - window.contentLayoutRect.maxY
+            next = max(0, window.frame.maxY - bar.frame.minY - strip)
+        }
         guard next != drop else { return }
         drop = next
         changed(next)

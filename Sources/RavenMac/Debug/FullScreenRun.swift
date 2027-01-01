@@ -20,14 +20,14 @@ enum FullScreenRun {
             await pause(0.8)
             // The displays by their place in the list, the one with the menu bar first.
             for index in (ProcessInfo.processInfo.environment["RAVEN_DISPLAYS"] ?? "1").split(separator: ",").compactMap({ Int($0) })
-            where NSScreen.screens.indices.contains(index) { await visit(NSScreen.screens[index], "\(folder)/\(index)") }
+            where NSScreen.screens.indices.contains(index) { await visit(NSScreen.screens[index], "\(folder)/\(index)", session) }
             exit(0)
         }
     }
 
     private static func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
 
-    private static func visit(_ screen: NSScreen, _ path: String) async {
+    private static func visit(_ screen: NSScreen, _ path: String, _ session: Session) async {
         guard let window = NSApp.windows.first(where: { $0.toolbar != nil }) else { return print("fullscreen: no window") }
         let area = CGRect(
             x: screen.frame.minX, y: NSScreen.screens[0].frame.height - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
@@ -46,6 +46,11 @@ enum FullScreenRun {
         move(to: CGPoint(x: area.midX, y: area.midY))
         await pause(1)
         shoot(area, path + "-after")
+        session.isSwitcherShown = true
+        await pause(1)
+        shoot(area, path + "-switcher")
+        session.isSwitcherShown = false
+        await pause(0.6)
         window.toggleFullScreen(nil)
         CGWarpMouseCursorPosition(before)
         for _ in 0..<60 where window.standardWindowButton(.closeButton)?.window !== window { await pause(0.1) }
@@ -59,6 +64,10 @@ enum FullScreenRun {
 
     /// Covered by this app alone: it is in full screen there.
     private static func shoot(_ area: CGRect, _ path: String) {
+        // The owner may have gone to another app: never a picture of that.
+        guard NSApp.isActive, NSApp.windows.contains(where: { $0.styleMask.contains(.fullScreen) && $0.isOnActiveSpace }) else {
+            return print("fullscreen: not in front, no picture \(path)")
+        }
         let process = Process()
         process.executableURL = URL(filePath: "/usr/sbin/screencapture")
         process.arguments = ["-x", "-R\(Int(area.minX)),\(Int(area.minY)),\(Int(area.width)),\(Int(area.height))", path + ".png"]

@@ -10,6 +10,8 @@ struct AvatarView: View {
     var isOnline = false
     /// The color behind the avatar, around the presence dot.
     var ring = Theme.card
+    /// Only my own, at the bottom of the rail, which has the corners of the workspace tiles above it.
+    var isSquare = false
     let load: (String) async throws -> Data
 
     @ViewState private var image: CGImage?
@@ -28,11 +30,12 @@ struct AvatarView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(.circle)
+        .clipShape(isSquare ? AnyShape(.rect(cornerRadius: size * 5 / 24, style: .continuous)) : AnyShape(.circle))
         .overlay(alignment: .bottomTrailing) {
             if isOnline {
                 Circle().fill(Theme.online).padding(2).background(ring, in: .circle)
-                    .frame(width: 10, height: 10).offset(x: 2, y: 2)
+                    // A square's corner is further out than a circle's edge.
+                    .frame(width: 10, height: 10).offset(x: isSquare ? 3 : 2, y: isSquare ? 3 : 2)
             }
         }
         .accessibilityHidden(true)

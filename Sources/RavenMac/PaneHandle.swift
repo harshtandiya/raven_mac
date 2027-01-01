@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The gap beside a pane, which drags to make the pane wider or narrower. An AppKit view: it is a splitter to
-/// VoiceOver, never drags the window from under the title bar, and the self-test can drag it.
+/// VoiceOver, and the self-test can drag it.
 struct PaneHandle: NSViewRepresentable {
     let name: String
     /// Of the pane, as it is now.
@@ -28,7 +28,6 @@ final class PaneHandleView: NSView {
 
     required init?(coder: NSCoder) { fatalError("no nib") }
 
-    override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func resetCursorRects() { addCursorRect(bounds, cursor: .columnResize) }
 

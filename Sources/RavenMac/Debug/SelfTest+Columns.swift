@@ -137,6 +137,7 @@ extension SelfTest {
         // As `.windowStyle(.hiddenTitleBar)` makes the real one.
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        window.toolbarStyle = .unifiedCompact
         window.animationBehavior = .none
         window.appearance = NSAppearance(named: appearance)
         let host = NSHostingView(rootView: MainView(session: session).frame(minWidth: MainView.minimumWidth, minHeight: 420).defaultAppStorage(store))
@@ -180,30 +181,38 @@ extension SelfTest {
                   && widths[3] >= PaneWidths.threadLimits.lowerBound)
         check("columns: and the thread ends inside the window", cards()[1].maxX <= MainView.minimumWidth - Theme.gap + 0.5)
 
-        // The titles of column 2 and of the cards have their center 26 points from the top.
+        // The window buttons and the field in the strip have their center 20 points from the top.
         let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
             .compactMap { window.standardWindowButton($0) }
             .map { window.frame.height - $0.convert($0.bounds, to: nil).midY }
         print("      columns: window buttons \(buttons) points from the top")
-        check("columns: the window buttons are level with the titles",
-              buttons.count == 3 && buttons.allSatisfy { abs($0 - 26) <= 1 })
+        check("columns: the window buttons are level with the search field",
+              buttons.count == 3 && buttons.allSatisfy { abs($0 - 20) <= 1 })
         let middle = window.standardWindowButton(.miniaturizeButton).map { $0.convert($0.bounds, to: nil).midX } ?? 0
         check("columns: and centered over the rail (\(middle))", abs(middle - AreaList.width / 2) <= 1)
 
-        // Rows that hold an area or a workspace, not the space between the two groups.
+        // The one wide item of the strip. One that does not fit goes to the overflow menu and leaves the visible ones.
+        let field = window.toolbar?.visibleItems?.compactMap(\.view).map { $0.convert($0.bounds, to: nil) }
+            .max { $0.width < $1.width } ?? .zero
+        print("      columns: the search field is \(field), \(window.frame.height - field.midY) from the top")
+        check("columns: the search field fits the smallest window, right of the rail",
+              field.width >= 400 && field.minX >= AreaList.width && field.maxX <= MainView.minimumWidth)
+        check("columns: and is level with the window buttons", abs(window.frame.height - field.midY - 20) <= 1)
+
+        // Rows that hold an area or a workspace, not the line between the two groups.
         let heights = (0..<rows.numberOfRows).filter { rows.view(atColumn: 0, row: $0, makeIfNecessary: false) != nil }
             .map { rows.rect(ofRow: $0).height }.filter { $0 > 30 }
         print("      columns: row heights \(heights)")
         check("columns: all rows of the rail are as tall as each other", heights.count >= 6 && Set(heights).count == 1)
 
-        checkRailBadge(window, rows, row: 1)
+        checkRailBadge(window, rows, row: 0)
 
-        // The list ends under the window buttons and above my avatar, so no row scrolls behind them.
+        // The list ends under the strip and above my avatar, so no row scrolls behind them.
         if let scroll = rows.enclosingScrollView {
             let frame = scroll.convert(scroll.bounds, to: nil)
             let clear = window.frame.height - frame.maxY
             print("      columns: the rail's list starts \(clear) points from the top and ends \(frame.minY) from the bottom")
-            check("columns: rows scroll neither under the window buttons nor under me", clear >= 33 && frame.minY >= 49)
+            check("columns: rows scroll neither under the strip nor under me", clear >= 40 && frame.minY >= 49)
         }
 
         // After the app has been used for a while: an update of the split view must not bring folding back.
@@ -295,12 +304,16 @@ extension SelfTest {
     }
 
     /// The darkest and lightest points of the labels in column 1, and what most of it looks like.
-    private static func shades(_ bitmap: NSBitmapImageRep, width: CGFloat) -> (low: CGFloat, middle: CGFloat, high: CGFloat) {
-        let scale = CGFloat(bitmap.pixelsWide) / width
+    private static func shades(_ bitmap: NSBitmapImageRep, _ window: NSWindow, _ host: NSView)
+        -> (low: CGFloat, middle: CGFloat, high: CGFloat)
+    {
+        let scale = CGFloat(bitmap.pixelsWide) / window.frame.width
+        // Notifications and Saved, which have no badge here: its white number would pass for a label.
+        guard let rail = table(1, in: host), rail.numberOfRows > 3 else { return (0, 0, 0) }
+        let rows = rail.convert(rail.rect(ofRow: 2).union(rail.rect(ofRow: 3)), to: nil)
         var all: [CGFloat] = []
         for x in stride(from: Int(16 * scale), to: Int((AreaList.width - 8) * scale), by: 1) {
-            // Notifications and Saved, which have no badge here: its white number would pass for a label.
-            for y in stride(from: Int(214 * scale), to: Int(326 * scale), by: 1) {
+            for y in stride(from: Int((window.frame.height - rows.maxY) * scale), to: Int((window.frame.height - rows.minY) * scale), by: 1) {
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                 all.append((color.redComponent + color.greenComponent + color.blueComponent) / 3)
             }
@@ -420,6 +433,7 @@ extension SelfTest {
             Workspace(id: "design-hi", name: "डिज़ाइन टीम"),
         ]
         session.joinableWorkspaces = [Workspace(id: "Book Club", name: "Book Club")]
+        session.canCreateWorkspaces = true
         session.pinnedIDs = ["general"]
         session.memberIDs["general"] = ["u1", "u2", "u3", "u4"]
         session.mentions = ["general": ["x"]]
@@ -459,7 +473,7 @@ extension SelfTest {
             checkPillText(bitmap, window, host, column: column, "\(name) \(suffix)")
         }
         if name == "channel-thread" {
-            let (low, middle, high) = shades(bitmap, width: window.frame.width)
+            let (low, middle, high) = shades(bitmap, window, host)
             print("      column 1 \(suffix): shades \(low) \(middle) \(high)")
             check("columns: column 1 text is \(suffix == "dark" ? "light on dark" : "dark on light")",
                   suffix == "dark" ? middle < 0.3 && high > 0.5 : middle > 0.8 && low < 0.7)

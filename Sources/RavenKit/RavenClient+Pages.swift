@@ -26,6 +26,22 @@ extension RavenClient {
         try await http.post("raven.api.workspaces.join_workspace", ["workspace": id])
     }
 
+    /// Only Raven admins and system managers may.
+    public func canCreateWorkspace() async throws -> Bool {
+        // `docname` has to be there, also empty.
+        let reply = try await http.get(
+            "frappe.client.has_permission", [("doctype", "Raven Workspace"), ("docname", ""), ("perm_type", "create")])
+        return try decoded(reply) { $0.flag("has_permission") }
+    }
+
+    /// A new workspace, with me as its admin. Its name is its id. `kind` is public or private.
+    public func createWorkspace(_ name: String, kind: Channel.Kind, about: String) async throws -> Workspace {
+        let reply = try await http.post("frappe.client.insert", ["doc": [
+            "doctype": "Raven Workspace", "workspace_name": name, "type": kind.rawValue, "description": about,
+        ]])
+        return try decoded(reply) { Workspace(named: $0) }
+    }
+
     /// The web app calls these Favorites. They live on the user's own `Raven User`.
     public func pinnedChannelIDs() async throws -> Set<String> {
         try pins(await http.get("raven.api.raven_users.get_current_raven_user"))

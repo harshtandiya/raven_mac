@@ -221,6 +221,21 @@ extension Session {
         if joinableWorkspaces != found.joinable { joinableWorkspaces = found.joinable }
     }
 
+    /// Only some roles may make a workspace, so the server is asked. Anything but a yes hides the button.
+    func loadWorkspaceRight() async {
+        let may = (try? await client.canCreateWorkspace()) ?? false
+        if !isStopped { canCreateWorkspaces = may }
+    }
+
+    /// A workspace I have just joined or made. Said here too, so that it can be shown even if the reload fails.
+    func add(_ workspace: Workspace) async {
+        workspaceRevision += 1
+        joinableWorkspaces.removeAll { $0.id == workspace.id }
+        if !workspaces.contains(where: { $0.id == workspace.id }) { workspaces.append(workspace) }
+        await loadWorkspaces()
+        await refreshChannels()
+    }
+
     func refreshPinned() async {
         let revision = pinnedRevision
         guard let found = try? await client.pinnedChannelIDs(), !isStopped, revision == pinnedRevision else { return }
@@ -241,12 +256,7 @@ extension Session {
                 return await loadWorkspaces()
             }
             guard !isStopped else { return }
-            // Said here too, so that it can be shown even if the reload fails.
-            workspaceRevision += 1
-            joinableWorkspaces.removeAll { $0.id == workspace.id }
-            workspaces.append(workspace)
-            await loadWorkspaces()
-            await refreshChannels()
+            await add(workspace)
             guard !isStopped else { return }
             show(.workspace(workspace.id))
         }
@@ -259,6 +269,7 @@ extension Session {
             Task { await loadWorkspaces() }
             Task { await refreshPinned() }
         }
+        Task { await loadWorkspaceRight() }
         refetchUnreadThreads(after: .zero)
         refreshPresence()
         notificationList.reload()

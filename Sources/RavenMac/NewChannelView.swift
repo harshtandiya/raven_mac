@@ -77,9 +77,9 @@ struct NewChannelView: View {
                 TextField("Name", text: $form.name).focused($isNameFocused)
                 if !form.channelName.isEmpty {
                     if !Channel.isAllowedName(form.channelName) {
-                        note("Use letters, numbers and hyphens, up to 50 characters.")
+                        FormNote(text: "Use letters, numbers and hyphens, up to 50 characters.")
                     } else if form.channelName != form.name {
-                        note("Will be created as \(form.channelName)")
+                        FormNote(text: "Will be created as \(form.channelName)")
                     }
                 }
                 Picker("Type", selection: $form.kind) {
@@ -88,19 +88,15 @@ struct NewChannelView: View {
                     Text("Open").tag(Channel.Kind.open)
                 }
                 .pickerStyle(.segmented)
-                note(meaning)
+                FormNote(text: meaning)
                 TextField("Description", text: $form.about, prompt: Text("Optional"))
             }
             .formStyle(.columns)
             .textFieldStyle(.roundedBorder)
             .disabled(form.isCreating)
-            if let failure = form.failure {
-                Label(failure, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+            FormFoot(failure: form.failure, isCreating: form.isCreating, canCreate: form.canCreate, cancel: close) {
+                Task { await form.create(in: workspace, of: session, close: close) }
             }
-            buttons
         }
         // The column header's borderless icons must not reach in here.
         .buttonStyle(.automatic)
@@ -111,21 +107,6 @@ struct NewChannelView: View {
         .onDisappear { form.isClosed = true }
     }
 
-    private var buttons: some View {
-        HStack {
-            Spacer()
-            if form.isCreating { ProgressView().controlSize(.small).accessibilityLabel("Creating") }
-            Button("Cancel", role: .cancel, action: close).keyboardShortcut(.cancelAction)
-            Button { Task { await form.create(in: workspace, of: session, close: close) } } label: {
-                Text("Create").buttonInk(isEnabled: form.canCreate)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(form.canCreate ? Theme.button : Theme.fill)
-            .keyboardShortcut(.defaultAction)
-            .disabled(!form.canCreate)
-        }
-    }
-
     private var meaning: String {
         switch form.kind {
         case .public: "Anyone in the workspace can join it."
@@ -133,10 +114,43 @@ struct NewChannelView: View {
         case .open: "Everyone in the workspace is a member."
         }
     }
+}
 
-    private func note(_ text: String) -> some View {
+/// A line under a field of a form in a popover.
+struct FormNote: View {
+    let text: String
+
+    var body: some View {
         // The form's column lets a plain row run past its edge, unless the row is told to fill it and no more.
         Text(text).font(.caption).foregroundStyle(.secondary)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The foot of such a form: why the server refused, then Cancel and Create.
+struct FormFoot: View {
+    let failure: String?
+    let isCreating: Bool
+    let canCreate: Bool
+    let cancel: () -> Void
+    let create: () -> Void
+
+    var body: some View {
+        if let failure {
+            Label(failure, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        HStack {
+            Spacer()
+            if isCreating { ProgressView().controlSize(.small).accessibilityLabel("Creating") }
+            Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+            Button(action: create) { Text("Create").buttonInk(isEnabled: canCreate) }
+                .buttonStyle(.borderedProminent)
+                .tint(canCreate ? Theme.button : Theme.fill)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canCreate)
+        }
     }
 }

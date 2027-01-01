@@ -18,9 +18,7 @@ struct ListColumn: View {
             }
             list
         }
-        .padding(.top, Theme.gap)
-        .background(Theme.canvas)
-        .ignoresSafeArea(.container, edges: .top)
+        .background(Theme.canvas, ignoresSafeAreaEdges: [])
         .onChange(of: session.area) { query = "" }
         // The server searches threads, so it waits for a pause in the typing.
         .task(id: query) {

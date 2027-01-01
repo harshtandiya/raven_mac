@@ -22,8 +22,9 @@ struct RavenMacApp: App {
         Window("Raven", id: "main") {
             RootView(model: delegate.model)
         }
-        // The cards reach up into the title bar.
+        // No title and no bar of its own, only the toolbar strip. The cards start under that.
         .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unifiedCompact)
         .defaultSize(width: 1180, height: 740)
         .defaultLaunchBehavior(.presented)
         .commands { AppCommands(model: delegate.model) }

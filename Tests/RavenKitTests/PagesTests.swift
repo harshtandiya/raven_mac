@@ -108,6 +108,23 @@ struct PagesTests {
         }
     }
 
+    @Test func makingAWorkspaceIsAskedFirstAndSendsItsDocument() async throws {
+        #expect(try await replying("maynot.test", #"{"has_permission": false}"#).canCreateWorkspace() == false)
+        let may = replying("may.test", #"{"has_permission": true}"#)
+        #expect(try await may.canCreateWorkspace())
+        let asked = try #require(calls("may.test").first)
+        #expect(asked.method == "frappe.client.has_permission")
+        #expect(asked.query == ["doctype": "Raven Workspace", "docname": "", "perm_type": "create"])
+
+        let client = replying("newspace.test", #"{"name": "Design Guild", "workspace_name": "Design Guild", "logo": null}"#)
+        let workspace = try await client.createWorkspace("Design Guild", kind: .private, about: "Crit")
+        #expect(workspace == Workspace(id: "Design Guild", name: "Design Guild"))
+        let call = try #require(calls("newspace.test").first)
+        #expect(call.method == "frappe.client.insert" && call.body == ["doc": [
+            "doctype": "Raven Workspace", "workspace_name": "Design Guild", "type": "Private", "description": "Crit",
+        ]])
+    }
+
     @Test func threadListsAskForTheRightThing() async throws {
         let client = replying("threads.test", "[]")
         _ = try await client.threads(.mine, search: "", unreadOnly: false, offset: 0, limit: 10)
@@ -244,6 +261,7 @@ struct PagesTests {
             await #expect(throws: RavenError.badResponse) { try await call() }
         }
         await bad { try await client.workspaces() }
+        await bad { try await client.canCreateWorkspace() }
         await bad { try await client.threads(.mine, search: "", unreadOnly: false, offset: 0, limit: 1) }
         await bad { try await client.unreadThreads() }
         await bad { try await client.notifications(offset: 0, limit: 1) }

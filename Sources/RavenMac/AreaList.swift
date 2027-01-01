@@ -5,7 +5,7 @@ import SwiftUI
 /// material and the selection.
 struct AreaList: View {
     /// The window's three buttons sit centred over it.
-    static let width: CGFloat = 98
+    static let width: CGFloat = 84
 
     let session: Session
     @ViewState private var isPickingWorkspace = false
@@ -15,31 +15,33 @@ struct AreaList: View {
         // Not insets over the list: rows that scroll would show through the window buttons and me.
         VStack(spacing: 0) {
             List(selection: selection) {
-                row(.search, "Search", "magnifyingglass")
                 row(.directMessages, "DMs", "bubble.left.and.bubble.right", count: session.directMessageCount)
                 row(.threads, "Threads", "text.bubble", count: session.unreadThreadCount)
                 row(.notifications, "Notifications", "bell", count: session.unreadNotificationCount)
                 row(.saved, "Saved", "bookmark")
-                // No header: "Workspaces" is wider than the rail. The gap sets them apart.
-                if !workspaces.isEmpty || !session.joinableWorkspaces.isEmpty {
-                    Section {
-                        ForEach(workspaces) { workspace in
-                            AreaRow(title: workspace.name, count: session.mentionCount(in: workspace.id)) {
-                                WorkspaceTile(workspace: workspace, size: 24, load: session.client.data(at:))
-                            }
-                            .tag(Area.workspace(workspace.id))
-                            .help(workspace.name)
-                        }
-                        if !session.joinableWorkspaces.isEmpty { more }
-                    }
+                // No header: "Workspaces" is wider than the rail. A line sets them apart, in a row of its own in place of a
+                // section's gap. The keys step over it. Out to the selection's width.
+                if !workspaces.isEmpty {
+                    Divider().padding(.horizontal, -6).selectionDisabled().accessibilityHidden(true)
                 }
+                ForEach(workspaces) { workspace in
+                    AreaRow(title: workspace.name, count: session.mentionCount(in: workspace.id)) {
+                        WorkspaceTile(workspace: workspace, size: 24, load: session.client.data(at:))
+                    }
+                    .tag(Area.workspace(workspace.id))
+                    .help(workspace.name)
+                }
+                if !session.joinableWorkspaces.isEmpty { more }
             }
             .listStyle(.sidebar)
+            // The line's row is as low as the system lets a sidebar row be. The other rows have their own height.
+            .environment(\.sidebarRowSize, .small)
             // A scroller that is always shown would take a fifth of the rail.
             .scrollIndicators(.never)
             .background(ClickHandsOnFocus())
             // A list that touches the title bar reaches under it.
             .padding(.top, 1)
+            if session.canCreateWorkspaces { NewWorkspaceButton(session: session) }
             me
         }
     }
@@ -75,7 +77,7 @@ struct AreaList: View {
         let isOnline = session.isOnline(session.me.id)
         let name = "\(session.me.fullName), \(isOnline ? "Online" : "Away")"
         return AvatarView(
-            user: session.me, name: session.me.fullName, size: 32, isOnline: isOnline, ring: .clear,
+            user: session.me, name: session.me.fullName, size: 32, isOnline: isOnline, ring: .clear, isSquare: true,
             load: session.client.data(at:)
         )
         .help(name)
@@ -190,8 +192,8 @@ struct JoinableList: View {
 
 /// An icon with its name under it. Every row is as tall as the others, whatever its icon and script.
 struct AreaRow<Icon: View>: View {
-    /// The whole width of the selection, so that "Notifications" fits.
-    static var labelWidth: CGFloat { 78 }
+    /// Inside the selection's shape, and wide enough for "Notifications".
+    static var labelWidth: CGFloat { 64 }
     static var labelFont: Font { .system(size: 10, weight: .medium) }
 
     let title: String
@@ -205,7 +207,8 @@ struct AreaRow<Icon: View>: View {
                 .frame(width: 24, height: 24)
                 // From its own left edge, so a wide number grows away from the symbol.
                 .overlay(alignment: .topLeading) {
-                    if count > 0 { CountBadge(count: count).fixedSize().offset(x: 15, y: -4) }
+                    // "99+" is wider, so it starts further in, to end inside the selection.
+                    if count > 0 { CountBadge(count: count).fixedSize().offset(x: count > 99 ? 11 : 15, y: -4) }
                 }
             // One weight for both states, or the label shifts when it is selected.
             Text(title).font(Self.labelFont).lineLimit(1)

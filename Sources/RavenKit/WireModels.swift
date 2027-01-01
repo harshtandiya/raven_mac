@@ -167,7 +167,7 @@ extension Workspace {
         self.init(named: row)
     }
 
-    private init?(named row: WireObject) {
+    init?(named row: WireObject) {
         guard let id = row.string("name") else { return nil }
         self.init(id: id, name: row.string("workspace_name") ?? id, logoPath: row.string("logo"))
     }

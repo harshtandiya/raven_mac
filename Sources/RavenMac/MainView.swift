@@ -4,7 +4,7 @@ import SwiftUI
 /// Column 1, and beside it the list of the selected area, the conversation in a card, and a thread in another.
 struct MainView: View {
     /// The rail, the list, the conversation and a thread, each at its narrowest, with the gaps between.
-    static let minimumWidth: CGFloat = 936
+    static let minimumWidth: CGFloat = 922
 
     let session: Session
     /// The width right of column 1.
@@ -22,15 +22,12 @@ struct MainView: View {
                 .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(AreaList.width)
         } detail: {
-            panes
+            panes.toolbar {
+                ToolbarItem(placement: .principal) { SearchField(session: session) }
+            }
         }
         .toolbar(removing: .title)
-        // Draws nothing. A window with no toolbar item has no toolbar, and its three buttons move up out of line
-        // with the titles.
-        .toolbar { ToolbarSpacer(.fixed) }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        // In full screen the system draws the toolbar as an opaque strip, over the cards that reach up under it.
-        .windowToolbarFullScreenVisibility(.onHover)
         .modifier(RoomForTitleBar())
         // No background of its own behind the split view: the sidebar shows the system's material.
         .containerBackground(Theme.canvas, for: .window)
@@ -47,8 +44,7 @@ struct MainView: View {
             handle(PaneHandle(name: "Width of the list", width: widths.list, range: widths.listRange) { listWidth = $0 })
             ConversationCard(session: session)
                 .card()
-                .padding(.vertical, Theme.gap)
-                .ignoresSafeArea(.container, edges: .top)
+                .padding(.bottom, Theme.gap)
             if let thread = session.thread, isThreadBeside {
                 handle(PaneHandle(name: "Width of the thread", width: widths.thread, range: widths.threadRange, isOnRight: true) {
                     threadWidth = $0
@@ -56,8 +52,7 @@ struct MainView: View {
                 ThreadPane(session: session, thread: thread, isPage: false)
                     .card()
                     .frame(width: widths.thread)
-                    .padding(.vertical, Theme.gap)
-                    .ignoresSafeArea(.container, edges: .top)
+                    .padding(.bottom, Theme.gap)
                     .modifier(ThreadEntrance(byMouse: session.isThreadOpenedByMouse))
             }
         }
@@ -73,8 +68,29 @@ struct MainView: View {
         handle
             .frame(width: Theme.gap + 4)
             .padding(.horizontal, -2)
-            .ignoresSafeArea(.container, edges: .top)
             .zIndex(1)
+    }
+}
+
+/// Looks like a field, opens Search. The toolbar draws the capsule. It fits the strip of the smallest window.
+private struct SearchField: View {
+    let session: Session
+
+    var body: some View {
+        Button { session.openSearch() } label: {
+            // No Spacer: with one in it the toolbar takes the whole button for a space.
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                Text("Search messages and files").frame(maxWidth: .infinity, alignment: .leading)
+                Text("⌘F").font(.caption)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+            .frame(width: 400)
+        }
+        .accessibilityLabel("Search")
+        .help("Search messages and files (⌘F)")
     }
 }
 
