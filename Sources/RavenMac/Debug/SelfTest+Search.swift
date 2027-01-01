@@ -520,6 +520,9 @@ extension SelfTest {
                   SearchFakeSite.calls().count == callsDuringBeta)
             SearchFakeSite.release(query: "beta", body: #"{"message": [\#(jsonRow(id: "b1", content: "beta", creation: "2026-12-31 11:00:00"))]}"#)
             await wait("review 8d: beta replaces stale rows") { loader.items.map(\.messageID) == ["b1"] }
+            await pause(100)
+            // A queued next page would only go out now, with the old query's cursor.
+            check("review 8e: and nothing was queued behind it", SearchFakeSite.calls().count == callsDuringBeta)
             session.stop()
         }
 
