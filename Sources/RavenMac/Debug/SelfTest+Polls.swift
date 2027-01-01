@@ -156,7 +156,7 @@ extension SelfTest {
 
         // Stop (logout) clears cache.
         session.stop()
-        check("polls: stop clears cache and queues", session.polls.isEmpty && session.pollLoadQueue.isEmpty && session.activePollLoads.isEmpty)
+        check("polls: stop clears cache and queues", session.polls.isEmpty && session.pollQueue.pollLoadQueue.isEmpty && session.pollQueue.activePollLoads.isEmpty)
     }
 
     private static func checkPollOptimisticAndRaces() async {

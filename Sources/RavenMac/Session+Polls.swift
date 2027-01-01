@@ -13,6 +13,16 @@ enum PollState: Sendable, Hashable {
     }
 }
 
+/// Which polls wait, load or are out of date. Nothing draws from it.
+final class PollQueue {
+    var pollRevisions: [String: Int] = [:]
+    var pollLoadQueue: [String] = []
+    var activePollLoads: Set<String> = []
+    var pendingPollRefreshes: Set<String> = []
+    var stalePollIDs: Set<String> = []
+    var pendingPollExpectations: [String: (Poll) -> Bool] = [:]
+}
+
 extension Session {
     private static let maxConcurrentPollLoads = 3
 
@@ -20,26 +30,26 @@ extension Session {
 
     /// Called when a poll row enters the screen. Loads once, and refetches if stale or previously failed.
     func pollAppeared(_ messageID: String) {
-        if case .loaded = polls[messageID], !stalePollIDs.contains(messageID) { return }
-        if activePollLoads.contains(messageID) || pollLoadQueue.contains(messageID) { return }
+        if case .loaded = polls[messageID], !pollQueue.stalePollIDs.contains(messageID) { return }
+        if pollQueue.activePollLoads.contains(messageID) || pollQueue.pollLoadQueue.contains(messageID) { return }
         if polls[messageID] == nil || polls[messageID]?.poll == nil { polls[messageID] = .loading }
-        pollLoadQueue.append(messageID)
+        pollQueue.pollLoadQueue.append(messageID)
         pumpPollLoads()
     }
 
     /// Re-fetches a poll (on visible `poll_update`, reconnect, retry, or after a vote/retract/close settles).
     func refreshPoll(_ messageID: String, force: Bool = false) {
-        stalePollIDs.insert(messageID)
+        pollQueue.stalePollIDs.insert(messageID)
         if !force, busyPollIDs.contains(messageID) {
-            pendingPollRefreshes.insert(messageID)
+            pollQueue.pendingPollRefreshes.insert(messageID)
             return
         }
-        if activePollLoads.contains(messageID) {
-            pendingPollRefreshes.insert(messageID)
+        if pollQueue.activePollLoads.contains(messageID) {
+            pollQueue.pendingPollRefreshes.insert(messageID)
             return
         }
-        pollLoadQueue.removeAll { $0 == messageID }
-        pollLoadQueue.insert(messageID, at: 0)
+        pollQueue.pollLoadQueue.removeAll { $0 == messageID }
+        pollQueue.pollLoadQueue.insert(messageID, at: 0)
         if polls[messageID] == nil { polls[messageID] = .loading }
         pumpPollLoads()
     }
@@ -60,7 +70,7 @@ extension Session {
 
     /// Marks every cached poll stale on reconnect and refetches only the ones currently visible.
     func refreshVisiblePolls() {
-        stalePollIDs.formUnion(polls.keys)
+        pollQueue.stalePollIDs.formUnion(polls.keys)
         var visible: Set<String> = []
         for channelID in visibleIDs {
             for item in windows[channelID]?.items ?? [] where item.message.kind == .poll {
@@ -77,38 +87,38 @@ extension Session {
     func markChannelPollsStale(_ channelID: String) {
         guard let window = windows[channelID] else { return }
         for item in window.items where item.message.kind == .poll {
-            if polls[item.message.id] != nil { stalePollIDs.insert(item.message.id) }
+            if polls[item.message.id] != nil { pollQueue.stalePollIDs.insert(item.message.id) }
         }
     }
 
     func receivePollUpdate(channelID: String, messageID: String) {
-        guard polls[messageID] != nil || activePollLoads.contains(messageID) || pollLoadQueue.contains(messageID) else {
+        guard polls[messageID] != nil || pollQueue.activePollLoads.contains(messageID) || pollQueue.pollLoadQueue.contains(messageID) else {
             return
         }
         if isPollVisible(messageID, in: channelID) {
             refreshPoll(messageID)
         } else {
-            stalePollIDs.insert(messageID)
+            pollQueue.stalePollIDs.insert(messageID)
         }
     }
 
     private func nextPollRevision(for messageID: String) -> Int {
-        let next = pollRevisions[messageID, default: 0] + 1
-        pollRevisions[messageID] = next
+        let next = pollQueue.pollRevisions[messageID, default: 0] + 1
+        pollQueue.pollRevisions[messageID] = next
         return next
     }
 
     private func pumpPollLoads() {
-        while !isStopped, activePollLoads.count < Self.maxConcurrentPollLoads, !pollLoadQueue.isEmpty {
-            let messageID = pollLoadQueue.removeFirst()
-            guard !activePollLoads.contains(messageID) else { continue }
+        while !isStopped, pollQueue.activePollLoads.count < Self.maxConcurrentPollLoads, !pollQueue.pollLoadQueue.isEmpty {
+            let messageID = pollQueue.pollLoadQueue.removeFirst()
+            guard !pollQueue.activePollLoads.contains(messageID) else { continue }
             if busyPollIDs.contains(messageID) {
-                pendingPollRefreshes.insert(messageID)
+                pollQueue.pendingPollRefreshes.insert(messageID)
                 continue
             }
-            activePollLoads.insert(messageID)
+            pollQueue.activePollLoads.insert(messageID)
             // Cleared as the fetch goes out, so that an update which comes while it is out marks it again.
-            stalePollIDs.remove(messageID)
+            pollQueue.stalePollIDs.remove(messageID)
             let revision = nextPollRevision(for: messageID)
             Task { await finishPollLoad(messageID, revision: revision) }
         }
@@ -116,31 +126,31 @@ extension Session {
 
     private func finishPollLoad(_ messageID: String, revision: Int) async {
         defer {
-            activePollLoads.remove(messageID)
-            if !isStopped, pendingPollRefreshes.remove(messageID) != nil {
+            pollQueue.activePollLoads.remove(messageID)
+            if !isStopped, pollQueue.pendingPollRefreshes.remove(messageID) != nil {
                 if busyPollIDs.contains(messageID) {
-                    pendingPollRefreshes.insert(messageID)
+                    pollQueue.pendingPollRefreshes.insert(messageID)
                 } else {
-                    pollLoadQueue.removeAll { $0 == messageID }
-                    pollLoadQueue.insert(messageID, at: 0)
+                    pollQueue.pollLoadQueue.removeAll { $0 == messageID }
+                    pollQueue.pollLoadQueue.insert(messageID, at: 0)
                 }
             }
             pumpPollLoads()
         }
         do {
             let poll = try await client.poll(messageID: messageID)
-            guard !isStopped, pollRevisions[messageID] == revision else { return }
+            guard !isStopped, pollQueue.pollRevisions[messageID] == revision else { return }
             polls[messageID] = .loaded(poll)
             // If a lost mutation actually landed on the server, drop its stale error notice.
-            if let matches = pendingPollExpectations.removeValue(forKey: messageID), matches(poll) {
+            if let matches = pollQueue.pendingPollExpectations.removeValue(forKey: messageID), matches(poll) {
                 pollNotices[messageID] = nil
             }
         } catch {
-            guard !isStopped, pollRevisions[messageID] == revision else { return }
-            pendingPollExpectations.removeValue(forKey: messageID)
+            guard !isStopped, pollQueue.pollRevisions[messageID] == revision else { return }
+            pollQueue.pendingPollExpectations.removeValue(forKey: messageID)
             // Keep showing a loaded poll if a background refresh fails.
             if case .loaded = polls[messageID] {
-                stalePollIDs.insert(messageID)
+                pollQueue.stalePollIDs.insert(messageID)
                 return
             }
             polls[messageID] = .failed(error.userText)
@@ -148,15 +158,15 @@ extension Session {
     }
 
     func clearPolls() {
-        pollLoadQueue = []
-        activePollLoads = []
-        pendingPollRefreshes = []
-        stalePollIDs = []
-        pendingPollExpectations = [:]
+        pollQueue.pollLoadQueue = []
+        pollQueue.activePollLoads = []
+        pollQueue.pendingPollRefreshes = []
+        pollQueue.stalePollIDs = []
+        pollQueue.pendingPollExpectations = [:]
         polls = [:]
         pollNotices = [:]
         busyPollIDs = []
-        pollRevisions = [:]
+        pollQueue.pollRevisions = [:]
     }
 
     // MARK: Permissions & menu decisions
@@ -194,7 +204,7 @@ extension Session {
         else { return }
 
         pollNotices[messageID] = nil
-        pendingPollExpectations[messageID] = nil
+        pollQueue.pendingPollExpectations[messageID] = nil
         let revision = nextPollRevision(for: messageID)
         polls[messageID] = .loaded(optimistic(previous))
 
@@ -203,15 +213,15 @@ extension Session {
                 try await request(previous)
                 busyPollIDs.remove(messageID)
                 guard !isStopped else { return }
-                pendingPollRefreshes.remove(messageID)
+                pollQueue.pendingPollRefreshes.remove(messageID)
                 refreshPoll(messageID, force: true)
             } catch {
                 busyPollIDs.remove(messageID)
                 guard !isStopped else { return }
-                if pollRevisions[messageID] == revision { polls[messageID] = .loaded(previous) }
+                if pollQueue.pollRevisions[messageID] == revision { polls[messageID] = .loaded(previous) }
                 pollNotices[messageID] = error.userText
-                pendingPollExpectations[messageID] = expected
-                pendingPollRefreshes.remove(messageID)
+                pollQueue.pendingPollExpectations[messageID] = expected
+                pollQueue.pendingPollRefreshes.remove(messageID)
                 refreshPoll(messageID, force: true)
             }
         }

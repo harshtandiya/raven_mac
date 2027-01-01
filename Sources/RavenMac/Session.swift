@@ -93,12 +93,7 @@ final class Session {
     var pollNotices: [String: String] = [:]
     /// Poll message ids with a mutation in flight.
     var busyPollIDs: Set<String> = []
-    @ObservationIgnored var pollRevisions: [String: Int] = [:]
-    @ObservationIgnored var pollLoadQueue: [String] = []
-    @ObservationIgnored var activePollLoads: Set<String> = []
-    @ObservationIgnored var pendingPollRefreshes: Set<String> = []
-    @ObservationIgnored var stalePollIDs: Set<String> = []
-    @ObservationIgnored var pendingPollExpectations: [String: (Poll) -> Bool] = [:]
+    let pollQueue = PollQueue()
     var unreadThreads: [String: Int] = [:]
     var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
