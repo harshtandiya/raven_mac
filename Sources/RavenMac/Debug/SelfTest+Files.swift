@@ -241,7 +241,7 @@ extension SelfTest {
     private static func checkFileStagingAndFailures() async {
         let client = FilesFakeSite.client()
         let session = syntheticSession(client: client)
-        session.maxFileSize = 100
+        session.transfers.maxFileSize = 100
         session.seed([], in: "general")
         session.select("general")
 
@@ -323,7 +323,7 @@ extension SelfTest {
         session.stageFiles([f1], in: "general")
         await wait("files: upload starts") { !FilesFakeSite.calls(matching: "upload_file").isEmpty }
         let id = session.drafts["general"]!.files[0].id
-        let task = session.uploadTasks[id]
+        let task = session.transfers.uploadTasks[id]
         session.removeStagedFile(id, in: "general")
         check("files: removing while uploading cancels task and drops card", task?.isCancelled == true && (session.drafts["general"]?.files.isEmpty ?? true))
 

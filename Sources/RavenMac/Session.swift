@@ -228,13 +228,9 @@ final class Session {
     @ObservationIgnored var sendingIDs: Set<String> = []
     /// My own live messages that came in while a send was running. One of them may be that send.
     @ObservationIgnored var heldEchoes: [String: [Message]] = [:]
-    @ObservationIgnored var maxFileSize: Int64?
-    @ObservationIgnored var uploadTasks: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored var scopedFiles: [UUID: URL] = [:]
-    @ObservationIgnored var tempFiles: [UUID: URL] = [:]
+    let transfers = FileTransfers()
     /// Sent files on disk. A check puts in one with its own folder.
     @ObservationIgnored lazy var attachments = AttachmentStore(client: client)
-    @ObservationIgnored var pendingBatches: [String: PendingBatch] = [:]
     /// Server messages that already belong to a local send.
     @ObservationIgnored var claimedIDs: Set<String> = []
     /// Ids that a refetch did not explain. Asking again for each event would flood the server.
