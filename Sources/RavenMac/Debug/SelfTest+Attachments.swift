@@ -34,6 +34,20 @@ extension SelfTest {
         await checkAttachmentThumbnails()
         await checkAttachmentPromise()
         await checkAttachmentRows()
+        checkAttachmentThreadHead()
+    }
+
+    private static func checkAttachmentThreadHead() {
+        let session = syntheticSession()
+        defer { session.stop() }
+        func height(_ message: Message) -> CGFloat {
+            NSHostingView(rootView: ThreadRoot(session: session, message: message).frame(width: 318)
+                .fixedSize(horizontal: false, vertical: true)).fittingSize.height
+        }
+        let plain = sent("m1", "/private/files/a.pdf")
+        var captioned = plain
+        (captioned.html, captioned.plainText) = ("<p>Please read</p>", "Please read")
+        check("attachments: a thread's head shows the file's caption", height(captioned) > height(plain) + 10)
     }
 
     private static func folder() -> URL {
@@ -746,7 +760,8 @@ extension SelfTest {
 
     static func attachmentNarrowScene() -> some View {
         let session = syntheticSession()
-        let messages = sceneFiles(["Quarterly-Report-final-v7.pdf", "नमस्ते दुनिया 👋.xlsx", "Big-video.mp4", "Diagram.png"])
+        var messages = sceneFiles(["Quarterly-Report-final-v7.pdf", "नमस्ते दुनिया 👋.xlsx", "Big-video.mp4", "Diagram.png"])
+        (messages[0].html, messages[0].plainText) = ("<p>Numbers for Monday</p>", "Numbers for Monday")
         return VStack(spacing: 0) {
             ThreadRoot(session: session, message: messages[0])
             Divider()

@@ -322,6 +322,7 @@ struct ThreadRoot: View {
                     }
                 } else if message.filePath != nil {
                     ThreadRootFile(session: session, message: message)
+                    if message.hasText { Text(message.plainText).lineLimit(2) }
                 } else {
                     text
                 }
