@@ -97,7 +97,7 @@ nonisolated final class FilesFakeSite: URLProtocol, @unchecked Sendable {
 }
 
 extension SelfTest {
-    enum FilesSceneKind { case uploading, done, failed, tooLarge, ten }
+    enum FilesSceneKind { case uploading, done, failed, tooLarge, ten, mention }
 
     static func sampleThumb(color: NSColor = .systemBlue, width: Int = 80, height: Int = 60) -> CGImage {
         let img = NSImage(size: NSSize(width: width, height: height))
@@ -155,6 +155,20 @@ extension SelfTest {
                 let isImg = RavenClient.isImageFile(name)
                 return staged(name, Int64((idx + 1) * 125_000), idx == 0 ? .uploading(progress: 0.45) : .uploaded(ok), isImage: isImg)
             })
+        case .mention:
+            let text = "Hey @Bob Builder and #design please check these"
+            session.memberIDs["general"] = ["u0", "u1", "u2"]
+            session.drafts["general"] = .init(
+                text: text,
+                files: [
+                    staged("Mockup.png", 420_000, .uploaded(ok), isImage: true),
+                    staged("Spec-v2.pdf", 1_240_000, .uploaded(ok)),
+                ],
+                mentions: [
+                    Mention(kind: .user, id: "u1", label: "Bob Builder", range: (text as NSString).range(of: "@Bob Builder")),
+                    Mention(kind: .channel, id: "design", label: "design", range: (text as NSString).range(of: "#design")),
+                ]
+            )
         }
         return ComposerView(session: session, channelID: "general")
     }
@@ -219,6 +233,7 @@ extension SelfTest {
         await checkSharpThumbnailAfterConfirm()
         await checkFailedCardHeightAndStripCap()
         await checkFileDraftPreviewsAndRedraws()
+        await checkFilesAndMentions()
         await checkComposerNoJumpAndLayout()
         checkFileAccessibilityStrings()
     }
@@ -738,6 +753,142 @@ extension SelfTest {
         session.stop()
     }
 
+    private static func checkFilesAndMentions() async {
+        // 1 & 2. Caption with mention + file: sends mention HTML, clears draft/mentions/files, preserves on retry, cleans on discard.
+        let client = FilesFakeSite.client()
+        let session = syntheticSession(client: client)
+        session.seed([], in: "general")
+        session.select("general")
+        let f = makeTempFile(Data("spec".utf8), name: "spec.pdf")
+        defer { try? FileManager.default.removeItem(at: f.deletingLastPathComponent()) }
+        FilesFakeSite.handle("upload_file") { _ in
+            .init(status: 200, json: #"{"message":{"name":"fspec","file_url":"/private/files/spec.pdf","file_name":"spec.pdf","file_size":4}}"#)
+        }
+        let caption = "Review this @Bob Builder please"
+        let bobRange = (caption as NSString).range(of: "@Bob Builder")
+        session.drafts["general"] = .init(
+            text: caption,
+            mentions: [Mention(kind: .user, id: "u1", label: "Bob Builder", range: bobRange)]
+        )
+        session.stageFiles([f], in: "general")
+        await wait("combo: file uploaded with mention caption") { session.drafts["general"]?.files.first?.isUploaded == true }
+
+        // First attempt fails -> draft cleared, retry keeps exact mention HTML & client_id.
+        FilesFakeSite.handle("send_message_with_attachments") { _ in .init(status: 500, json: #"{"exception":"boom"}"#) }
+        session.send(in: "general")
+        check("combo: send clears text, mentions, and files from draft",
+              session.drafts["general"] == nil && !session.hasDraft("general") && session.draftPreview("general").isEmpty)
+        await wait("combo: batch fails on server 500") {
+            session.outbox["general"]?.allSatisfy { if case .failed = $0.item.state { true } else { false } } == true
+        }
+        let firstBody = FilesFakeSite.calls(matching: "send_message_with_attachments").first?.body ?? ""
+        let firstContent = WireObject(firstBody)?.string("content") ?? ""
+        let firstCID = WireObject(firstBody)?.string("client_id")
+        check("combo: attachment send HTML includes userMention span",
+              firstContent.contains(#"data-type="userMention""#) && firstContent.contains(#"data-id="u1""#) && firstContent.contains("@Bob Builder"))
+
+        FilesFakeSite.handle("send_message_with_attachments") { _ in
+            .init(status: 200, json: #"""
+            {"message":[
+              {"name":"cm1","channel_id":"general","owner":"u0","creation":"2026-12-31 12:00:01","message_type":"File","file":"/private/files/spec.pdf","file_size":4,"message_batch_id":"\#(firstCID ?? "")"},
+              {"name":"cm2","channel_id":"general","owner":"u0","creation":"2026-12-31 12:00:02","message_type":"Text","text":"<p>Review this @Bob Builder please</p>","content":"Review this @Bob Builder please","message_batch_id":"\#(firstCID ?? "")"}
+            ]}
+            """#)
+        }
+        session.retry(session.outbox["general"]![0].item)
+        await wait("combo: retry confirms mention + file batch") { session.outbox["general"]?.isEmpty != false }
+        let retryBody = FilesFakeSite.calls(matching: "send_message_with_attachments").last?.body ?? ""
+        check("combo: retry sends same client_id and mention HTML",
+              WireObject(retryBody)?.string("client_id") == firstCID && WireObject(retryBody)?.string("content") == firstContent)
+
+        // Second refused send -> Discard clears outbox cleanly with no DELETE after attempted send.
+        session.drafts["general"] = .init(text: "Drop @Bob Builder", mentions: [Mention(kind: .user, id: "u1", label: "Bob Builder", range: NSRange(location: 5, length: 12))])
+        session.stageFiles([f], in: "general")
+        await wait("combo: second file uploaded") { session.drafts["general"]?.files.first?.isUploaded == true }
+        FilesFakeSite.handle("send_message_with_attachments") { _ in .init(status: 500, json: #"{"exception":"boom"}"#) }
+        session.send(in: "general")
+        await wait("combo: second batch fails") {
+            session.outbox["general"]?.allSatisfy { if case .failed = $0.item.state { true } else { false } } == true
+        }
+        session.discard(session.outbox["general"]![0].item)
+        check("combo: discard clears failed batch and keeps draft empty",
+              (session.outbox["general"]?.isEmpty ?? true) && session.drafts["general"] == nil && !session.hasDraft("general"))
+        check("combo: discard after attempted mention+file send skips DELETE",
+              FilesFakeSite.calls(matching: "/api/resource/File/").isEmpty)
+        session.stop()
+
+        // 3. Mention popup open with files staged: Return picks person (does not send), Esc closes only popup.
+        let users = [User(id: "u0", fullName: "Alice Tester"), User(id: "u1", fullName: "Bob Builder"), User(id: "u4", fullName: "Carol Danvers")]
+        let index = MentionIndex(users: users, currentUserID: "u0", channels: [])
+        let popup = MentionPopupPresenter()
+        var lastPopup: MentionPopupState?
+        var commands: [Selector] = []
+        popup.present = { state, _ in lastPopup = state }
+        var draftText = ""
+        var draftMentions: [Mention] = []
+        let view = ChatTextView(
+            text: Binding { draftText } set: { draftText = $0 },
+            mentions: Binding { draftMentions } set: { draftMentions = $0 },
+            placeholder: "Message",
+            channelID: "general",
+            currentUserID: "u0",
+            mentionIndex: index,
+            popup: popup,
+            onCommand: { commands.append($0); return true }
+        )
+        let window = offscreenWindow(view, width: 400, height: 120)
+        defer { window.contentView = nil }
+        let input = inputs(in: window.contentView!).first!
+        window.makeFirstResponder(input)
+        input.insertText("@Bo", replacementRange: NSRange(location: 0, length: 0))
+        check("combo: typing @Bo opens mention popup", popup.isOpen && lastPopup?.items.first?.label == "Bob Builder")
+        input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        check("combo: Return picks mention without triggering send",
+              draftText == "@Bob Builder " && draftMentions.count == 1 && !popup.isOpen && commands.isEmpty)
+        input.insertText("@Ca", replacementRange: input.selectedRange())
+        check("combo: typing @Ca opens mention popup again", popup.isOpen)
+        input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        check("combo: Esc closes only popup and does not propagate", !popup.isOpen && commands.isEmpty)
+
+        // 4. ⌘V text shifts mention ranges; ⌘V image or file leaves text, mentions, and undo alone.
+        let pb = NSPasteboard(name: .init("local.raven-mac.combo.\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        var pastedImages = 0
+        var pastedFiles: [URL] = []
+        input.onPasteImage = { _ in pastedImages += 1 }
+        input.onPasteFiles = { pastedFiles = $0 }
+        input.string = "Hi @Bob Builder!"
+        draftText = input.string
+        let initialMention = Mention(kind: .user, id: "u1", label: "Bob Builder", range: (input.string as NSString).range(of: "@Bob Builder"))
+        draftMentions = [initialMention]
+        (input.delegate as? ChatTextView.Coordinator)?.mentions = draftMentions
+        input.undoManager?.removeAllActions()
+        input.setSelectedRange(NSRange(location: 0, length: 0))
+
+        pb.clearContents()
+        pb.setString("NEW ", forType: .string)
+        input.paste(from: pb)
+        let afterTextPaste = (input.delegate as? ChatTextView.Coordinator)?.mentions ?? []
+        check("combo: pasting text shifts mention range",
+              input.string == "NEW Hi @Bob Builder!" && afterTextPaste.first?.range == NSRange(location: 7, length: 12))
+
+        let img = NSImage(size: NSSize(width: 8, height: 8))
+        img.lockFocus(); NSColor.red.setFill(); NSRect(x: 0, y: 0, width: 8, height: 8).fill(); img.unlockFocus()
+        let png = NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+        input.paste(from: pb)
+        pb.clearContents()
+        pb.writeObjects([f as NSURL])
+        input.paste(from: pb)
+        let afterMediaPaste = (input.delegate as? ChatTextView.Coordinator)?.mentions ?? []
+        check("combo: pasting image and file leave text and mentions alone",
+              pastedImages == 1 && pastedFiles == [f] && input.string == "NEW Hi @Bob Builder!" && afterMediaPaste == afterTextPaste)
+        input.undoManager?.undo()
+        check("combo: undo after image/file paste reverts only the text paste",
+              input.string == "Hi @Bob Builder!" && (input.delegate as? ChatTextView.Coordinator)?.mentions.first?.range == initialMention.range)
+    }
+
     private static func checkDropAndMemberGuard() async {
         check("drop: accepts file URLs when member", FileDropZone<EmptyView>.acceptsDrop(hasFileURLs: true, isDisabled: false))
         check("drop: refuses when not a member", !FileDropZone<EmptyView>.acceptsDrop(hasFileURLs: true, isDisabled: true))
@@ -948,6 +1099,39 @@ extension SelfTest {
             check("files live: >20MB chunked upload matches SHA-256", matches)
         } else {
             check("files live: >20MB chunked upload matches SHA-256", false)
+        }
+
+        // 9. Caption with mention + file in shared channel: Bob receives mention notification/unread and files
+        alice.select(room)
+        bob.select(room)
+        await wait("files live: room loads for mention+file test") {
+            alice.windows[room]?.isLoaded == true && bob.windows[room]?.isLoaded == true
+        }
+        bob.isWindowActive = false
+        let mFile = writeFile("selftest-mention-file-\(UUID().uuidString.prefix(6)).txt", Data("mention file \(UUID().uuidString)".utf8))
+        let bobLabel = bob.me.fullName
+        let mMarker = "selftest mention+file \(UUID().uuidString.prefix(8))"
+        let mText = "Hi @\(bobLabel) \(mMarker)"
+        let mRange = (mText as NSString).range(of: "@\(bobLabel)")
+        alice.drafts[room] = .init(
+            text: mText,
+            mentions: [Mention(kind: .user, id: bob.me.id, label: bobLabel, range: mRange)]
+        )
+        alice.stageFiles([mFile], in: room)
+        await wait("files live: mention file uploaded") { alice.drafts[room]?.files.first?.isUploaded == true }
+        alice.send(in: room)
+        await wait("files live: mention+file batch confirmed") { alice.outbox[room]?.isEmpty != false }
+        await wait("files live: bob gets file and mention notification") {
+            let items = bob.items(in: room)
+            let textMsg = items.last { $0.message.plainText.contains(mMarker) }?.message
+            let hasMention = textMsg.map { bob.mentions[room]?.contains($0.id) == true || bob.notifier.postedIDs.contains($0.id) } ?? false
+            let hasFile = textMsg?.batchID.map { bid in items.contains { $0.message.batchID == bid && $0.message.kind == .file } } ?? false
+            return hasMention && hasFile
+        }
+        if let bid = alice.items(in: room).last(where: { $0.message.plainText.contains(mMarker) })?.message.batchID {
+            let roomMsgs = alice.items(in: room).filter { $0.message.batchID == bid }.map(\.message.id)
+                .filter { !$0.hasPrefix("local ") }
+            await delete(roomMsgs, as: alice)
         }
 
         // Clean up everything we created

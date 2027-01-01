@@ -300,8 +300,8 @@ extension Session {
     // MARK: Batch send
 
     func sendBatch(draft: Draft, in id: String, window: ChannelWindow) {
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let html = text.isEmpty ? "" : MessageHTML.escape(text)
+        let (text, mentions) = Mention.trimming(draft.text, mentions: draft.mentions)
+        let html = text.isEmpty ? "" : MessageHTML.compose(text, mentions: mentions)
         let clientID = UUID().uuidString
         let now = ServerTime.string(from: .now, in: site.timeZone)
         let quote = draft.replyTo.map { Message.Quote(messageID: $0.id, authorID: $0.authorID, preview: $0.plainText) }

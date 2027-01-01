@@ -16,6 +16,14 @@ public enum MessageHTML {
     /// Also ``` fences and `inline code`. Shapes match what Raven's own editor sends.
     public static func escape(_ text: String) -> String { Composer.html(from: text) }
 
+    /// Plain composer text plus picked `@user` / `#channel` mentions to message HTML.
+    /// With no mentions, matches `escape(_:)` exactly. Mentions inside code fences or inline code stay plain text.
+    public static func compose(_ text: String, mentions: [Mention]) -> String {
+        let valid = Mention.sanitized(mentions, in: text)
+        guard !valid.isEmpty else { return escape(text) }
+        return Composer.html(from: text, mentions: valid)
+    }
+
     /// Text for the clipboard. Lines of the message are lines here too.
     public static func plainText(_ blocks: [Block]) -> String {
         blocks.map { block in
@@ -776,31 +784,86 @@ extension MessageHTML {
 // MARK: - Composer
 
 private enum Composer {
-    static func html(from text: String) -> String {
-        let lines = text.replacing("\r\n", with: "\n").split(omittingEmptySubsequences: false) { $0.isNewline }
-        // Where the next closing fence is, so an unclosed one costs nothing extra.
+    static func html(from text: String, mentions: [Mention] = []) -> String {
+        let lines = splitLinesPreservingUTF16(text)
         var nextFence = [Int?](repeating: nil, count: lines.count + 1)
         for index in lines.indices.reversed() {
-            nextFence[index] = lines[index].drop(while: \.isWhitespace).hasPrefix("```")
-                && lines[index].allSatisfy { $0 == "`" || $0.isWhitespace } ? index : nextFence[index + 1]
+            let line = lines[index].text
+            nextFence[index] = line.drop(while: \.isWhitespace).hasPrefix("```")
+                && line.allSatisfy { $0 == "`" || $0.isWhitespace } ? index : nextFence[index + 1]
         }
         var output = ""
         var index = 0
+        var mentionCursor = 0
         while index < lines.count {
-            let line = lines[index]
+            let entry = lines[index]
+            let line = entry.text
             if let language = fenceLanguage(line), let end = nextFence[index + 1] {
-                output += codeBlock(language, lines[(index + 1)..<end].joined(separator: "\n"))
+                output += codeBlock(language, lines[(index + 1)..<end].map { String($0.text) }.joined(separator: "\n"))
+                let blockEnd = lines[end].utf16Start + lines[end].text.utf16.count
+                while mentionCursor < mentions.count, mentions[mentionCursor].range.location < blockEnd {
+                    mentionCursor += 1
+                }
                 index = end + 1
             } else if line.count > 6, line.hasPrefix("```"), line.hasSuffix("```"),
                       !line.dropFirst(3).dropLast(3).contains("`") {
                 output += codeBlock("", String(line.dropFirst(3).dropLast(3)))
+                let lineEnd = entry.utf16Start + line.utf16.count
+                while mentionCursor < mentions.count, mentions[mentionCursor].range.location < lineEnd {
+                    mentionCursor += 1
+                }
                 index += 1
             } else {
-                output += "<p>" + inline(line) + "</p>"
+                let lineEnd = entry.utf16Start + line.utf16.count
+                while mentionCursor < mentions.count, NSMaxRange(mentions[mentionCursor].range) <= entry.utf16Start {
+                    mentionCursor += 1
+                }
+                var lineMentions: [Mention] = []
+                while mentionCursor < mentions.count, NSMaxRange(mentions[mentionCursor].range) <= lineEnd {
+                    var shifted = mentions[mentionCursor]
+                    shifted.range.location -= entry.utf16Start
+                    lineMentions.append(shifted)
+                    mentionCursor += 1
+                }
+                // Skip any mention that spans across this line boundary.
+                while mentionCursor < mentions.count, mentions[mentionCursor].range.location < lineEnd {
+                    mentionCursor += 1
+                }
+                output += "<p>" + inline(line, mentions: lineMentions) + "</p>"
                 index += 1
             }
         }
         return text.isEmpty ? "" : output
+    }
+
+    private struct LineSlice {
+        var text: Substring
+        var utf16Start: Int
+    }
+
+    private static func splitLinesPreservingUTF16(_ text: String) -> [LineSlice] {
+        var result: [LineSlice] = []
+        var lineStart = text.startIndex
+        var utf16Start = 0
+        var utf16Cursor = 0
+        var index = text.startIndex
+        while index < text.endIndex {
+            let character = text[index]
+            let width = character.utf16.count
+            if character.isNewline {
+                result.append(LineSlice(text: text[lineStart..<index], utf16Start: utf16Start))
+                let next = text.index(after: index)
+                utf16Cursor += width
+                utf16Start = utf16Cursor
+                lineStart = next
+                index = next
+            } else {
+                utf16Cursor += width
+                index = text.index(after: index)
+            }
+        }
+        result.append(LineSlice(text: text[lineStart..<text.endIndex], utf16Start: utf16Start))
+        return result
     }
 
     /// The same rule as Raven's composer: ``` or ```lang alone on a line.
@@ -819,15 +882,44 @@ private enum Composer {
         return "<pre><code\(attribute)>\(escaped(code[...]))\(code.hasSuffix("\n") ? "\n" : "")</code></pre>"
     }
 
-    private static func inline(_ line: Substring) -> String {
+    private static func inline(_ line: Substring, mentions: [Mention] = []) -> String {
+        let mentions = expandingTabs(in: line, mentions: mentions)
         let line = keepingSpaces(line)
         var output = ""
         var plainStart = line.startIndex
         var index = line.startIndex
         var previous: Character = " "
         var nextTick = line.startIndex
+        var utf16Offset = 0
+        var mentionCursor = 0
         func flush() { output += escaped(line[plainStart..<index]) }
         while index < line.endIndex {
+            while mentionCursor < mentions.count, mentions[mentionCursor].range.location < utf16Offset {
+                mentionCursor += 1
+            }
+            if mentionCursor < mentions.count, mentions[mentionCursor].range.location == utf16Offset {
+                let mention = mentions[mentionCursor]
+                let endOffset = NSMaxRange(mention.range)
+                var endIndex = index
+                var scanned = utf16Offset
+                while endIndex < line.endIndex, scanned < endOffset {
+                    scanned += line[endIndex].utf16.count
+                    endIndex = line.index(after: endIndex)
+                }
+                if scanned == endOffset {
+                    flush()
+                    let type = mention.kind == .user ? "userMention" : "channelMention"
+                    let id = escaped(mention.id[...])
+                    let label = escaped(mention.label[...])
+                    output += "<span class=\"mention\" data-type=\"\(type)\" data-id=\"\(id)\" data-label=\"\(label)\">\(mention.sigil)\(label)</span>"
+                    index = endIndex
+                    plainStart = index
+                    utf16Offset = endOffset
+                    previous = " "
+                    mentionCursor += 1
+                    continue
+                }
+            }
             let character = line[index]
             if character == "`", previous != "`" {
                 let start = line.index(after: index)
@@ -836,7 +928,9 @@ private enum Composer {
                 if nextTick < line.endIndex, nextTick > start, line[line.index(after: nextTick)...].first != "`" {
                     flush()
                     output += "<code>" + escaped(line[start..<nextTick]) + "</code>"
-                    index = line.index(after: nextTick)
+                    let afterClose = line.index(after: nextTick)
+                    utf16Offset += line[index..<afterClose].utf16.count
+                    index = afterClose
                     plainStart = index
                     previous = "`"
                     continue
@@ -849,9 +943,11 @@ private enum Composer {
                         flush()
                         let text = escaped(url)
                         output += "<a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"\(text)\">\(text)</a>"
+                        utf16Offset += line[index..<url.endIndex].utf16.count
                         index = url.endIndex
                         plainStart = index
                     } else {
+                        utf16Offset += line[index..<candidate.endIndex].utf16.count
                         index = candidate.endIndex
                     }
                     previous = "x"
@@ -859,6 +955,7 @@ private enum Composer {
                 }
             }
             previous = character
+            utf16Offset += character.utf16.count
             index = line.index(after: index)
         }
         flush()
@@ -885,6 +982,22 @@ private enum Composer {
             url.removeLast()
         }
         return url
+    }
+
+    /// `keepingSpaces` turns each tab into 4 spaces; shift mention ranges to stay aligned.
+    private static func expandingTabs(in line: Substring, mentions: [Mention]) -> [Mention] {
+        guard !mentions.isEmpty, line.utf16.contains(0x09) else { return mentions }
+        var adjusted = mentions
+        var offset = 0
+        for unit in line.utf16 {
+            if unit == 0x09 {
+                adjusted = Mention.adjusting(adjusted, editRange: NSRange(location: offset, length: 1), replacementLength: 4)
+                offset += 4
+            } else {
+                offset += 1
+            }
+        }
+        return adjusted
     }
 
     /// HTML collapses runs of spaces, so every second one, and those at the edges, become no-break spaces.
