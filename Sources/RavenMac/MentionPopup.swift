@@ -114,7 +114,7 @@ struct MentionPopupView: View {
     }
 
     private func row(_ candidate: MentionCandidate, index: Int, isSelected: Bool) -> some View {
-        let rowShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let rowShape = RoundedRectangle(cornerRadius: Theme.cardRadius - 4, style: .continuous)
         let rowFill = isSelected ? Theme.hover : Color.clear
         return Button {
             onPick(index)

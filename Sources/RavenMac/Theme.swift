@@ -25,7 +25,11 @@ enum Theme {
     /// The mark on a message that was just jumped to.
     static var reveal = color(0xFFF4D3, 0x292A29)
 
-    static var cardRadius: CGFloat = 12
+    static var cardRadius: CGFloat = 14
+    /// Between a card's edge and the composer in it.
+    static let composerInset: CGFloat = 6
+    /// Both corners share one center: the inner radius is the outer one less the space between.
+    static var composerRadius: CGFloat { max(cardRadius - composerInset, 0) }
     static var gap: CGFloat = 5
 
     /// The web app's colors for a person without a picture, in its order: green, amber, red, blue, violet, cyan, gray.

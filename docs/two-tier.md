@@ -53,11 +53,11 @@ The hover toolbar has the four quick reactions, then "Add Reaction", which opens
 ## Look
 
 - Surfaces come from `Theme`. Text uses system styles (`.primary`, `.secondary`, `.tertiary`) and the system font.
-- Cards: radius 12, 5 pt gap, hairline outline and a faint shadow, on the canvas color.
+- Cards: radius 14, 5 pt gap, hairline outline and a faint shadow, on the canvas color.
 - The selected row in column 2 is a card-colored pill with an outline and no shadow: the list would cut it off. Column 1's is the system's. Rows of column 2 fill quietly under the pointer. Row text uses `NSColor.textColor`, not `.primary`: a focused list turns `.primary` white on a selected row.
 - Avatars are circles: one initial, pastel fill, ink from the same hue. Presence dot bottom right with a ring in the color behind it.
 - Color appears only in mentions, my reactions, unread marks, presence, avatars and file icons.
-- Composer: rounded outline, text area on top, tools (`@` mention button and emoji through the system palette) and a dark "Send" button below. No dead buttons.
+- Composer: 6 pt inside its card, rounded outline of radius 8 (14 less 6, so both corners share a center), its text and first icon in line with the header, text area on top, tools (`@` mention button and emoji through the system palette) and a dark "Send" button below. No dead buttons.
 - Mentions while typing: `@` at the start or after a non-word character opens a non-key child panel of people (avatar with presence dot, name, id on duplicates); `#` lists channels with workspace name at the right. Up/Down move, Return/Tab/click pick, Esc closes only the list. Picked mentions draw as rounded pills in the text (amber for me, subtle fill for others and channels), Backspace right behind removes the whole mention, interior edits drop it back to plain text, undo/redo keep text and mentions in step, and a quiet non-member line appears above the composer once membership is known (never blocking send).
 - Editing and deleting my messages: own sent messages in channels/threads I am a member of show Edit in the hover toolbar (when lossless) and Edit / Edit on the Web… and Delete… in the menu. ↑ in an empty composer edits my last message only if it is editable. Editing uses the composer with an "Editing message" bar, Save in place of Send, and a marked row; the previous draft (reply, mentions, future staged files) is saved per conversation and restored on save or cancel. Saving empty plain text asks to delete via a system alert where Delete is destructive and not the default. While editing, files cannot be added (paperclip and drop are off, paste says why), and Reply is kept for the draft that comes back. Clicking a reply quote scrolls to it without hanging when the original was deleted.
 - No animation on things done from the keyboard. Respect Reduce Motion, Increase Contrast and both appearances.
@@ -144,7 +144,7 @@ var threadAppeared: (String) -> Void      // a row with a thread came on screen:
 
 With Increase Contrast: `selected` DCDCDB / 555555, `hover` DADADA / 555555.
 
-Plus `Theme.avatar(for name: String) -> (fill: Color, ink: Color)` with the palette and hash of the web app (`shell.md`), `Theme.cardRadius = 12`, `Theme.gap = 5`, and a `View.card()` modifier (fill, clip, outline, shadow).
+Plus `Theme.avatar(for name: String) -> (fill: Color, ink: Color)` with the palette and hash of the web app (`shell.md`), `Theme.cardRadius = 14`, `Theme.gap = 5`, and a `View.card()` modifier (fill, clip, outline, shadow).
 
 ## Who owns what
 

@@ -92,7 +92,7 @@ struct TypingLine: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, Theme.composerInset + 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Theme.card)
                 .transition(.opacity)

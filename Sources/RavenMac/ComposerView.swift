@@ -27,7 +27,7 @@ struct ComposerView: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.composerRadius, style: .continuous))
             }
             Group {
                 if session.mustJoin(channelID) {
@@ -37,11 +37,9 @@ struct ComposerView: View {
                 }
             }
             .padding(10)
-            .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(focusedID == channelID ? Theme.focusBorder : Theme.border) }
+            .overlay { RoundedRectangle(cornerRadius: Theme.composerRadius, style: .continuous).strokeBorder(focusedID == channelID ? Theme.focusBorder : Theme.border) }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
+        .padding(Theme.composerInset)
         // In the empty strip under the last message, so nothing moves when somebody starts to type.
         .overlay(alignment: .topLeading) {
             TypingLine(session: session, channelID: channelID)
@@ -174,6 +172,8 @@ struct ComposerView: View {
                     .help(returnAddsLine ? "Send (⌘Return)" : "Send (Return)")
                 }
             }
+            // The first icon, not the empty part of its button, lines up with the text.
+            .padding(.leading, -5)
         }
     }
 

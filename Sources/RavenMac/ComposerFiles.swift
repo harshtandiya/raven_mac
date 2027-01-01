@@ -71,7 +71,7 @@ struct StagedFileCard: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         CappedWidth(limit: 248) {
             HStack(spacing: 8) {
                 // Not a button for a file that has no preview, and not a dimmed one.
@@ -121,7 +121,7 @@ struct StagedFileCard: View {
                 // White paper on a pale card has no edge of its own.
                 .overlay { if !file.isImage { Rectangle().strokeBorder(Theme.border) } }
                 .frame(width: 28, height: 28)
-                .clipShape(.rect(cornerRadius: file.isImage ? 6 : 2, style: .continuous))
+                .clipShape(.rect(cornerRadius: file.isImage ? 4 : 2, style: .continuous))
                 .accessibilityHidden(true)
         } else {
             Image(nsImage: FileIcon.image(for: file.name))
