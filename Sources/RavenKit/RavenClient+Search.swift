@@ -21,8 +21,8 @@ public struct SearchQuery: Sendable, Equatable {
 
     public var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// A query of spaces with no filters is not a search.
-    public var isEmpty: Bool { trimmedText.isEmpty && authorID == nil && channelID == nil }
+    /// A query of spaces with no filters is not a search. Picking Files or Links alone lists the newest of that kind.
+    public var isEmpty: Bool { trimmedText.isEmpty && authorID == nil && channelID == nil && kind == .messages }
 }
 
 public struct SearchCursor: Sendable, Equatable {
@@ -325,14 +325,16 @@ extension RavenClient {
         return page
     }
 
-    /// Loads messages strictly newer than `messageID` without advancing `last_visit`.
-    public func messages(in channelID: String, after messageID: String, limit: Int = 50) async throws -> MessagePage {
+    /// Loads messages newer than `messageID` (optionally including it) without advancing `last_visit`.
+    public func messages(
+        in channelID: String, after messageID: String, includeFrom: Bool = false, limit: Int = 50
+    ) async throws -> MessagePage {
         let parameters = [
             ("channel_id", channelID),
             ("from_message", messageID),
             ("limit", String(max(1, min(limit, 100)))),
             ("update_last_visit", "false"),
-            ("include_from_message", "false"),
+            ("include_from_message", includeFrom ? "true" : "false"),
         ]
         let reply = try await http.get("raven.api.chat_stream.get_newer_messages", parameters)
         guard let page = MessagePage(reply, channelID: channelID) else { throw RavenError.badResponse }

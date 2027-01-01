@@ -57,6 +57,9 @@ struct SearchTests {
         let page = try await client.search(SearchQuery(text: "   \t\n "))
         #expect(page.results.isEmpty && !page.hasMore)
         #expect(StubProtocol.seen("search-empty.test").isEmpty)
+        #expect(!SearchQuery(kind: .files).isEmpty)
+        #expect(!SearchQuery(kind: .links).isEmpty)
+        #expect(SearchQuery(kind: .messages).isEmpty)
     }
 
     @Test func sqliteSearchUsesDocIDCursorAndFilters() async throws {

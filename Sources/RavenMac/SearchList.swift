@@ -72,12 +72,12 @@ struct SearchList: View {
                 .controlSize(.large)
                 .focused($isFieldFocused)
                 .onSubmit {
-                    session.runSearchNow()
+                    session.runSearchNow(force: true)
                 }
                 .onKeyPress(.downArrow) { moveToResults() }
                 .onKeyPress(.escape) { handleEscape() }
                 .accessibilityLabel("Search messages")
-            filterMenu
+            SearchFilterMenu(session: session)
         }
     }
 
@@ -89,21 +89,136 @@ struct SearchList: View {
         }
     }
 
-    private var filterMenu: some View {
-        @Bindable var session = session
+    private var activeTokens: some View {
+        FlowLayout(spacing: 6) {
+            if session.searchKind != .messages {
+                FilterToken(label: session.searchKind.rawValue) {
+                    session.searchKind = .messages
+                    session.runSearchNow()
+                }
+            }
+            if let authorID = session.searchAuthorID {
+                FilterToken(label: "From: \(session.name(of: authorID))") {
+                    session.searchAuthorID = nil
+                    session.runSearchNow()
+                }
+            }
+            if let channelID = session.searchChannelID {
+                FilterToken(label: "In: \(session.searchChannelLabel(channelID))") {
+                    session.searchChannelID = nil
+                    session.runSearchNow()
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func status(_ loader: SearchLoader) -> some View {
+        if session.currentSearchQuery.isEmpty {
+            ContentUnavailableView(
+                "Search Messages",
+                systemImage: "magnifyingglass",
+                description: Text("Type a word or pick a filter to search.")
+            )
+        } else if loader.items.isEmpty {
+            if let error = loader.error {
+                ContentUnavailableView {
+                    Label("Can't Search", systemImage: "exclamationmark.magnifyingglass")
+                } description: {
+                    Text(error)
+                } actions: {
+                    Button("Try Again", action: loader.retry)
+                }
+            } else if loader.isLoading || !loader.isLoaded {
+                ProgressView().controlSize(.small)
+            } else {
+                ContentUnavailableView(
+                    "No Results",
+                    systemImage: "magnifyingglass",
+                    description: Text(session.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "Try a different filter."
+                        : "Nothing matched your search.")
+                )
+            }
+        }
+    }
+
+    private var selection: Binding<String?> {
+        Binding { session.openedRow } set: { id in
+            if let result = session.searchLoader.items.first(where: { $0.id == id }) {
+                session.open(result, focus: isClick)
+            }
+        }
+    }
+
+    private func isComposing() -> Bool {
+        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
+    }
+
+    private func moveToResults() -> KeyPress.Result {
+        if isComposing() { return .ignored }
+        guard !session.searchLoader.items.isEmpty else { return .ignored }
+        isFieldFocused = false
+        isListFocused = true
+        let target = session.searchLoader.items.first(where: { $0.id == session.openedRow })
+            ?? session.searchLoader.items.first
+        if let target {
+            session.open(target, focus: false)
+        }
+        return .handled
+    }
+
+    private func openSelectedFromKeyboard() -> KeyPress.Result {
+        if isComposing() { return .ignored }
+        guard let result = session.searchLoader.items.first(where: { $0.id == session.openedRow })
+            ?? session.searchLoader.items.first
+        else { return .ignored }
+        session.open(result, focus: false)
+        return .handled
+    }
+
+    private func handleEscape() -> KeyPress.Result {
+        if isComposing() { return .ignored }
+        if !session.searchText.isEmpty {
+            session.searchText = ""
+            session.runSearchNow()
+            isFieldFocused = true
+        } else {
+            session.leaveSearch()
+        }
+        return .handled
+    }
+}
+
+private struct SearchFilterMenu: View {
+    let session: Session
+
+    private var hasActiveFilters: Bool {
+        session.searchAuthorID != nil || session.searchChannelID != nil || session.searchKind != .messages
+    }
+
+    private var people: [User] {
+        session.users.values
+            .filter(\.isEnabled)
+            .sorted { ($0.fullName.localizedLowercase, $0.id) < ($1.fullName.localizedLowercase, $1.id) }
+    }
+
+    private var sortedChannels: [Channel] {
+        session.channels.values
+            .filter { !$0.isDirectMessage }
+            .sorted { session.title(of: $0).localizedStandardCompare(session.title(of: $1)) == .orderedAscending }
+    }
+
+    var body: some View {
         let symbol = hasActiveFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
-        return Menu {
+        Menu {
             Section("Kind") {
                 ForEach(SearchKind.allCases, id: \.self) { kind in
                     Button {
                         session.searchKind = kind
                         session.runSearchNow()
                     } label: {
-                        if session.searchKind == kind {
-                            Label(kind.rawValue, systemImage: "checkmark")
-                        } else {
-                            Text(kind.rawValue)
-                        }
+                        choice(kind.rawValue, isSelected: session.searchKind == kind)
                     }
                 }
             }
@@ -182,116 +297,6 @@ struct SearchList: View {
         } else {
             Text(label)
         }
-    }
-
-    private var activeTokens: some View {
-        FlowLayout(spacing: 6) {
-            if session.searchKind != .messages {
-                FilterToken(label: session.searchKind.rawValue) {
-                    session.searchKind = .messages
-                    session.runSearchNow()
-                }
-            }
-            if let authorID = session.searchAuthorID {
-                FilterToken(label: "From: \(session.name(of: authorID))") {
-                    session.searchAuthorID = nil
-                    session.runSearchNow()
-                }
-            }
-            if let channelID = session.searchChannelID {
-                FilterToken(label: "In: \(session.searchChannelLabel(channelID))") {
-                    session.searchChannelID = nil
-                    session.runSearchNow()
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    @ViewBuilder private func status(_ loader: SearchLoader) -> some View {
-        if session.currentSearchQuery.isEmpty {
-            ContentUnavailableView(
-                "Search Messages",
-                systemImage: "magnifyingglass",
-                description: Text("Type a word or pick a filter to search.")
-            )
-        } else if loader.items.isEmpty {
-            if let error = loader.error {
-                ContentUnavailableView {
-                    Label("Can't Search", systemImage: "exclamationmark.magnifyingglass")
-                } description: {
-                    Text(error)
-                } actions: {
-                    Button("Try Again", action: loader.retry)
-                }
-            } else if loader.isLoading || !loader.isLoaded {
-                ProgressView().controlSize(.small)
-            } else {
-                ContentUnavailableView(
-                    "No Results",
-                    systemImage: "magnifyingglass",
-                    description: Text(session.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? "Try a different filter."
-                        : "Nothing matched your search.")
-                )
-            }
-        }
-    }
-
-    private var people: [User] {
-        session.users.values
-            .filter(\.isEnabled)
-            .sorted { ($0.fullName.localizedLowercase, $0.id) < ($1.fullName.localizedLowercase, $1.id) }
-    }
-
-    private var sortedChannels: [Channel] {
-        session.channels.values
-            .filter { !$0.isDirectMessage }
-            .sorted { session.title(of: $0).localizedStandardCompare(session.title(of: $1)) == .orderedAscending }
-    }
-
-    private var selection: Binding<String?> {
-        Binding { session.openedRow } set: { id in
-            if let result = session.searchLoader.items.first(where: { $0.id == id }) {
-                session.open(result, focus: isClick)
-            }
-        }
-    }
-
-    private func isComposing() -> Bool {
-        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
-    }
-
-    private func moveToResults() -> KeyPress.Result {
-        if isComposing() { return .ignored }
-        guard !session.searchLoader.items.isEmpty else { return .ignored }
-        isFieldFocused = false
-        isListFocused = true
-        if session.openedRow == nil || !session.searchLoader.items.contains(where: { $0.id == session.openedRow }) {
-            session.openedRow = session.searchLoader.items.first?.id
-        }
-        return .handled
-    }
-
-    private func openSelectedFromKeyboard() -> KeyPress.Result {
-        if isComposing() { return .ignored }
-        guard let result = session.searchLoader.items.first(where: { $0.id == session.openedRow })
-            ?? session.searchLoader.items.first
-        else { return .ignored }
-        session.open(result, focus: false)
-        return .handled
-    }
-
-    private func handleEscape() -> KeyPress.Result {
-        if isComposing() { return .ignored }
-        if !session.searchText.isEmpty {
-            session.searchText = ""
-            session.runSearchNow()
-            isFieldFocused = true
-        } else {
-            session.leaveSearch()
-        }
-        return .handled
     }
 }
 
@@ -379,7 +384,7 @@ private struct SearchMoreRow: View {
             }
             .frame(maxWidth: .infinity)
             .listRowSeparator(.hidden)
-        } else if loader.hasMore {
+        } else if loader.hasMore && !loader.isStale {
             ProgressView().controlSize(.small)
                 .frame(maxWidth: .infinity)
                 .listRowSeparator(.hidden)
@@ -487,16 +492,13 @@ struct SearchResultRow: View {
                 Text(verbatim: result.fileName ?? "File")
                     .font(.callout)
                     .lineLimit(1)
-                if let fileType = result.fileType, !fileType.isEmpty {
-                    Text(verbatim: fileType)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                }
             }
             if let size = result.fileSize, size > 0 {
                 Text(verbatim: ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
             }
         case .links:
             VStack(alignment: .leading, spacing: 1) {

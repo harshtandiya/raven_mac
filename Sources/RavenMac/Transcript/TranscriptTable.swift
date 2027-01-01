@@ -182,6 +182,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         }
 
         let isReset = old?.channelID != new.channelID
+        let shouldJump = !isReset && new.jumpToLatestCount != (old?.jumpToLatestCount ?? 0)
+        let reachedPresent = old?.hasNewer == true && !new.hasNewer
         if isReset {
             olderRequestedAt = nil
             newerRequestedAt = nil
@@ -199,16 +201,24 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             if old?.isLoadingNewer == true, !new.isLoadingNewer {
                 newerRequestedAt = nil
             }
+            if reachedPresent {
+                // Rows visible while detached were skipped by `didSee`; let `reportSeen` report them now.
+                lastSeenAt = ""
+            }
         }
         if needsMeasuring { forgetHeights() }
         let hasNewRows = isReset || old?.items != new.items || old?.firstUnreadID != new.firstUnreadID || old?.timeZone != new.timeZone
         if hasNewRows {
             let rows = TranscriptRow.rows(for: new.items, in: new.timeZone, firstUnreadID: new.firstUnreadID)
-            if isReset { reset(to: rows) } else { apply(rows, wasDetached: old?.hasNewer == true || new.hasNewer) }
+            if isReset { reset(to: rows) } else { apply(rows, wasDetached: old?.hasNewer == true || new.hasNewer, shouldJump: shouldJump) }
+        } else if shouldJump {
+            position = .bottom(slack: 0)
+            settle()
         } else if needsMeasuring {
             settle()
         }
         if pendingReveal != nil { settle() } else if !isReset, !hasNewRows { afterMove() }
+        else if reachedPresent { reportSeen() }
         if rows.isEmpty { hover(nil) }
     }
 
@@ -232,10 +242,10 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         }
     }
 
-    private func apply(_ new: [TranscriptRow], wasDetached: Bool = false) {
+    private func apply(_ new: [TranscriptRow], wasDetached: Bool = false, shouldJump: Bool = false) {
         let old = rows, oldIndexes = indexes
         // Capture current visible anchors before inserting newer history pages so the viewport does not jump down.
-        let visibleAnchors = wasDetached ? currentVisibleAnchors() : nil
+        let visibleAnchors = wasDetached && !shouldJump ? currentVisibleAnchors() : nil
         let changes = new.map(\.id).difference(from: old.map(\.id))
         var removed = IndexSet(), inserted = IndexSet()
         for change in changes {
@@ -269,7 +279,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         let isOwnSend = arrived.contains {
             $0.message.authorID == model.currentUserID && ($0.state != .sent || $0.id != $0.message.id)
         }
-        if isOwnSend {
+        if isOwnSend || shouldJump {
             position = .bottom(slack: 0)
         } else if wasDetached {
             if !arrived.isEmpty, let visibleAnchors, !visibleAnchors.isEmpty {

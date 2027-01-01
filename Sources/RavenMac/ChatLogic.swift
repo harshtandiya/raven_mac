@@ -21,6 +21,9 @@ struct ChannelWindow {
     private(set) var idsBeforeGap: Set<String> = []
     /// Row ids of messages that began as local sends, by message id.
     private var rowIDs: [String: String] = [:]
+    /// Messages created while a final `loadNewer` is in flight, plus confirmed own sends while detached.
+    private var heldWhileDetached: [Message] = []
+    private var ownHeldIDs: Set<String> = []
 
     var newestAt: String { items.last?.message.createdAt ?? "" }
 
@@ -49,6 +52,8 @@ struct ChannelWindow {
         }
         hasNewer = false
         isLoadingNewer = false
+        heldWhileDetached = []
+        ownHeldIDs = []
         isLoaded = true
         loadID = nil
         idsBeforeGap = []
@@ -64,10 +69,20 @@ struct ChannelWindow {
         isLoaded = true
         isLoadingOlder = false
         isLoadingNewer = false
+        heldWhileDetached = []
+        ownHeldIDs = []
         loadID = nil
         idsBeforeGap = []
         eventsDuringLoad = []
         error = nil
+    }
+
+    /// Applies edits, reactions and deletions returned by a slice refresh after reconnect, keeping the slice bounds.
+    mutating func applyRefreshedSlice(_ page: MessagePage, oldestID: String, newestPosition: (String, String)) {
+        guard hasNewer, !page.messages.isEmpty, items.first?.message.id == oldestID else { return }
+        let refreshed = page.messages.filter { $0.position <= newestPosition }
+        guard !refreshed.isEmpty else { return }
+        items = refreshed.map(row)
     }
 
     mutating func failLoad(_ text: String) {
@@ -90,6 +105,16 @@ struct ChannelWindow {
         let fresh = page.messages.filter { !known.contains($0.id) }
         items += fresh.map(row)
         hasNewer = page.hasNewer && !fresh.isEmpty
+        if !hasNewer {
+            // Drain live messages captured at the seam and any own sends confirmed while detached.
+            let pending = heldWhileDetached
+            heldWhileDetached = []
+            ownHeldIDs = []
+            for message in pending { insert(message) }
+        } else {
+            // Drop transient messages from this page; keep only confirmed own sends until reaching the present.
+            heldWhileDetached = heldWhileDetached.filter { ownHeldIDs.contains($0.id) }
+        }
     }
 
     /// A thread I made myself. The server's event for it can take a while.
@@ -103,8 +128,13 @@ struct ChannelWindow {
     private mutating func patch(_ event: RealtimeEvent) {
         switch event {
         case .messageCreated(let message):
-            // While browsing a historical slice, do not drop live messages into the middle.
-            if !hasNewer { insert(message) }
+            if !hasNewer {
+                insert(message)
+            } else if isLoadingNewer || ownHeldIDs.contains(message.id) {
+                if !heldWhileDetached.contains(where: { $0.id == message.id }) {
+                    heldWhileDetached.append(message)
+                }
+            }
         case .messageEdited(let edit):
             update(edit.messageID) {
                 $0.html = edit.html
@@ -131,6 +161,7 @@ struct ChannelWindow {
     mutating func confirm(_ message: Message, rowID: String) {
         rowIDs[message.id] = rowID
         if let index = items.lastIndex(where: { $0.message.id == message.id }) { items[index].id = rowID }
+        if hasNewer { ownHeldIDs.insert(message.id) }
         apply(.messageCreated(message))
     }
 

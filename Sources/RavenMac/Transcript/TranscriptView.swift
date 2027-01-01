@@ -59,6 +59,8 @@ struct TranscriptView: View {
     var openThreadID: String?
     /// A new count scrolls to the message and marks it briefly.
     var reveal: (id: String, count: Int)?
+    /// A new count forces the transcript to jump all the way to the newest message.
+    var jumpToLatestCount: Int = 0
     let actions: TranscriptActions
 
     @ViewState private var model = TranscriptModel()

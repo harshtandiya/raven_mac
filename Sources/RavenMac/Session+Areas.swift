@@ -150,6 +150,9 @@ extension Session {
         case .saved: savedList.reload()
         case .search:
             if focus { searchFocusCount += 1 }
+            if !searchLoader.isLoaded && !searchLoader.isLoading && !currentSearchQuery.isEmpty {
+                runSearchNow()
+            }
         }
     }
 

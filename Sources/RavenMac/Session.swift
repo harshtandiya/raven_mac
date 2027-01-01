@@ -69,6 +69,8 @@ final class Session {
     var onlineIDs: Set<String> = []
     /// A message to scroll to. A new count asks again.
     var reveal: (id: String, count: Int)?
+    /// Per channel jump-to-latest trigger so overlapping latest pages still scroll all the way down.
+    var jumpToLatestCounts: [String: Int] = [:]
     @ObservationIgnored var wantedReveal: String?
     @ObservationIgnored var revealCount = 0
     /// The row of Notifications, Saved or Search that column 3 was opened from.
@@ -328,7 +330,9 @@ final class Session {
             isOffline = false
             missingServer = nil
             for id in warmIDs where !visibleIDs.contains(id) { evict(id) }
-            visibleIDs.forEach { load($0) }
+            visibleIDs.forEach {
+                if windows[$0]?.hasNewer == true { refreshSlice($0) } else { load($0) }
+            }
             if case .connected(true) = event { refreshExtras() }
             // A report that did not get through while offline goes out now.
             if isWindowActive, lastReport == nil { notePresence() }
@@ -708,7 +712,8 @@ final class Session {
         warmIDs.insert(id, at: 0)
         for old in warmIDs.dropFirst(Self.warmLimit) where !visibleIDs.contains(old) { evict(old) }
         if let window = windows[id], window.error == nil {
-            if window.isLoaded { placeDivider(id) }
+            if window.hasNewer { load(id, isJump: true) }
+            else if window.isLoaded { placeDivider(id) }
         } else {
             tellConnection { await $0.subscribe(to: id) }
             load(id)
@@ -735,7 +740,7 @@ final class Session {
     }
 
     /// Fetches the latest messages, and older pages until they meet what is already there.
-    @discardableResult func load(_ id: String) -> Task<Void, Never> {
+    @discardableResult func load(_ id: String, isJump: Bool = false) -> Task<Void, Never> {
         let isFirstLoad = windows[id]?.isLoaded != true || windows[id]?.hasNewer == true
         let loadID = windows[id, default: ChannelWindow()].beginLoad()
         // ponytail: with more than 90 unread the divider sits at the oldest loaded message.
@@ -750,19 +755,41 @@ final class Session {
                 }
                 guard windows[id]?.loadID == loadID else { return }
                 windows[id]?.finishLoad(page.messages, hasOlder: page.hasOlder)
+                if isJump { jumpToLatestCounts[id, default: 0] += 1 }
                 settleSends(in: id, with: page.messages)
                 noteAuthors(page.messages)
                 if isFirstLoad { placeDivider(id) }
             } catch {
                 guard windows[id]?.loadID == loadID else { return }
                 windows[id]?.failLoad(error.userText)
-                if !isFirstLoad {
+                if isJump {
+                    show(notice: "Couldn't jump to latest. \(error.userText)")
+                } else if !isFirstLoad {
                     later("load \(id)", after: .seconds(5)) { if self.visibleIDs.contains(id) { self.load(id) } }
                 }
             }
         }
         loadTasks[id] = task
         return task
+    }
+
+    /// Refreshes edits, reactions and deletions inside a kept historical slice after reconnect.
+    private func refreshSlice(_ id: String) {
+        guard let window = windows[id], window.isLoaded, window.hasNewer,
+              let oldest = window.items.first?.message.id,
+              let newestPosition = window.items.last?.message.position
+        else { return }
+        let limit = min(max(window.items.count + 10, 50), 100)
+        Task {
+            do {
+                let page = try await client.messages(in: id, after: oldest, includeFrom: true, limit: limit)
+                guard !isStopped, windows[id]?.hasNewer == true else { return }
+                windows[id]?.applyRefreshedSlice(page, oldestID: oldest, newestPosition: newestPosition)
+                noteAuthors(page.messages)
+            } catch {
+                // Keep the slice on screen; the next reconnect or scroll will retry.
+            }
+        }
     }
 
     /// Returns when the latest load of the conversation is done.
@@ -846,7 +873,11 @@ final class Session {
     func jumpToLatest(in id: String) {
         reveal = nil
         wantedReveal = nil
-        if windows[id]?.hasNewer == true { load(id) }
+        if windows[id]?.hasNewer == true {
+            load(id, isJump: true)
+        } else {
+            jumpToLatestCounts[id, default: 0] += 1
+        }
     }
 
     /// Replaces the channel window with a historical slice centered on an older message.

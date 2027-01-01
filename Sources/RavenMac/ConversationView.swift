@@ -112,6 +112,7 @@ struct ConversationBody: View {
                 isLoadingNewer: window?.isLoadingNewer ?? false, firstUnreadID: session.firstUnreadIDs[id],
                 threads: session.threadSummaries, onlineIDs: session.onlineIDs,
                 canCreateThread: session.canCreateThread(in: id), openThreadID: session.thread?.id, reveal: session.reveal,
+                jumpToLatestCount: session.jumpToLatestCounts[id] ?? 0,
                 actions: TranscriptActions(
                     loadOlder: { session.loadOlder(in: id) },
                     loadNewer: { session.loadNewer(in: id) },

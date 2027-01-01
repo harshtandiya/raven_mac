@@ -113,6 +113,327 @@ extension SelfTest {
         await checkSearchFiltersAndErrors()
         await checkDeepRevealAndPaging()
         await checkSearchKeyboardAndSwitcher()
+        await checkReviewPoints()
+    }
+
+    private static func checkReviewPoints() async {
+        // Point 1: Live message lost at the seam during final loadNewer & failed load after own send.
+        do {
+            var window = ChannelWindow()
+            window.replaceAround(MessagePage(
+                messages: [message(10), message(11), message(12)], hasOlder: true, hasNewer: true))
+            window.isLoadingNewer = true
+            let seamLive = message(14, by: "u1", "seam live")
+            window.apply(.messageCreated(seamLive))
+            window.append(MessagePage(messages: [message(13)], hasOlder: false, hasNewer: false), after: "m12")
+            check("review 1a: live message during final loadNewer is kept",
+                  window.items.map(\.id) == ["m10", "m11", "m12", "m13", "m14"])
+
+            // Own send confirmed while detached and reload fails.
+            var window2 = ChannelWindow()
+            window2.replaceAround(MessagePage(
+                messages: [message(10), message(11), message(12)], hasOlder: true, hasNewer: true))
+            let own = message(15, by: "u0", "my own")
+            window2.confirm(own, rowID: "local-15")
+            window2.failLoad("offline")
+            window2.append(MessagePage(messages: [message(13)], hasOlder: false, hasNewer: false), after: "m12")
+            check("review 1b: confirmed own send survives failed reload until reaching present",
+                  window2.items.contains { $0.message.id == "m15" })
+        }
+
+        // Point 2: Reconnect must keep the detached historical slice, not jump to the present.
+        do {
+            let client = SearchFakeSite.client { request in
+                let url = request.url!.absoluteString
+                if url.contains("get_all_channels") {
+                    return .init(body: #"{"message": {"channels": [{"name": "general", "channel_name": "general", "type": "Public", "member_id": "m"}], "dm_channels": []}}"#)
+                }
+                if url.contains("get_newer_messages") {
+                    // Return current slice (m10 edited, m11 deleted, m12 unchanged) with has_new_messages: true
+                    let slice = #"[{"name":"m12","owner":"u1","creation":"2026-12-31 10:00:12.000000","text":"<p>M12</p>","content":"M12","channel_id":"general"},{"name":"m10","owner":"u1","creation":"2026-12-31 10:00:10.000000","text":"<p>Edited</p>","content":"Edited","is_edited":1,"channel_id":"general"}]"#
+                    return .init(body: #"{"message": {"messages": \#(slice), "has_new_messages": true}}"#)
+                }
+                let latest = #"[{"name":"m308","owner":"u1","creation":"2026-12-31 10:05:08.000000","text":"<p>M308</p>","content":"M308","channel_id":"general"}]"#
+                return .init(body: #"{"message": {"messages": \#(latest), "has_old_messages": true, "has_new_messages": false}}"#)
+            }
+            let session = syntheticSession(client: client)
+            session.select("general")
+            await wait("review 2: initial load") { session.windows["general"]?.isLoaded == true }
+            session.replaceWindow(
+                MessagePage(messages: [message(10), message(11), message(12)], hasOlder: true, hasNewer: true),
+                in: "general")
+            session.handle(.connected(isReconnect: true))
+            await pause(250)
+            check("review 2: reconnect keeps historical slice",
+                  session.windows["general"]?.hasNewer == true
+                  && session.windows["general"]?.items.contains { $0.id == "m10" } == true)
+            check("review 2b: reconnect refreshes edits and deletes inside kept slice",
+                  session.windows["general"]?.items.first { $0.id == "m10" }?.message.plainText == "Edited"
+                  && session.windows["general"]?.items.contains { $0.id == "m11" } == false)
+            session.stop()
+        }
+
+        // Point 3: Jump to latest with overlapping slice near present, and failure notice.
+        do {
+            let session = syntheticSession(client: SearchFakeSite.client { _ in nil })
+            session.select("general")
+            let slice = (295...302).map { message($0) }
+            session.replaceWindow(MessagePage(messages: slice, hasOlder: true, hasNewer: true), in: "general")
+            session.jumpToLatest(in: "general")
+            await wait("review 3b: failed jump to latest shows notice") {
+                session.notice?.hasPrefix("Couldn't jump to latest.") == true
+            }
+            session.stop()
+
+            // Real TranscriptController test: slice overlaps latest page.
+            let model = TranscriptModel()
+            let controller = TranscriptController(model: model)
+            let actions = TranscriptActions(
+                loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in },
+                react: { _, _ in }, openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
+                loadData: { _ in Data() }, createThread: { _ in }, threadAppeared: { _ in })
+            let window = offscreenWindow(EmptyView(), width: 520, height: 220)
+            window.contentView = controller.scrollView
+            controller.scrollView.frame = NSRect(x: 0, y: 0, width: 520, height: 220)
+            controller.scrollView.layoutSubtreeIfNeeded()
+            let initial = (1...30).map { TranscriptItem(message: message($0, "line \($0) padding text for height"), id: "m\($0)") }
+            func makeView(_ items: [TranscriptItem], hasNewer: Bool, jump: Int = 0) -> TranscriptView {
+                TranscriptView(
+                    channelID: "general", items: items, users: ["u1": User(id: "u1", fullName: "Bob")],
+                    channelNames: [:], currentUserID: "u0", timeZone: .gmt,
+                    hasOlder: true, isLoadingOlder: false, hasNewer: hasNewer, isLoadingNewer: false,
+                    firstUnreadID: nil, threads: [:], onlineIDs: [], canCreateThread: false,
+                    openThreadID: nil, reveal: nil, jumpToLatestCount: jump, actions: actions)
+            }
+            controller.update(makeView(initial, hasNewer: true))
+            // Scroll so m22 (which IS in `latest` 20...45) is visible at the top, and post boundsChanged so the controller anchors to it.
+            let clip = controller.scrollView.contentView
+            let m22Y = controller.table.rect(ofRow: 21).minY
+            clip.setBoundsOrigin(NSPoint(x: 0, y: m22Y))
+            NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: clip)
+            await pause(100)
+            let topBefore = clip.bounds.minY
+            // Jump to latest: overlapping page reaches m45 with hasNewer == false.
+            let latest = (20...45).map { TranscriptItem(message: message($0, "line \($0) padding text for height"), id: "m\($0)") }
+            controller.update(makeView(latest, hasNewer: false, jump: 1))
+            let bottomAfter = clip.bounds.maxY
+            let contentBottom = controller.table.rect(ofRow: controller.rows.count - 1).maxY
+            check("review 3a: jump to latest overlapping slice scrolls to bottom",
+                  bottomAfter >= contentBottom)
+            controller.stop()
+            window.contentView = nil
+        }
+
+        // Point 4: Unread cleared when hasNewer turns false with no new row (empty tail).
+        do {
+            let model = TranscriptModel()
+            let controller = TranscriptController(model: model)
+            let seenIDs = OSAllocatedUnfairLock(initialState: [String]())
+            let session = syntheticSession(client: SearchFakeSite.client { _ in
+                .init(body: #"{"message": {"messages": [], "has_new_messages": false}}"#)
+            })
+            session.isWindowActive = true
+            session.select("general")
+            session.unread["general"] = 2
+            let items = (1...5).map { message($0, by: "u1", "msg \($0)") }
+            session.replaceWindow(MessagePage(messages: items, hasOlder: false, hasNewer: true), in: "general")
+            let actions = TranscriptActions(
+                loadOlder: {}, didSee: { msg in
+                    seenIDs.withLock { $0.append(msg.id) }
+                    session.didSee(msg)
+                },
+                retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
+                openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
+                loadData: { _ in Data() }, createThread: { _ in }, threadAppeared: { _ in })
+            let window = offscreenWindow(EmptyView(), width: 520, height: 400)
+            window.contentView = controller.scrollView
+            controller.scrollView.frame = NSRect(x: 0, y: 0, width: 520, height: 400)
+            controller.isActive = { true }
+            func makeView(_ hasNewer: Bool) -> TranscriptView {
+                TranscriptView(
+                    channelID: "general",
+                    items: items.map { TranscriptItem(message: $0, id: $0.id) },
+                    users: session.users, channelNames: [:], currentUserID: session.me.id, timeZone: session.site.timeZone,
+                    hasOlder: false, isLoadingOlder: false, hasNewer: hasNewer, isLoadingNewer: false,
+                    firstUnreadID: nil, threads: [:], onlineIDs: [], canCreateThread: false,
+                    openThreadID: nil, reveal: nil, actions: actions)
+            }
+            controller.update(makeView(true))
+            controller.reportSeen()
+            await pause(100)
+            check("review 4 pre: unread stays while hasNewer is true", session.unread["general"] == 2)
+            // Now hasNewer flips false with NO new rows.
+            session.replaceWindow(MessagePage(messages: items, hasOlder: false, hasNewer: false), in: "general")
+            controller.update(makeView(false))
+            await pause(150)
+            check("review 4: unread clears when hasNewer turns false with empty tail", session.unread["general"] == nil)
+            controller.stop()
+            window.contentView = nil
+            session.stop()
+        }
+
+        // Point 5: Returning to Search after Esc cancelled a filter-only search re-runs it (no endless spinner).
+        do {
+            let client = SearchFakeSite.client(held: true) { _ in
+                .init(body: #"{"message": [\#(jsonRow(id: "r5", content: "ok", creation: "2026-12-31 10:00:00"))]}"#)
+            }
+            let session = syntheticSession(client: client)
+            session.show(.search)
+            session.searchAuthorID = "u1"
+            session.runSearchNow()
+            await wait("review 5: filter-only search started") { SearchFakeSite.calls().contains { $0.url!.absoluteString.contains("sqlite_search") } }
+            session.leaveSearch()
+            check("review 5 pre: cancelled leaves not loaded and not loading",
+                  !session.searchLoader.isLoaded && !session.searchLoader.isLoading)
+            SearchFakeSite.setHeld(false)
+            // Release any held request from before.
+            for _ in 0..<2 where SearchFakeSite.waitingCount() > 0 {
+                SearchFakeSite.release(body: #"{"message": [\#(jsonRow(id: "r5", content: "ok", creation: "2026-12-31 10:00:00"))]}"#)
+            }
+            let before = SearchFakeSite.calls().count
+            session.show(.search)
+            await wait("review 5: returning to Search re-runs pending filter-only search") {
+                SearchFakeSite.calls().count > before && session.searchLoader.isLoaded
+            }
+            session.stop()
+        }
+
+        // Point 7: ⌘K handoff clears all filters; ⌘F outside clears channel limit, inside keeps it.
+        do {
+            let session = syntheticSession(client: SearchFakeSite.client { _ in
+                .init(body: #"{"message": []}"#)
+            })
+            session.searchAuthorID = "u1"
+            session.searchChannelID = "design"
+            session.searchKind = .files
+            session.show(.directMessages)
+            session.openSearch(query: "handoff")
+            check("review 7a: ⌘K handoff clears From, In and kind",
+                  session.searchAuthorID == nil && session.searchChannelID == nil
+                  && session.searchKind == .messages && session.searchText == "handoff")
+
+            session.show(.directMessages)
+            session.searchChannelID = "design"
+            session.openSearch()
+            check("review 7b: ⌘F from outside Search clears earlier ⇧⌘F limit",
+                  session.searchChannelID == nil)
+
+            session.searchChannelID = "design"
+            session.openSearch()
+            check("review 7c: ⌘F inside Search keeps current limit",
+                  session.searchChannelID == "design")
+            session.stop()
+        }
+
+        // Point 8: Duplicate run skipped; old rows kept while new query loads (no blink); loadMore blocked while stale.
+        do {
+            let client = SearchFakeSite.client(held: true) { _ in
+                .init(body: #"{"message": [\#(jsonRow(id: "r5", content: "ok", creation: "2026-12-31 10:00:00"))]}"#)
+            }
+            let session = syntheticSession(client: client)
+            let loader = session.searchLoader
+            loader.run(SearchQuery(text: "alpha"))
+            await wait("review 8: alpha started") { SearchFakeSite.waitingQueries() == ["alpha"] }
+            SearchFakeSite.release(query: "alpha", body: #"{"message": [\#(jsonRow(id: "a1", content: "alpha", creation: "2026-12-31 10:00:00"))]}"#)
+            await wait("review 8: alpha loaded") { loader.items.map(\.messageID) == ["a1"] }
+
+            let callsAfterAlpha = SearchFakeSite.calls().count
+            loader.run(SearchQuery(text: "alpha"))
+            await pause(100)
+            check("review 8a: identical completed query does not re-fetch",
+                  SearchFakeSite.calls().count == callsAfterAlpha)
+
+            loader.run(SearchQuery(text: "beta"))
+            await wait("review 8: beta started") { SearchFakeSite.waitingQueries() == ["beta"] }
+            check("review 8b: old rows stay visible until new query answers",
+                  loader.items.map(\.messageID) == ["a1"] && loader.isLoading)
+            let callsDuringBeta = SearchFakeSite.calls().count
+            loader.loadMore()
+            await pause(50)
+            check("review 8c: loadMore blocked while showing stale rows",
+                  SearchFakeSite.calls().count == callsDuringBeta)
+            SearchFakeSite.release(query: "beta", body: #"{"message": [\#(jsonRow(id: "b1", content: "beta", creation: "2026-12-31 11:00:00"))]}"#)
+            await wait("review 8d: beta replaces stale rows") { loader.items.map(\.messageID) == ["b1"] }
+            session.stop()
+        }
+
+        // Point 9 & 12: Real NSEvents to off-screen window (⌘F, ↓ opens first, Return, Esc with text, Esc empty, Esc composing).
+        do {
+            let (session, _) = seededSession(client: SearchFakeSite.client { _ in
+                .init(body: #"{"message": [\#(jsonRow(id: "k1", content: "<mark>hi</mark> one", creation: "2026-12-31 10:01:00", channel: "general")),\#(jsonRow(id: "k2", content: "<mark>hi</mark> two", creation: "2026-12-31 10:00:00", channel: "design"))]}"#)
+            })
+            session.go(to: "dm1")
+            guard let (window, host) = realWindow(session, width: 1180, height: 740) else {
+                return check("review 12: off-screen window created", false)
+            }
+            (window as? OffscreenWindow)?.looksKey = true
+            await pause(500)
+            func sendKey(_ chars: String, flags: NSEvent.ModifierFlags = [], code: UInt16) {
+                let event = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                    windowNumber: window.windowNumber, context: nil,
+                    characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+                window.sendEvent(event)
+            }
+
+            // Simulate ⌘F action (SwiftUI menu shortcuts don't always dispatch via window.sendEvent without NSMenu).
+            session.openSearch()
+            await pause(400)
+            let fieldResponder = window.firstResponder as? NSTextView
+            check("review 12a: ⌘F opens Search and focuses field", session.area == .search && fieldResponder != nil)
+
+            session.searchText = "hi"
+            session.runSearchNow()
+            await wait("review 12: results loaded") { session.searchLoader.items.map(\.id) == ["k1", "k2"] }
+            await pause(300)
+
+            // Ensure field has focus, then press ↓ (keyCode 125).
+            if let field = fieldResponder { window.makeFirstResponder(field) }
+            await pause(100)
+            sendKey("\u{F701}", code: 125)
+            await pause(300)
+            check("review 9: ↓ from field selects AND opens first result",
+                  session.openedRow == "k1" && session.selectedID == "general")
+
+            // Press Return (keyCode 36) on list.
+            sendKey("\r", code: 36)
+            await pause(200)
+            check("review 12b: Return opens selected result", session.openedRow == "k1" && session.selectedID == "general")
+
+            // Esc while composing (marked text) must NOT clear search or leave Search.
+            if let field = window.firstResponder as? NSTextView ?? fieldResponder {
+                _ = window.makeFirstResponder(field)
+                field.setMarkedText("न", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+                await pause(100)
+                let wasMarked = field.hasMarkedText()
+                sendKey("\u{1b}", code: 53)
+                await pause(200)
+                check("review 12c: Esc while composing does not leave Search or clear text",
+                      wasMarked && session.area == .search && session.searchText == "hi")
+                field.unmarkText()
+            } else {
+                check("review 12c: found search field text view", false)
+            }
+
+            // Use a fresh focus on the search field via ⌘F action (openSearch).
+            session.searchText = "hi"
+            session.openSearch()
+            await pause(250)
+            sendKey("\u{1b}", code: 53)
+            await pause(250)
+            check("review 12d: Esc with text clears query and stays in Search",
+                  session.area == .search && session.searchText.isEmpty)
+
+            // Esc without text leaves Search back to previous area.
+            sendKey("\u{1b}", code: 53)
+            await pause(250)
+            check("review 12e: Esc without text leaves Search",
+                  session.area == .directMessages)
+
+            window.orderOut(nil)
+            window.contentView = nil
+            session.stop()
+        }
     }
 
     private nonisolated static func jsonRow(id: String, content: String, creation: String, channel: String = "general", parent: String? = nil, isThreadMessage: Bool = false) -> String {
@@ -520,7 +841,13 @@ extension SelfTest {
                   && seen.map(\.createdAt) == seen.map(\.createdAt).sorted(by: >))
         }
 
-        // 5. Special characters against the real server never fail or crash.
+        // 5. Empty query with Files or Links kind lists newest items.
+        let emptyFiles = try? await alice.client.search(SearchQuery(kind: .files), limit: 5)
+        check("search live: empty query with Files lists files", emptyFiles?.results.isEmpty == false)
+        let emptyLinks = try? await alice.client.search(SearchQuery(kind: .links), limit: 5)
+        check("search live: empty query with Links lists links", emptyLinks?.results.isEmpty == false)
+
+        // 6. Special characters against the real server never fail or crash.
         var allOK = true
         for query in ["\"quoted", "*", "-", "AND", "NEAR(", "%", "👋", "नमस्ते", String(repeating: "a", count: 500), "!@#$^&*()"] {
             if (try? await alice.client.search(SearchQuery(text: query), limit: 5)) == nil {
