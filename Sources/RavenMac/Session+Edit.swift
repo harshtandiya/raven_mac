@@ -1,6 +1,16 @@
 import AppKit
 import RavenKit
 
+/// Saves and deletes on their way to the site. Nothing draws from it.
+final class EditSync {
+    /// By message id: saves the site has not answered, my edits whose live event has not come,
+    /// and typed text of a refused save while another edit was open.
+    var editSaves: [String: Session.EditSave] = [:]
+    var sentEditHTML: [String: [String]] = [:]
+    var unsavedEdits: [String: Session.Draft] = [:]
+    var pendingDeletes: Set<String> = []
+}
+
 extension Session {
     /// A save the site has not answered yet.
     struct EditSave {
@@ -55,8 +65,8 @@ extension Session {
         guard canEditInline(message), let editable = message.editableDraft else { return }
         let savedDraft = edits[id]?.originalDraft ?? drafts[id] ?? Draft()
         // What I changed in the other one waits for its next Edit.
-        if let open = edits[id], let typed = drafts[id], typed.text != open.originalText { unsavedEdits[open.messageID] = typed }
-        let unsaved = unsavedEdits.removeValue(forKey: message.id)
+        if let open = edits[id], let typed = drafts[id], typed.text != open.originalText { editSync.unsavedEdits[open.messageID] = typed }
+        let unsaved = editSync.unsavedEdits.removeValue(forKey: message.id)
         edits[id] = EditTarget(
             messageID: message.id,
             channelID: id,
@@ -119,13 +129,13 @@ extension Session {
         cancelEdit(in: id)
         setText(of: messageID, in: id, html: html, plainText: text, isEdited: true)
 
-        let previous = editSaves[messageID]
+        let previous = editSync.editSaves[messageID]
         let number = (previous?.number ?? 0) + 1
-        editSaves[messageID] = EditSave(
+        editSync.editSaves[messageID] = EditSave(
             confirmed: previous?.confirmed ?? shown, number: number,
             deletedElsewhere: previous?.deletedElsewhere ?? false)
-        sentEditHTML[messageID, default: []].append(html)
-        editSaves[messageID]?.task = Task {
+        editSync.sentEditHTML[messageID, default: []].append(html)
+        editSync.editSaves[messageID]?.task = Task {
             // One at a time, so the site takes them in the order I saved them.
             await previous?.task?.value
             await sendEdit(html, number: number, target: target, typed: typed)
@@ -135,7 +145,7 @@ extension Session {
     private func sendEdit(_ html: String, number: Int, target: EditTarget, typed: Draft) async {
         let (id, messageID) = (target.channelID, target.messageID)
         guard !isStopped else { return }
-        editSaves[messageID]?.changedElsewhere = false
+        editSync.editSaves[messageID]?.changedElsewhere = false
         var answer: Message?
         var failure: (any Error)?
         do {
@@ -147,11 +157,11 @@ extension Session {
                 do {
                     answer = try await client.message(messageID, channelID: id)
                 } catch RavenError.server(404, _) {
-                    editSaves[messageID]?.deletedElsewhere = true
+                    editSync.editSaves[messageID]?.deletedElsewhere = true
                 } catch {}
             }
         }
-        guard !isStopped, var save = editSaves[messageID] else { return }
+        guard !isStopped, var save = editSync.editSaves[messageID] else { return }
         if let answer {
             let landed = failure == nil || Self.sameHTML(answer.html, html)
             // Something else than mine and than what was there: somebody changed it meanwhile.
@@ -159,10 +169,10 @@ extension Session {
             if !save.changedElsewhere || !landed { save.confirmed = answer }
             if landed { failure = nil }
         }
-        editSaves[messageID] = save
+        editSync.editSaves[messageID] = save
         // A newer save follows and carries the text.
         guard save.number == number else { return }
-        editSaves[messageID] = nil
+        editSync.editSaves[messageID] = nil
 
         guard let failure else {
             // The answer, or what a live event brought after the request, which is newer.
@@ -170,7 +180,7 @@ extension Session {
             setText(of: messageID, in: id, html: now.html, plainText: now.plainText, isEdited: now.isEdited)
             return
         }
-        sentEditHTML[messageID] = nil
+        editSync.sentEditHTML[messageID] = nil
         var isGone = save.deletedElsewhere
         if case RavenError.server(404, _) = failure { isGone = true }
         if isGone {
@@ -205,7 +215,7 @@ extension Session {
             editTokens[id, default: 0] += 1
             drafts[id] = typed
         } else {
-            unsavedEdits[messageID] = typed
+            editSync.unsavedEdits[messageID] = typed
             return show(notice: "Couldn't edit message. \(error) Edit it again to get your text back.")
         }
         show(notice: "Couldn't edit message. \(error)")
@@ -265,7 +275,7 @@ extension Session {
     }
 
     func requestDelete(_ message: Message) {
-        guard canDelete(message), !pendingDeletes.contains(message.id) else { return }
+        guard canDelete(message), !editSync.pendingDeletes.contains(message.id) else { return }
         if let confirmDelete {
             confirmDelete(message)
             return
@@ -283,7 +293,7 @@ extension Session {
     func deleteMessage(_ message: Message) {
         let id = message.channelID
         let messageID = message.id
-        guard !isStopped, canDelete(message), pendingDeletes.insert(messageID).inserted else { return }
+        guard !isStopped, canDelete(message), editSync.pendingDeletes.insert(messageID).inserted else { return }
         // Saving an empty text ends here: the edit closes and the draft from before comes back.
         if edits[id]?.messageID == messageID { cancelEdit(in: id) }
 
@@ -297,22 +307,22 @@ extension Session {
         if closedThread != nil { closeThread() }
 
         Task {
-            defer { pendingDeletes.remove(messageID) }
+            defer { editSync.pendingDeletes.remove(messageID) }
             do {
                 try await client.deleteMessages([messageID])
                 guard !isStopped else { return }
-                editSaves[messageID] = nil
+                editSync.editSaves[messageID] = nil
                 forget(messageID, in: id)
             } catch {
                 // Gone from `pendingDeletes`: a live event said it is deleted.
-                guard !isStopped, pendingDeletes.contains(messageID) else { return }
+                guard !isStopped, editSync.pendingDeletes.contains(messageID) else { return }
                 if let error = error as? RavenError, error == .offline || error == .badResponse {
                     do {
                         _ = try await client.message(messageID, channelID: id)
                     } catch RavenError.server(404, _) {
                         return forget(messageID, in: id)
                     } catch {}
-                    guard !isStopped, pendingDeletes.contains(messageID) else { return }
+                    guard !isStopped, editSync.pendingDeletes.contains(messageID) else { return }
                 }
                 restoreRow(snapshot, beside: neighbours, in: id)
                 if let closedThread, thread == nil { showThread(closedThread, focus: false) }
@@ -331,8 +341,8 @@ extension Session {
         threadList.items.removeAll { $0.id == messageID }
         threadSummaries[messageID] = nil
         unreadThreads[messageID] = nil
-        unsavedEdits[messageID] = nil
-        sentEditHTML[messageID] = nil
+        editSync.unsavedEdits[messageID] = nil
+        editSync.sentEditHTML[messageID] = nil
         if thread?.id == messageID { closeThread() }
     }
 
@@ -341,18 +351,18 @@ extension Session {
     func handleRemoteEdit(_ edit: MessageEdit) {
         let (id, messageID) = (edit.channelID, edit.messageID)
         var shown = edit
-        var sent = sentEditHTML[messageID] ?? []
+        var sent = editSync.sentEditHTML[messageID] ?? []
         if let index = sent.firstIndex(where: { Self.sameHTML($0, edit.html) }) {
             // My own edit coming back.
             let isNewest = index == sent.count - 1
             sent.removeFirst(index + 1)
-            sentEditHTML[messageID] = sent.isEmpty ? nil : sent
-            editSaves[messageID]?.confirmed.html = edit.html
-            editSaves[messageID]?.confirmed.plainText = edit.plainText
-            editSaves[messageID]?.confirmed.isEdited = edit.isEdited
+            editSync.sentEditHTML[messageID] = sent.isEmpty ? nil : sent
+            editSync.editSaves[messageID]?.confirmed.html = edit.html
+            editSync.editSaves[messageID]?.confirmed.plainText = edit.plainText
+            editSync.editSaves[messageID]?.confirmed.isEdited = edit.isEdited
             // A newer text of mine is on screen.
             if !isNewest { return }
-        } else if let save = editSaves[messageID], let newest = sent.last, Self.sameHTML(save.confirmed.html, edit.html),
+        } else if let save = editSync.editSaves[messageID], let newest = sent.last, Self.sameHTML(save.confirmed.html, edit.html),
                   let now = loaded(messageID, in: id) {
             // The old text again, with news about reactions or the like: my newer text stays.
             shown.html = newest
@@ -360,10 +370,10 @@ extension Session {
             shown.plainText = now.plainText
             shown.isEdited = now.isEdited
         } else {
-            editSaves[messageID]?.changedElsewhere = true
-            editSaves[messageID]?.confirmed.html = edit.html
-            editSaves[messageID]?.confirmed.plainText = edit.plainText
-            editSaves[messageID]?.confirmed.isEdited = edit.isEdited
+            editSync.editSaves[messageID]?.changedElsewhere = true
+            editSync.editSaves[messageID]?.confirmed.html = edit.html
+            editSync.editSaves[messageID]?.confirmed.plainText = edit.plainText
+            editSync.editSaves[messageID]?.confirmed.isEdited = edit.isEdited
             if var active = edits[id], active.messageID == messageID, !Self.sameHTML(active.message.html, edit.html) {
                 active.changedRemotely = true
                 active.message.html = edit.html
@@ -374,8 +384,8 @@ extension Session {
     }
 
     func handleRemoteDelete(channelID: String, messageID: String) {
-        pendingDeletes.remove(messageID)
-        editSaves[messageID]?.deletedElsewhere = true
+        editSync.pendingDeletes.remove(messageID)
+        editSync.editSaves[messageID]?.deletedElsewhere = true
         if let edit = edits[channelID], edit.messageID == messageID {
             // Keep what was typed, so nothing is lost.
             let typed = drafts[channelID] ?? Draft()

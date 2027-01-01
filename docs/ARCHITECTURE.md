@@ -22,7 +22,8 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 | `Sources/RavenKit/Realtime.swift` | Socket.IO client over `URLSessionWebSocketTask` |
 | `Sources/RavenKit/MessageHTML.swift` | Message HTML to plain values |
 | `Sources/RavenMac/` | Login, columns, lists, composer, notifications |
-| `Sources/RavenMac/Session*.swift` | State of one login. `Session+Areas`, `+Threads`, `+Lists`, `+Presence` |
+| `Sources/RavenMac/Session.swift` | State of one login: stored properties, `init`, `start`, `stop`, drafts, notices, timers |
+| `Sources/RavenMac/Session+*.swift` | `+Connection` (live events), `+Unread` (channels, counts, reading), `+Navigation`, `+Windows` (loading, paging, slices), `+Sending`, and one per feature: `+Areas`, `+Threads`, `+Lists`, `+Presence`, `+Search`, `+Edit`, `+Files`, `+Links`, `+Mentions`, `+Polls`. Bookkeeping that nothing draws from is a class in its feature's file, such as `PollQueue` |
 | `Sources/RavenMac/Transcript/` | Message list and rows |
 
 ## Commands
