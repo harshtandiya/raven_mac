@@ -1095,7 +1095,6 @@ extension SelfTest {
         check("polls live: temporary channel is deleted", !remaining)
     }
 }
-#endif
 
 /// A card whose poll a check changes while it is on a window.
 private struct LiveCard: View {
@@ -1120,3 +1119,4 @@ private struct LiveCard: View {
             onVote: { model.votes.append($0) }, onRetry: {}, onDismissNotice: {})
     }
 }
+#endif
