@@ -46,7 +46,7 @@ extension Session {
     }
 
     /// Shows the conversation in column 3, the area unchanged, and scrolls to the message.
-    private func openConversation(_ id: String, parent: String?, at messageID: String, focus: Bool) {
+    func openConversation(_ id: String, parent: String?, at messageID: String, focus: Bool) {
         let parent = channels[id] == nil ? parent ?? parentID(ofThread: id) : nil
         if channels[id] != nil {
             // A thread beside it has nothing to do with this message, unless it hangs on it.
@@ -62,10 +62,11 @@ extension Session {
         scroll(to: messageID, in: id)
     }
 
-    /// Loads older pages until the message is there, up to the page limit.
+    /// Loads older pages until the message is there, up to the page limit; for messages further back, loads around it.
     func scroll(to messageID: String, in id: String) {
         wantedReveal = messageID
         reveal = nil
+        keepSlice(id)
         let isLoaded = { self.windows[id]?.items.contains { $0.message.id == messageID } == true }
         let showIt = {
             self.revealCount += 1
@@ -75,17 +76,23 @@ extension Session {
         if isLoaded() { return showIt() }
         Task {
             await waitForLoad(id)
-            for _ in 1..<Self.pageLimit where !isLoaded() {
-                guard wantedReveal == messageID, let older = loadOlder(in: id) else { break }
-                await older.value
-            }
-            guard !isStopped, wantedReveal == messageID, visibleIDs.contains(id), windows[id]?.isLoaded == true else { return }
-            if isLoaded() {
+            guard !isStopped, wantedReveal == messageID, visibleIDs.contains(id) else { return }
+            if isLoaded() { return showIt() }
+            do {
+                let page = try await client.messages(in: id, around: messageID, limit: 50)
+                guard !isStopped, wantedReveal == messageID, visibleIDs.contains(id) else { return }
+                guard page.messages.contains(where: { $0.id == messageID }) else {
+                    let channel = channels[id] ?? parentID(ofThread: id).flatMap { channels[$0] }
+                    let url = channel.map { client.webURL(channel: $0, messageID: channels[id] == nil ? id : messageID) }
+                    return show(notice: "That message was deleted or isn't available.", url: url)
+                }
+                replaceWindow(page, in: id)
                 showIt()
-            } else {
+            } catch {
+                guard !isStopped, wantedReveal == messageID, visibleIDs.contains(id) else { return }
                 let channel = channels[id] ?? parentID(ofThread: id).flatMap { channels[$0] }
                 let url = channel.map { client.webURL(channel: $0, messageID: channels[id] == nil ? id : messageID) }
-                show(notice: "That message is too far back.", url: url)
+                show(notice: "Couldn't load that message. \(error.userText)", url: url)
             }
         }
     }

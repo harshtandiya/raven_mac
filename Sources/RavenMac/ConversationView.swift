@@ -59,6 +59,14 @@ struct ChannelHeader: View {
                     .accessibilityElement()
                     .accessibilityLabel(members.count == 1 ? "1 member" : "\(members.count) members")
             }
+            Button {
+                session.openSearch(in: channel.id)
+            } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Search in \(session.title(of: channel))")
+            .help("Search in this conversation (⇧⌘F)")
         }
         .padding(.horizontal, 14)
         .frame(height: headerHeight)
@@ -102,12 +110,18 @@ struct ConversationBody: View {
             TranscriptView(
                 channelID: id, items: items, users: session.users, channelNames: session.channelNames,
                 currentUserID: session.me.id, timeZone: session.site.timeZone, hasOlder: window?.hasOlder ?? false,
-                isLoadingOlder: window?.isLoadingOlder ?? false, firstUnreadID: session.firstUnreadIDs[id],
-                threads: session.threadSummaries, onlineIDs: session.onlineIDs,
+                isLoadingOlder: window?.isLoadingOlder ?? false, hasNewer: window?.hasNewer ?? false,
+                isLoadingNewer: window?.isLoadingNewer ?? false, firstUnreadID: session.firstUnreadIDs[id],
+                threads: session.threadSummaries, polls: session.polls, pollNotices: session.pollNotices,
+                busyPollIDs: session.busyPollIDs, canVoteOnPolls: session.canVoteOnPoll(in: id),
+                onlineIDs: session.onlineIDs,
                 canCreateThread: session.canCreateThread(in: id), openThreadID: session.thread?.id, reveal: session.reveal,
+                jumpToLatestCount: session.jumpToLatestCounts[id] ?? 0,
                 linkPreviews: session.linkPreviews, siteURL: session.credentials.siteURL,
                 actions: TranscriptActions(
                     loadOlder: { session.loadOlder(in: id) },
+                    loadNewer: { session.loadNewer(in: id) },
+                    jumpToLatest: { session.jumpToLatest(in: id) },
                     didSee: session.didSee,
                     retry: session.retry,
                     discard: session.discard,
@@ -119,6 +133,14 @@ struct ConversationBody: View {
                     loadData: session.client.data(at:),
                     createThread: session.createThread(on:),
                     threadAppeared: session.threadAppeared,
+                    pollAppeared: session.pollAppeared,
+                    votePoll: { message, optionIDs in session.vote(onPoll: message.id, optionIDs: optionIDs) },
+                    retryPoll: { message in session.retryPoll(message.id) },
+                    dismissPollNotice: { message in session.dismissPollNotice(message.id) },
+                    retractVote: { message in session.retractVote(onPoll: message.id) },
+                    closePoll: session.confirmClosePoll,
+                    canRetractVote: session.canRetractVote(on:),
+                    canClosePoll: session.canClosePoll,
                     loadPreviewImage: session.client.previewImageData(at:),
                     setLinkPreviewHidden: { session.setLinkPreviewHidden($0, on: $1) },
                     files: session.attachments
@@ -229,7 +251,7 @@ struct ThreadRoot: View {
     /// Only then is there something to show. The half point is for rounding.
     static func isCut(clipped: CGFloat, full: CGFloat) -> Bool { clipped > 0 && full > clipped + 0.5 }
 
-    private var isCut: Bool { message.filePath == nil && Self.isCut(clipped: clippedHeight, full: fullHeight) }
+    private var isCut: Bool { message.kind != .poll && message.filePath == nil && Self.isCut(clipped: clippedHeight, full: fullHeight) }
 
     var body: some View {
         let preview: (raw: String, data: LinkPreview)? = {
@@ -239,43 +261,21 @@ struct ThreadRoot: View {
             return (raw, data)
         }()
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                isExpanded.toggle()
-            } label: {
-                HStack(alignment: .top, spacing: 12) {
-                    AvatarView(
-                        user: session.users[message.authorID], name: session.name(of: message.authorID), size: 32,
-                        isOnline: session.isOnline(message.authorID), load: session.client.data(at:))
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(session.name(of: message.authorID)).fontWeight(.semibold).lineLimit(1)
-                            Text(session.shortTime(message.createdAt)).font(.caption).foregroundStyle(.secondary)
-                        }
-                        if message.filePath != nil {
-                            ThreadRootFile(session: session, message: message)
-                        } else {
-                            text
-                        }
-                        if isCut {
-                            Text(isExpanded ? "Show less" : "Show more")
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.top, 2)
-                        }
-                    }
-                    Spacer(minLength: 0)
+            // A poll's options are controls of their own: no button around them.
+            if message.kind == .poll {
+                rowContent(bottom: preview == nil ? 10 : 6)
+                    .onAppear { session.pollAppeared(message.id) }
+            } else {
+                Button {
+                    isExpanded.toggle()
+                } label: {
+                    rowContent(bottom: preview == nil ? 10 : 6)
                 }
-                // The size of the messages below.
-                .font(.system(size: 14))
-                .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, preview == nil ? 10 : 6)
-                .contentShape(.rect)
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    "First message, from \(session.name(of: message.authorID))\(session.isOnline(message.authorID) ? ", online" : ""): \(message.plainText)")
+                .accessibilityHint(isCut ? (isExpanded ? "Shows less" : "Shows all of it") : "")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(
-                "First message, from \(session.name(of: message.authorID))\(session.isOnline(message.authorID) ? ", online" : ""): \(message.plainText)")
-            .accessibilityHint(isCut ? (isExpanded ? "Shows less" : "Shows all of it") : "")
 
             if let preview {
                 LinkPreviewCard(
@@ -286,6 +286,60 @@ struct ThreadRoot: View {
                     .padding(.bottom, 10)
             }
         }
+    }
+
+    private func rowContent(bottom: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            AvatarView(
+                user: session.users[message.authorID], name: session.name(of: message.authorID), size: 32,
+                isOnline: session.isOnline(message.authorID), load: session.client.data(at:))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(session.name(of: message.authorID)).fontWeight(.semibold).lineLimit(1)
+                    Text(session.shortTime(message.createdAt)).font(.caption).foregroundStyle(.secondary)
+                }
+                if message.kind == .poll {
+                    PollCard(
+                        message: message,
+                        state: session.polls[message.id],
+                        notice: session.pollNotices[message.id],
+                        isBusy: session.busyPollIDs.contains(message.id),
+                        canVote: session.canVoteOnPoll(in: message.channelID),
+                        users: session.users,
+                        timeZone: session.site.timeZone,
+                        load: session.client.data(at:),
+                        onVote: { session.vote(onPoll: message.id, optionIDs: $0) },
+                        onRetry: { session.retryPoll(message.id) },
+                        onDismissNotice: { session.dismissPollNotice(message.id) }
+                    )
+                    .contextMenu {
+                        if session.canRetractVote(on: message) {
+                            Button("Retract Vote", systemImage: "arrow.uturn.backward") { session.retractVote(onPoll: message.id) }
+                        }
+                        if session.canClosePoll(message) {
+                            Button("Close Poll…", systemImage: "xmark.circle") { session.confirmClosePoll(message) }
+                        }
+                    }
+                } else if message.filePath != nil {
+                    ThreadRootFile(session: session, message: message)
+                } else {
+                    text
+                }
+                if isCut {
+                    Text(isExpanded ? "Show less" : "Show more")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        // The size of the messages below.
+        .font(.system(size: 14))
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, bottom)
+        .contentShape(.rect)
     }
 
     @ViewBuilder private var text: some View {

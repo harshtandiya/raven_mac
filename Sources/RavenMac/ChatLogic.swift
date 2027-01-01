@@ -6,8 +6,10 @@ struct ChannelWindow {
     /// Confirmed messages, oldest first. Local sends live in `Session.outbox`.
     private(set) var items: [TranscriptItem] = []
     private(set) var hasOlder = false
+    private(set) var hasNewer = false
     private(set) var isLoaded = false
     var isLoadingOlder = false
+    var isLoadingNewer = false
     var error: String?
 
     /// The running load of the latest page. A newer load takes over from an older one.
@@ -19,6 +21,9 @@ struct ChannelWindow {
     private(set) var idsBeforeGap: Set<String> = []
     /// Row ids of messages that began as local sends, by message id.
     private var rowIDs: [String: String] = [:]
+    /// Messages created while a final `loadNewer` is in flight, plus confirmed own sends while detached.
+    private var heldWhileDetached: [Message] = []
+    private var ownHeldIDs: Set<String> = []
 
     var newestAt: String { items.last?.message.createdAt ?? "" }
 
@@ -32,24 +37,61 @@ struct ChannelWindow {
         return id
     }
 
-    /// True when a refresh has fetched far enough back, or when this is the first load.
+    /// True when a refresh has fetched far enough back, or when nothing it fetches is to be joined to what is here.
     func overlaps(_ fetched: [Message]) -> Bool {
-        !isLoaded || fetched.contains { idsBeforeGap.contains($0.id) }
+        !isLoaded || hasNewer || fetched.contains { idsBeforeGap.contains($0.id) }
     }
 
     mutating func finishLoad(_ messages: [Message], hasOlder: Bool) {
         let fresh = messages.map(row)
-        if isLoaded, let oldest = messages.first, overlaps(messages) {
+        if isLoaded, !hasNewer, let oldest = messages.first, overlaps(messages) {
             items = items.filter { $0.message.position < oldest.position } + fresh
         } else {
             items = fresh
             self.hasOlder = hasOlder
         }
+        hasNewer = false
+        isLoadingNewer = false
+        heldWhileDetached = []
+        ownHeldIDs = []
         isLoaded = true
         loadID = nil
         idsBeforeGap = []
         for event in eventsDuringLoad { patch(event) }
         eventsDuringLoad = []
+    }
+
+    /// Replaces the window with a slice centered on an older message. Live messages pause until the window reaches the present.
+    mutating func replaceAround(_ page: MessagePage) {
+        items = page.messages.map(row)
+        hasOlder = page.hasOlder && !page.messages.isEmpty
+        hasNewer = page.hasNewer && !page.messages.isEmpty
+        isLoaded = true
+        isLoadingOlder = false
+        isLoadingNewer = false
+        heldWhileDetached = []
+        ownHeldIDs = []
+        loadID = nil
+        idsBeforeGap = []
+        eventsDuringLoad = []
+        error = nil
+    }
+
+    /// The reader opened a message of this slice: drops the load that was about to take them to the present.
+    mutating func keepSlice() {
+        guard hasNewer else { return }
+        loadID = nil
+        idsBeforeGap = []
+        eventsDuringLoad = []
+    }
+
+    /// Applies edits, reactions and deletions returned by a slice refresh after reconnect, keeping the slice bounds.
+    mutating func applyRefreshedSlice(_ page: MessagePage, oldestID: String, newestPosition: (String, String)) {
+        guard hasNewer, !page.messages.isEmpty, items.first?.message.id == oldestID else { return }
+        let refreshed = page.messages.filter { $0.position <= newestPosition }
+        guard !refreshed.isEmpty else { return }
+        // A newer page that arrived while the refresh ran stays.
+        items = refreshed.map(row) + items.filter { $0.message.position > newestPosition }
     }
 
     mutating func failLoad(_ text: String) {
@@ -63,6 +105,25 @@ struct ChannelWindow {
         let known = Set(items.map(\.message.id))
         items = page.messages.filter { !known.contains($0.id) }.map(row) + items
         hasOlder = page.hasOlder && !page.messages.isEmpty
+    }
+
+    /// Ignores the page when the window moved on while it was loading.
+    mutating func append(_ page: MessagePage, after anchorID: String) {
+        guard items.last?.message.id == anchorID else { return }
+        let known = Set(items.map(\.message.id))
+        let fresh = page.messages.filter { !known.contains($0.id) }
+        items += fresh.map(row)
+        hasNewer = page.hasNewer && !fresh.isEmpty
+        if !hasNewer {
+            // Drain live messages captured at the seam and any own sends confirmed while detached.
+            let pending = heldWhileDetached
+            heldWhileDetached = []
+            ownHeldIDs = []
+            for message in pending { insert(message) }
+        } else {
+            // Drop transient messages from this page; keep only confirmed own sends until reaching the present.
+            heldWhileDetached = heldWhileDetached.filter { ownHeldIDs.contains($0.id) }
+        }
     }
 
     /// A thread I made myself. The server's event for it can take a while.
@@ -80,7 +141,13 @@ struct ChannelWindow {
     private mutating func patch(_ event: RealtimeEvent) {
         switch event {
         case .messageCreated(let message):
-            insert(message)
+            if !hasNewer {
+                insert(message)
+            } else if isLoadingNewer || ownHeldIDs.contains(message.id) {
+                if !heldWhileDetached.contains(where: { $0.id == message.id }) {
+                    heldWhileDetached.append(message)
+                }
+            }
         case .messageEdited(let edit):
             update(edit.messageID) {
                 $0.html = edit.html
@@ -93,6 +160,7 @@ struct ChannelWindow {
             }
         case .messageDeleted(_, let messageID):
             items.removeAll { $0.message.id == messageID }
+            heldWhileDetached.removeAll { $0.id == messageID }
         case .reactionsChanged(_, let messageID, let reactions):
             update(messageID) { $0.reactions = reactions }
         default:
@@ -101,6 +169,9 @@ struct ChannelWindow {
     }
 
     private mutating func update(_ messageID: String, _ change: (inout Message) -> Void) {
+        for index in heldWhileDetached.indices where heldWhileDetached[index].id == messageID {
+            change(&heldWhileDetached[index])
+        }
         guard let index = items.lastIndex(where: { $0.message.id == messageID }) else { return }
         change(&items[index].message)
     }
@@ -109,6 +180,7 @@ struct ChannelWindow {
     mutating func confirm(_ message: Message, rowID: String) {
         rowIDs[message.id] = rowID
         if let index = items.lastIndex(where: { $0.message.id == message.id }) { items[index].id = rowID }
+        if hasNewer { ownHeldIDs.insert(message.id) }
         apply(.messageCreated(message))
     }
 
