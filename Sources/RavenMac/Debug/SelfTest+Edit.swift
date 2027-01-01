@@ -243,14 +243,14 @@ extension SelfTest {
         session.deleteMessage(mine("m2", "two"))
         await wait("delete in a slice is held") { EditFakeSite.waitingCount("POST") == 1 }
         EditFakeSite.release("POST", refusal)
-        await wait("refused delete in a slice ends") { session.pendingDeletes.isEmpty }
+        await wait("refused delete in a slice ends") { session.editSync.pendingDeletes.isEmpty }
         check("a refused delete brings the row back in a slice", html(session, "m2") == "<p>two</p>")
 
         session.deleteMessage(mine("m2", "two"))
         await wait("second delete is held") { EditFakeSite.waitingCount("POST") == 1 }
         session.replaceWindow(MessagePage(messages: [mine("m7", "elsewhere"), mine("m8", "further")], hasOlder: true, hasNewer: true), in: "general")
         EditFakeSite.release("POST", refusal)
-        await wait("delete refused after a jump ends") { session.pendingDeletes.isEmpty }
+        await wait("delete refused after a jump ends") { session.editSync.pendingDeletes.isEmpty }
         check("a window that moved on gets no stray row", html(session, "m2") == nil)
 
         EditFakeSite.hold("PUT")
@@ -266,7 +266,7 @@ extension SelfTest {
         session.saveEdit(in: "general")
         await wait("second save in a slice is held") { EditFakeSite.waitingCount("PUT") == 1 }
         EditFakeSite.release("PUT", (200, EditFakeSite.messageJSON(id: "m7", channelID: "general", owner: "u0", html: "<p>changed</p>", plain: "changed", isEdited: true), nil))
-        await wait("save in a slice is answered") { session.editSaves.isEmpty }
+        await wait("save in a slice is answered") { session.editSync.editSaves.isEmpty }
         await editPause(100)
         check("saving an edit in a slice stays in the slice",
               html(session, "m7") == "<p>changed</p>" && session.windows["general"]?.hasNewer == true
@@ -327,7 +327,7 @@ extension SelfTest {
         session.drafts["general"]?.text = "changed"
         session.saveEdit(in: "general")
         check("save after a channel switch brings back all four", session.drafts["general"] == whole)
-        await wait("the edit is answered") { session.editSaves.isEmpty }
+        await wait("the edit is answered") { session.editSync.editSaves.isEmpty }
 
         session.drafts["general"]?.text = ""
         session.drafts["general"]?.mentions = []
@@ -405,9 +405,9 @@ extension SelfTest {
         check("answer to an older save leaves the newer text", html(session, "m1") == "<p>second</p>")
         session.handle(edited("first"))
         check("late echo of my older save leaves the newer text", html(session, "m1") == "<p>second</p>")
-        check("late echo of my older save is not a change elsewhere", session.editSaves["m1"]?.changedElsewhere == false)
+        check("late echo of my older save is not a change elsewhere", session.editSync.editSaves["m1"]?.changedElsewhere == false)
         EditFakeSite.release("PUT", answer("second"))
-        await wait("saves settle") { session.editSaves.isEmpty }
+        await wait("saves settle") { session.editSync.editSaves.isEmpty }
         check("newest save stays", html(session, "m1") == "<p>second</p>" && session.edits["general"] == nil)
         session.stop()
 
@@ -506,7 +506,7 @@ extension SelfTest {
         }
         session = editSession(client, [mine("m1", "one")])
         save(session, mine("m1", "one"), as: "typed")
-        await wait("save of a deleted message ends") { session.editSaves.isEmpty }
+        await wait("save of a deleted message ends") { session.editSync.editSaves.isEmpty }
         check("save of a deleted message keeps the text and drops the row", session.edits["general"] == nil && session.drafts["general"]?.text == "typed" && html(session, "m1") == nil)
         session.stop()
     }
@@ -518,14 +518,14 @@ extension SelfTest {
         }
         var session = editSession(client, [mine("m1", "one")])
         session.deleteMessage(mine("m1", "one"))
-        await wait("lost delete answer asks the site") { session.pendingDeletes.isEmpty }
+        await wait("lost delete answer asks the site") { session.editSync.pendingDeletes.isEmpty }
         check("lost answer to a delete that worked: the row stays gone", html(session, "m1") == nil && session.notice == nil)
         session.stop()
 
         client = EditFakeSite.client { [lost] request -> EditFakeSite.Reply? in request.httpMethod == "GET" ? answer("one") : lost }
         session = editSession(client, [mine("m1", "one")])
         session.deleteMessage(mine("m1", "one"))
-        await wait("lost delete answer, message still there") { session.pendingDeletes.isEmpty }
+        await wait("lost delete answer, message still there") { session.editSync.pendingDeletes.isEmpty }
         check("lost answer to a delete that did not happen: the row is back", html(session, "m1") == "<p>one</p>" && session.notice?.contains("Couldn't delete") == true)
         session.stop()
 
@@ -735,12 +735,12 @@ extension SelfTest {
 
         session.beginEdit(msg)
         session.saveEdit(in: "general")
-        check("unchanged save closes edit without network call", session.edits["general"] == nil && session.drafts["general"]?.text == "keep me" && session.editSaves.isEmpty)
+        check("unchanged save closes edit without network call", session.edits["general"] == nil && session.drafts["general"]?.text == "keep me" && session.editSync.editSaves.isEmpty)
 
         session.beginEdit(msg)
         session.drafts["general"]?.text = "same text  \n"
         session.saveEdit(in: "general")
-        check("added space at the end saves nothing", session.edits["general"] == nil && session.editSaves.isEmpty)
+        check("added space at the end saves nothing", session.edits["general"] == nil && session.editSync.editSaves.isEmpty)
 
         session.beginEdit(msg)
         session.handle(.messageEdited(MessageEdit(channelID: "general", messageID: "m1", html: "<p>web</p>", plainText: "web", isEdited: true, isThread: false, reactions: [])))
@@ -1057,7 +1057,7 @@ extension SelfTest {
 
             // 2) Bob quotes it, Alice deletes it; Bob sees it vanish live and quote stays readable.
             // The site tells others about an edit before it commits it, and a send at that moment is refused.
-            await wait("alice's save is answered") { alice.editSaves[sent.id] == nil }
+            await wait("alice's save is answered") { alice.editSync.editSaves[sent.id] == nil }
             if let reply = try? await bob.client.send(html: "<p>selftest quote reply</p>", to: room, replyingTo: sent.id) {
                 createdBob.append(reply.id)
                 await wait("bob receives reply with quote") { bob.windows[room]?.items.contains { $0.message.id == reply.id } == true }

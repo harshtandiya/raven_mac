@@ -145,12 +145,7 @@ final class Session {
     var edits: [String: EditTarget] = [:]
     /// Incremented whenever an edit opens, closes, or is replaced so `ChatTextView` clears undo even on identical text.
     var editTokens: [String: Int] = [:]
-    /// By message id: saves the site has not answered, my edits whose live event has not come,
-    /// and typed text of a refused save while another edit was open.
-    @ObservationIgnored var editSaves: [String: EditSave] = [:]
-    @ObservationIgnored var sentEditHTML: [String: [String]] = [:]
-    @ObservationIgnored var unsavedEdits: [String: Draft] = [:]
-    @ObservationIgnored var pendingDeletes: Set<String> = []
+    let editSync = EditSync()
     /// Checks replace this so no alert ever opens on screen.
     @ObservationIgnored var confirmDelete: ((Message) -> Void)?
     /// Channels and threads with text or staged files, so sidebar rows only re-evaluate when emptiness flips.
