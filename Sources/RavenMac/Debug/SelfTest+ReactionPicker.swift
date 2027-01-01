@@ -302,6 +302,13 @@ extension SelfTest {
         await delete([sent.id], as: bob)
     }
 
+    /// For `scripts/ui.sh`: the pointer rests on a message.
+    static func showToolbar(on id: String, in window: NSWindow, _ host: NSView) async {
+        let stage = Stage(window: window, host: host)
+        guard let controller = stage.controller(holding: id) else { return check("no message \(id) to hover", false) }
+        await stage.hover(id, in: controller)
+    }
+
     /// The window of a check, and what a person does in it.
     private struct Stage {
         let window: NSWindow
@@ -314,8 +321,15 @@ extension SelfTest {
         }
 
         func controller(_ conversation: String) -> TranscriptController? {
+            controllers.first { $0.rows.contains { $0.item?.message.channelID == conversation } }
+        }
+
+        func controller(holding id: String) -> TranscriptController? {
+            controllers.first { $0.rows.contains { $0.item?.message.id == id } }
+        }
+
+        private var controllers: [TranscriptController] {
             SelfTest.views(TranscriptNSTableView.self, in: host).compactMap { $0.delegate as? TranscriptController }
-                .first { $0.rows.contains { $0.item?.message.channelID == conversation } }
         }
 
         func click(_ spot: NSPoint) async {
@@ -340,7 +354,6 @@ extension SelfTest {
             controller.pointerLocation = { NSPoint(x: rect.midX, y: rect.midY) }
             controller.updateHover()
             await rest()
-            controller.pointerLocation = { nil }
         }
 
         /// Buttons are 31 wide and 1 apart, behind 2 of padding.

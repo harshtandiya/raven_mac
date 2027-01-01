@@ -45,6 +45,10 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 - Thread panel and page: header "Thread" ("in #channel" on the page), menu with Leave Thread and Open in Browser, close button on the panel. The first message stays on top, clipped to a few lines, click to expand. "3 replies", then the replies.
 - Not a member: a bar with "Join" in place of the composer. The same bar joins a public channel.
 
+## Reactions
+
+The hover toolbar has the four quick reactions, then "Add Reaction", which opens the system's emoji picker at the button. The pick goes to the message whose button was clicked; picking one I already have takes it away. Text that is no emoji does nothing. Closed without a pick, the next key or shortcut goes where the focus was before.
+
 ## Look
 
 - Surfaces come from `Theme`. Text uses system styles (`.primary`, `.secondary`, `.tertiary`) and the system font.
