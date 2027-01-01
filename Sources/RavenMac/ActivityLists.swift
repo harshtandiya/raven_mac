@@ -46,26 +46,62 @@ private struct MoreRow<Item: Identifiable>: View where Item.ID == String {
     }
 }
 
-extension Session {
-    /// The conversation a row comes from, such as "#general". A thread is named after its parent.
-    func placeName(_ channelID: String, parent: String? = nil) -> String {
-        if let channel = channels[channelID] { return (channel.isDirectMessage ? "" : "#") + title(of: channel) }
-        if let parent = parent ?? parentID(ofThread: channelID), let channel = channels[parent] {
-            return "a thread in " + (channel.isDirectMessage ? "" : "#") + title(of: channel)
+/// Where a message is: "#general", a lock and "design", or a thread in one of them.
+struct Place {
+    var isThread = false
+    /// Nil for a direct message, and for a thread whose conversation is not known.
+    var kind: Channel.Kind?
+    var name = ""
+
+    var isDirectMessage: Bool { kind == nil && !name.isEmpty }
+    private var lead: String { !isThread ? "" : name.isEmpty ? "a thread" : "a thread in " }
+
+    /// For the search field, which knows every channel with a "#".
+    var plain: String { lead + (kind == nil ? "" : "#") + name }
+
+    var text: Text {
+        switch kind {
+        case nil, .public: Text(plain)
+        case let kind?: Text("\(lead)\(Image(systemName: ChannelIcon.symbol(kind)))\u{2009}\(name)")
         }
-        return "a thread"
     }
 
-    /// The time of today, else the day.
-    func shortTime(_ raw: String?) -> String {
-        guard let raw, let date = ServerDate.parse(raw, in: site.timeZone) else { return "" }
-        let calendar = Calendar.current
-        if calendar.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
-        if calendar.isDateInYesterday(date) { return "Yesterday" }
-        if calendar.isDate(date, equalTo: .now, toGranularity: .year) {
-            return date.formatted(.dateTime.day().month(.abbreviated))
+    /// For VoiceOver, which cannot see the lock.
+    var spoken: String {
+        switch kind {
+        case .private: lead + "private channel " + name
+        case .open: lead + "open channel " + name
+        case .public, nil: plain
         }
-        return date.formatted(.dateTime.day().month(.abbreviated).year())
+    }
+}
+
+/// The date of a row in a list: the time of today, "Yesterday", the weekday for the rest of the last six days,
+/// then day and month, with the year only when it is another one.
+func listDate(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+    let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+    switch days {
+    case 0: return date.formatted(date: .omitted, time: .shortened)
+    case 1: return "Yesterday"
+    case 2...6: return date.formatted(.dateTime.weekday(.wide))
+    default:
+        let day = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        return date.formatted(calendar.isDate(date, equalTo: now, toGranularity: .year) ? day : day.year())
+    }
+}
+
+extension Session {
+    /// The conversation a row comes from. A thread is named after its parent.
+    func place(_ channelID: String, parent: String? = nil) -> Place {
+        var channel = channels[channelID]
+        let isThread = channel == nil
+        if isThread { channel = (parent ?? parentID(ofThread: channelID)).flatMap { channels[$0] } }
+        guard let channel else { return Place(isThread: isThread) }
+        return Place(isThread: isThread, kind: channel.isDirectMessage ? nil : channel.kind, name: title(of: channel))
+    }
+
+    func shortTime(_ raw: String?) -> String {
+        raw.flatMap { ServerDate.parse($0, in: site.timeZone) }.map { listDate($0) } ?? ""
     }
 
     func face(_ userID: String) -> (user: User?, name: String) { (users[userID], name(of: userID)) }
@@ -84,14 +120,19 @@ struct ThreadList: View {
         @Bindable var session = session
         let list = session.threadList
         VStack(spacing: 0) {
+            // The names of the web app.
             Picker("Threads to show", selection: $session.threadScope) {
-                Text("Mine").tag(ThreadScope.mine)
+                Text("Participating").tag(ThreadScope.mine)
                 Text("Other").tag(ThreadScope.other)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            // As tall and as wide as the search field above it, and gray where AppKit would use the accent.
+            .controlSize(.large)
+            .buttonSizing(.flexible)
+            .tint(Theme.button)
             .padding(.horizontal, 10)
-            .padding(.bottom, 6)
+            .padding(.vertical, 8)
             List(selection: selection) {
                 ForEach(list.items) { item in
                     ThreadRow(session: session, item: item)
@@ -130,19 +171,23 @@ struct ThreadRow: View {
     var body: some View {
         let channel = session.channels[item.root.channelID]
         let place = channel.map(session.title(of:)) ?? "Thread"
+        let spokenPlace = channel.map { $0.isDirectMessage ? place : session.place($0.id).spoken } ?? place
         let time = session.shortTime(item.lastReplyAt ?? item.root.createdAt)
         let count = replies == 1 ? "1 reply" : "\(replies) replies"
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
                 Image(systemName: channel.map { $0.isDirectMessage ? "person" : ChannelIcon.symbol($0.kind) } ?? "number")
                 Text(place).lineLimit(1)
-                if isUnread { Circle().fill(Theme.unreadDot).frame(width: 7, height: 7) }
                 Spacer(minLength: 0)
                 Text(time).monospacedDigit().fixedSize()
             }
             .font(.caption)
             .foregroundStyle(.secondary)
-            Text(previewText(item.root)).fontWeight(isUnread ? .semibold : .regular).lineLimit(2)
+            HStack(alignment: .top, spacing: 6) {
+                Text(previewText(item.root)).fontWeight(isUnread ? .semibold : .regular).lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isUnread { UnreadDot() }
+            }
             HStack(spacing: 6) {
                 if let members = session.threadSummaries[item.id]?.memberIDs, !members.isEmpty {
                     AvatarStack(
@@ -157,20 +202,43 @@ struct ThreadRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(isUnread ? "Unread. " : "")\(place), \(session.name(of: item.root.authorID)): \(previewText(item.root)). \(count), \(time)")
+            "\(isUnread ? "Unread. " : "")\(spokenPlace), \(session.name(of: item.root.authorID)): \(previewText(item.root)). \(count), \(time)")
     }
 }
 
-/// A row of Notifications or Saved: who, where, when, and what.
+/// The dot of an unread row. It sits at the right edge, under the time.
+private struct UnreadDot: View {
+    var body: some View {
+        // The height of a line, so that the dot is level with the first line beside it.
+        Circle().fill(Theme.unreadDot).frame(width: 7, height: 7).frame(height: 16)
+    }
+}
+
+/// A row of Notifications or Saved: who and when, what and where, and the message.
 struct MessageSummaryRow: View {
     let session: Session
     let senderID: String
-    let title: String
-    let place: String
+    /// What the sender did. Nil for a saved message, which has only its place.
+    var action: String?
+    let place: Place
     let time: String
     let text: String
     var isUnread = false
     var isSelected = false
+
+    /// "mentioned you in #general". A direct message is not named after itself.
+    private var detail: Text {
+        guard let action else { return place.text }
+        if place.isDirectMessage, !place.isThread { return Text("\(action) in a direct message") }
+        return Text("\(action) in \(place.text)")
+    }
+
+    private var spoken: String {
+        let name = session.name(of: senderID)
+        let place = self.place.isDirectMessage && !self.place.isThread && action != nil ? "a direct message" : self.place.spoken
+        let what = action.map { "\(name) \($0) in \(place)" } ?? "\(name), \(place)"
+        return "\(isUnread ? "Unread. " : "")\(what), \(time). \(text)"
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -178,20 +246,27 @@ struct MessageSummaryRow: View {
                 user: session.users[senderID], name: session.name(of: senderID), size: 30,
                 ring: isSelected ? Theme.selected : Theme.canvas, load: session.client.data(at:))
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    // Wraps, so that what happened is never cut off behind a long name.
-                    Text(title).fontWeight(isUnread ? .semibold : .medium).lineLimit(3)
-                    if isUnread { Circle().fill(Theme.unreadDot).frame(width: 7, height: 7) }
+                HStack(spacing: 6) {
+                    Text(session.name(of: senderID)).fontWeight(isUnread ? .semibold : .medium).lineLimit(1)
+                        .help(session.name(of: senderID))
+                    Spacer(minLength: 0)
+                    Text(time).font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
                 }
-                Text("\(place) · \(time)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(alignment: .top, spacing: 6) {
+                    detail.font(action == nil ? .caption : .callout)
+                        .foregroundStyle(action == nil ? .secondary : .primary)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if isUnread { UnreadDot() }
+                }
                 if !text.isEmpty { Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 5)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(isUnread ? "Unread. " : "")\(title), \(place), \(time). \(text)")
+        .accessibilityLabel(spoken)
     }
 }
 
@@ -203,14 +278,14 @@ struct NotificationList: View {
         let list = session.notificationList
         // ponytail: searches the pages loaded so far; the server has no search for this list.
         let items = list.items.filter { item in
-            query.isEmpty || [item.preview, session.name(of: item.senderID), session.placeName(item.channelID, parent: item.parentChannelID)]
+            query.isEmpty || [item.preview, session.name(of: item.senderID), session.place(item.channelID, parent: item.parentChannelID).plain]
                 .contains { $0.localizedStandardContains(query) }
         }
         List(selection: selection) {
             ForEach(items) { item in
                 MessageSummaryRow(
-                    session: session, senderID: item.senderID, title: title(item),
-                    place: session.placeName(item.channelID, parent: item.parentChannelID),
+                    session: session, senderID: item.senderID, action: action(item),
+                    place: session.place(item.channelID, parent: item.parentChannelID),
                     time: session.shortTime(item.createdAt), text: item.preview, isUnread: !item.isRead,
                     isSelected: item.id == session.openedRow
                 )
@@ -230,13 +305,12 @@ struct NotificationList: View {
         }
     }
 
-    private func title(_ item: NotificationItem) -> String {
-        let name = session.name(of: item.senderID)
-        return switch item.kind {
-        case .mention: "\(name) mentioned you"
+    private func action(_ item: NotificationItem) -> String {
+        switch item.kind {
+        case .mention: "mentioned you"
         // A custom emoji has no character to show.
-        case .reaction(""): "\(name) reacted to your message"
-        case .reaction(let emoji): "\(name) reacted \(emoji)"
+        case .reaction(""): "reacted to your message"
+        case .reaction(let emoji): "reacted \(emoji)"
         }
     }
 
@@ -261,8 +335,8 @@ struct SavedList: View {
         List(selection: selection) {
             ForEach(items) { item in
                 MessageSummaryRow(
-                    session: session, senderID: item.message.authorID, title: session.name(of: item.message.authorID),
-                    place: session.placeName(item.message.channelID, parent: item.parentChannelID),
+                    session: session, senderID: item.message.authorID,
+                    place: session.place(item.message.channelID, parent: item.parentChannelID),
                     time: session.shortTime(item.message.createdAt), text: previewText(item.message),
                     isSelected: item.id == session.openedRow
                 )

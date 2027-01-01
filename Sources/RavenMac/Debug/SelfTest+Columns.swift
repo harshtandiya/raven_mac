@@ -127,7 +127,7 @@ extension SelfTest {
     // MARK: Columns
 
     static func realWindow(
-        _ session: Session, width: CGFloat, height: CGFloat, appearance: NSAppearance.Name = .aqua
+        _ session: Session, width: CGFloat, height: CGFloat, appearance: NSAppearance.Name = .aqua, store: UserDefaults = .standard
     ) -> (NSWindow, NSView)? {
         let window = OffscreenWindow(
             contentRect: NSRect(x: -30000, y: -30000, width: width, height: height),
@@ -136,8 +136,9 @@ extension SelfTest {
         // As `.windowStyle(.hiddenTitleBar)` makes the real one.
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
+        window.animationBehavior = .none
         window.appearance = NSAppearance(named: appearance)
-        let host = NSHostingView(rootView: MainView(session: session).frame(minWidth: 880, minHeight: 420))
+        let host = NSHostingView(rootView: MainView(session: session).frame(minWidth: 880, minHeight: 420).defaultAppStorage(store))
         host.sceneBridgingOptions = .all
         window.contentView = host
         window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
@@ -247,7 +248,6 @@ extension SelfTest {
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
         try? await Task.sleep(for: .milliseconds(300))
         let row = table.rowView(atRow: table.selectedRow, makeIfNecessary: false)
-        print("      focused column \(column): the selected row is emphasized by itself: \(row?.isEmphasized == true)")
         // Nothing else to do it for a window that only looks key.
         row?.isEmphasized = true
         try? await Task.sleep(for: .milliseconds(300))
@@ -348,7 +348,7 @@ extension SelfTest {
             for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 guard let stage = await scene.make(scene.size, appearance) else { check("snapshot \(scene.name)", false); continue }
                 defer { stage.end() }
-                guard let bitmap = UIScene.picture(stage) else { check("snapshot \(scene.name)", false); continue }
+                guard let bitmap = await UIScene.picture(stage) else { check("snapshot \(scene.name)", false); continue }
                 save(bitmap, as: "\(scene.name)-\(suffix)")
                 checkScreen(scene.name, suffix, appearance, stage, bitmap)
             }

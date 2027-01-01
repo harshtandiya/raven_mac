@@ -9,6 +9,7 @@ struct ChatTextView: NSViewRepresentable {
     var focus: Int?
     var channelID = ""
     var onFocus: () -> Void = {}
+    var onBlur: () -> Void = {}
     /// Whether a new or delayed input should still take the focus.
     var isActive: () -> Bool = { true }
     /// Gets commands such as `insertNewline:`. Returns true when it handled the command.
@@ -65,6 +66,7 @@ struct ChatTextView: NSViewRepresentable {
         view.string = text
         view.channelID = channelID
         view.onFocus = onFocus
+        view.onBlur = onBlur
         view.wantsFocus = isActive
         view.isAskedFor = focus != nil
 
@@ -83,6 +85,7 @@ struct ChatTextView: NSViewRepresentable {
         context.coordinator.parent = self
         view.channelID = channelID
         view.onFocus = onFocus
+        view.onBlur = onBlur
         view.wantsFocus = isActive
         view.isAskedFor = focus != nil
         view.placeholder = placeholder
@@ -120,6 +123,7 @@ final class InputTextView: NSTextView {
 
     var channelID = ""
     var onFocus: () -> Void = {}
+    var onBlur: () -> Void = {}
     var wantsFocus: () -> Bool = { false }
     /// The session asked for this input by name: a click, ⌘K, ⌥↑ and ⌥↓ do.
     var isAskedFor = false
@@ -127,7 +131,14 @@ final class InputTextView: NSTextView {
     // Only the input in use: two of them can appear at once.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if wantsFocus() { takeFocus() }
+        // AppKit does not resign a view that is taken away.
+        if window == nil { onBlur() } else if wantsFocus() { takeFocus() }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let isResigned = super.resignFirstResponder()
+        if isResigned { onBlur() }
+        return isResigned
     }
 
     override func becomeFirstResponder() -> Bool {

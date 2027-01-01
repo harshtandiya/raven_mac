@@ -292,7 +292,9 @@ private struct InlineStyle {
         if inline.isSpoiler, !model.opened.contains(spoilerKey) {
             // Different characters, not hidden ones: colour emoji would show through.
             var cover = AttributedString(String(inline.text.map { $0.isWhitespace ? $0 : "▒" }))
-            cover.foregroundColor = .secondary
+            // A bar: the bare characters look like letters the font does not have.
+            cover.foregroundColor = .clear
+            cover.backgroundColor = Theme.border
             cover.link = URL(string: Self.spoilerScheme + ":show")
             return cover
         }
@@ -341,6 +343,8 @@ private struct CodeBlock: View {
     let model: TranscriptModel
 
     @ViewState private var didCopy = false
+    @ViewState private var wasClicked = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let foldedLines = 16, unfoldedLimit = 24, maximumLines = 1000, maximumColumns = 1000
 
@@ -383,15 +387,23 @@ private struct CodeBlock: View {
     }
 
     private var copyButton: some View {
-        Button(didCopy ? "Copied" : "Copy code", systemImage: didCopy ? "checkmark" : "square.on.square") {
+        Button {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(code, forType: .string)
+            wasClicked = Motion.isClick(NSApp.currentEvent?.type)
             didCopy = true
+        } label: {
+            Image(systemName: didCopy ? "checkmark" : "square.on.square")
+                .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+                .animation(wasClicked ? .swift(0.2) : nil, value: didCopy)
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 24)
+                .contentShape(.rect)
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
-        .padding(10)
+        .buttonStyle(PressStyle())
+        .padding(6)
         .help("Copy code")
+        .accessibilityLabel(didCopy ? "Copied" : "Copy code")
         .task(id: didCopy) {
             guard didCopy else { return }
             try? await Task.sleep(for: .seconds(1.5))

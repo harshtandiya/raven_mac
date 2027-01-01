@@ -15,6 +15,8 @@ final class AppModel {
 
     private(set) var phase = Phase.connecting
     var session: Session? { if case .ready(let session) = phase { session } else { nil } }
+    /// The login the site turned down, so the form can start with its addresses.
+    private(set) var rejectedLogin: Credentials?
 
     /// Set by the main window. Opens it again after the user closed it.
     @ObservationIgnored var openMainWindow: () -> Void = {}
@@ -50,6 +52,7 @@ final class AppModel {
             if started == generation { begin(session) }
         } catch {
             guard started == generation else { return }
+            if error as? RavenError == .notAuthorized { rejectedLogin = credentials }
             phase = error as? RavenError == .notAuthorized
                 ? .loggedOut(message: "The site no longer accepts your key. Please log in again.")
                 : .failed(message: error.userText, credentials)
@@ -97,6 +100,7 @@ final class AppModel {
 
     private func begin(_ session: Session) {
         self.session?.stop()
+        rejectedLogin = nil
         phase = .ready(session)
         session.start()
         if let channelToOpen { session.open(channelToOpen) }

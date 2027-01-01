@@ -8,6 +8,8 @@ import SwiftUI
 /// Each run has a time limit (`Watchdog`). No window ever appears.
 enum SelfTest {
     private static var failures = 0
+    /// A `ui.sh` run borrows the helpers, and only wants to hear about what failed.
+    static var isQuiet = false
     static var snapshotFolder: URL {
         let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let isSandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
@@ -40,9 +42,12 @@ enum SelfTest {
                 await checkStateFixes()
                 await checkFocusAndColumns()
                 await checkSidebar()
+                await checkListLooks()
                 await checkWrappedDraft()
                 await checkRealWindow()
                 await checkInput()
+                await checkMessages()
+                await checkPanePolish()
             }
             print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
             exit(failures == 0 ? 0 : 1)
@@ -52,7 +57,7 @@ enum SelfTest {
     }
 
     static func check(_ name: String, _ isTrue: Bool) {
-        print(isTrue ? "ok    \(name)" : "FAIL  \(name)")
+        if !isTrue || !isQuiet { print(isTrue ? "ok    \(name)" : "FAIL  \(name)") }
         Watchdog.note("the step after the check \"\(name)\"")
         if !isTrue { failures += 1 }
     }
@@ -726,7 +731,7 @@ enum SelfTest {
         guard let alice = try? await Session.open(aliceLogin, notifier: aliceNotifier),
               let bob = try? await Session.open(bobLogin, notifier: bobNotifier),
               let dm = alice.channels.values.first(where: { $0.isDirectMessage && $0.peerID == bob.me.id })?.id,
-              let room = alice.channels.values.first(where: { $0.kind == .public && !$0.isDirectMessage && $0.isMember && bob.channels[$0.id]?.isMember == true })?.id
+              let room = alice.channels.values.first(where: { $0.name == "general" && $0.kind == .public && !$0.isDirectMessage && $0.isMember && bob.channels[$0.id]?.isMember == true })?.id
         else { return check("both sessions open and share a DM and a channel", false) }
         await checkSessions(alice, bob, dm: dm, room: room)
         await checkThreadsLive(aliceLogin, bobLogin, room: room)

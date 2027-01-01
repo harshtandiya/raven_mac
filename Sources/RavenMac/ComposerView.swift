@@ -4,6 +4,8 @@ import SwiftUI
 struct ComposerView: View {
     let session: Session
     let channelID: String
+    /// The input with the keyboard. By channel, since this view outlives a switch.
+    @ViewState private var focusedID: String?
 
     var body: some View {
         Group {
@@ -14,7 +16,7 @@ struct ComposerView: View {
             }
         }
         .padding(10)
-        .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.border) }
+        .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(focusedID == channelID ? Theme.focusBorder : Theme.border) }
         .padding(.horizontal, 10)
         .padding(.top, 6)
         .padding(.bottom, 10)
@@ -29,7 +31,13 @@ struct ComposerView: View {
             ChatTextView(
                 text: text, placeholder: placeholder,
                 focus: session.composerFocus.id == channelID ? session.composerFocus.count : nil,
-                channelID: channelID, onFocus: { session.lastComposerID = channelID },
+                channelID: channelID,
+                // Later: AppKit can say so in the middle of a view update.
+                onFocus: {
+                    session.lastComposerID = channelID
+                    Task { focusedID = channelID }
+                },
+                onBlur: { Task { if focusedID == channelID { focusedID = nil } } },
                 isActive: { session.activeComposerID == channelID }, onCommand: handle
             )
             .id(channelID)
@@ -44,10 +52,11 @@ struct ComposerView: View {
                     session.send(in: channelID)
                 } label: {
                     Label("Send", systemImage: "arrow.up")
-                        .foregroundStyle(session.canSend(in: channelID) ? AnyShapeStyle(Theme.buttonInk) : AnyShapeStyle(.secondary))
+                        .buttonInk(isEnabled: session.canSend(in: channelID))
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Theme.button)
+                // Disabled, AppKit only dims the tint: dimmed black is a heavy block that looks pressed.
+                .tint(session.canSend(in: channelID) ? Theme.button : Theme.fill)
                 .disabled(!session.canSend(in: channelID))
                 .help("Send (Return)")
             }
@@ -89,7 +98,7 @@ struct ComposerView: View {
 
     private func replyBanner(_ message: Message) -> some View {
         HStack(spacing: 8) {
-            Capsule().fill(.tint).frame(width: 3)
+            Capsule().fill(Theme.button).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Replying to \(session.name(of: message.authorID))").font(.callout.weight(.medium))
                 Text(previewText(message))
@@ -112,8 +121,11 @@ struct ComposerView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
             Spacer()
-            Button("Join") { session.join(channelID) }
-                .buttonStyle(.borderedProminent)
+            Button { session.join(channelID) } label: {
+                Text("Join").buttonInk()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.button)
         }
     }
 }

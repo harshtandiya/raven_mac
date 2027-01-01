@@ -238,6 +238,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
                 guard let oldIndex = oldIndexes[row.id], old[oldIndex] != row, !inserted.contains(index) else { continue }
                 heights[row.id]?.isExact = false
                 guard let cell = cell(at: index) else { continue }
+                if let before = old[oldIndex].item?.message, let after = row.item?.message { mark(before, after) }
                 cell.show(row)
                 if old[oldIndex].item?.message.isThread != true { announceThread(row) }
             }
@@ -259,6 +260,25 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         // The unread position can come a moment after the messages.
         if !hasUserScrolled, arrived.isEmpty, oldIndexes["unread"] == nil, indexes["unread"] != nil { openAtStart() }
         settle(prefersUnchangedRows: !inserted.isEmpty || !removed.isEmpty)
+    }
+
+    /// Only a row that is on screen gets here, so nothing moves on load or when a row scrolls into view.
+    private func mark(_ old: Message, _ new: Message) {
+        let moving = Self.movingChips(from: old, to: new)
+        guard !moving.isEmpty else { return }
+        if model.keyedReaction == new.id { return model.keyedReaction = nil }
+        model.movingChips.formUnion(moving)
+        Task { [model] in
+            try? await Task.sleep(for: .seconds(0.3))
+            model.movingChips.subtract(moving)
+        }
+    }
+
+    /// New reactions and those with another count.
+    static func movingChips(from old: Message, to new: Message) -> Set<String> {
+        guard old.id == new.id else { return [] }
+        let counts = Dictionary(old.reactions.map { ($0.key, $0.userIDs.count) }) { first, _ in first }
+        return Set(new.reactions.filter { counts[$0.key] != $0.userIDs.count }.map { TranscriptModel.chip(new.id, $0.key) })
     }
 
     private func setRows(_ new: [TranscriptRow]) {

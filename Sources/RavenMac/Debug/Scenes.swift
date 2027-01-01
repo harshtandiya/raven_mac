@@ -131,7 +131,10 @@ struct UIScene {
             // Into the cache, as if the site had sent it.
             _ = await AvatarCache.image(at: "/files/selftest-logo.png") { _ in SelfTest.logo() }
             prepare(session, root, threads)
-            guard let (window, host) = SelfTest.realWindow(session, width: size.width, height: size.height, appearance: appearance)
+            // Nothing stored: a width that was dragged, or that a check left, must not change the picture.
+            guard let (window, host) = SelfTest.realWindow(
+                session, width: size.width, height: size.height, appearance: appearance,
+                store: UserDefaults(suiteName: "local.raven-mac.scenes")!)
             else { return nil }
             SelfTest.lookKey(window)
             try? await Task.sleep(for: .milliseconds(900))
@@ -158,8 +161,23 @@ struct UIScene {
     }
 
     /// The picture of what is on the stage, glass and vibrancy included when the window server may be asked.
-    static func picture(_ stage: Stage) -> NSBitmapImageRep? {
-        if stage.window.isVisible, let bitmap = SelfTest.capture(stage.window) { return bitmap }
+    static func picture(_ stage: Stage) async -> NSBitmapImageRep? {
+        // The window server can hand out a window it has not finished: still small, or with the sidebar's glass missing.
+        // So take pictures until the window is all there and two in a row are the same.
+        if stage.window.isVisible {
+            let width = Int(stage.window.frame.width * stage.window.backingScaleFactor)
+            var last: (bitmap: NSBitmapImageRep, data: Data)?
+            for _ in 0..<20 {
+                guard let bitmap = SelfTest.capture(stage.window), let data = bitmap.cgImage?.dataProvider?.data as Data? else { break }
+                let isWhole = bitmap.pixelsWide == width
+                    && (bitmap.colorAt(x: bitmap.pixelsWide / 20, y: bitmap.pixelsHigh / 2)?.alphaComponent ?? 0) > 0.9
+                if isWhole, data == last?.data { return bitmap }
+                last = isWhole ? (bitmap, data) : nil
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            // Something on it moves, like a spinner: the last whole picture will do.
+            if let last { return last.bitmap }
+        }
         guard let view = stage.window.isVisible ? stage.host.superview : stage.host else { return nil }
         return SelfTest.bitmap(of: view)
     }

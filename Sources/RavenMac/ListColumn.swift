@@ -67,7 +67,9 @@ struct ListColumn: View {
                 .help("New message")
                 .popover(isPresented: $isPickingPerson) { PersonPicker(session: session) { isPickingPerson = false } }
         case .threads:
-            Menu("Filter", systemImage: "line.3.horizontal.decrease") {
+            // Filled while it hides something. "Other" has no unread threads to pick from.
+            let isFiltering = session.threadUnreadOnly && session.threadScope == .mine
+            Menu("Filter", systemImage: isFiltering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
                 Toggle("Unread only", isOn: $session.threadUnreadOnly)
                     .disabled(session.threadScope == .other)
             }
@@ -106,13 +108,81 @@ extension View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         // A focused list turns `.primary` white, which the pill cannot carry. AppKit's text color stays.
         return foregroundStyle(Color(nsColor: .textColor))
-            .listRowBackground(
-                isSelected
+            .listRowBackground(Group {
+                if isSelected {
                     // No shadow: the list cuts it off at the edge of the row.
-                    ? shape.fill(Theme.selected).overlay { shape.strokeBorder(Theme.border) }.padding(.horizontal, 8)
-                    : nil
-            )
+                    shape.fill(Theme.selected).overlay { shape.strokeBorder(Theme.border) }.padding(.horizontal, 8)
+                } else {
+                    RowHover(radius: 10)
+                }
+            })
             .listRowSeparator(.hidden)
+    }
+}
+
+/// The header of a group of rows, the same in both columns.
+struct SectionTitle: View {
+    let title: String
+    /// For a group that folds: whether it is open.
+    var isOpen: Bool?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            // One symbol that turns, so that the turn can be animated.
+            if let isOpen { Image(systemName: "chevron.right").rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 10) }
+            Text(title)
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The quiet fill of a row under the pointer. An AppKit view: SwiftUI's `onHover` does not notice that a
+/// list scrolled under a pointer that rests.
+struct RowHover: NSViewRepresentable {
+    let radius: CGFloat
+
+    func makeNSView(context: Context) -> RowHoverView { RowHoverView(radius: radius) }
+    func updateNSView(_ view: RowHoverView, context: Context) {}
+}
+
+final class RowHoverView: NSView {
+    private let radius: CGFloat
+    private(set) var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
+    /// Where the pointer is, in window coordinates. The self-test puts its own here.
+    static var pointer: (NSWindow) -> NSPoint? = { NSApp.isActive ? $0.mouseLocationOutsideOfEventStream : nil }
+
+    init(radius: CGFloat) {
+        self.radius = radius
+        super.init(frame: .zero)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    required init?(coder: NSCoder) { fatalError("no nib") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func mouseEntered(with event: NSEvent) { isHovered = true }
+    override func mouseExited(with event: NSEvent) { isHovered = false }
+    override func layout() { super.layout(); refresh() }
+    override func updateTrackingAreas() { super.updateTrackingAreas(); refresh() }
+
+    override func viewDidMoveToWindow() {
+        NotificationCenter.default.removeObserver(self)
+        isHovered = false
+        guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: NSView.boundsDidChangeNotification, object: clip)
+    }
+
+    /// Asks where the pointer is, for when the row moved and the pointer did not.
+    @objc func refresh() {
+        isHovered = window.flatMap(Self.pointer).map { visibleRect.contains(convert($0, from: nil)) } ?? false
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isHovered else { return }
+        NSColor.textColor.withAlphaComponent(0.05).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 0), xRadius: radius, yRadius: radius).fill()
     }
 }
 
@@ -147,7 +217,10 @@ struct ChannelList: View {
     let session: Session
     let workspace: String
     let query: String
-    @SceneStorage("showsNotJoined") private var showsNotJoined = false
+    // Kept apart from the state below: a change to stored values does not carry its animation.
+    @SceneStorage("showsNotJoined") private var keptShowsNotJoined = false
+    @ViewState private var showsNotJoined = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let sections = sections
@@ -156,9 +229,10 @@ struct ChannelList: View {
             ForEach(sections) { section in
                 if section.kind == .notJoined {
                     Button {
-                        showsNotJoined.toggle()
+                        withAnimation(Self.foldMotion(isClick: isClick, reduceMotion: reduceMotion)) { showsNotJoined.toggle() }
+                        keptShowsNotJoined = showsNotJoined
                     } label: {
-                        header(section.title, icon: showsNotJoined ? "chevron.down" : "chevron.right")
+                        header(section.title, isOpen: showsNotJoined)
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(showsNotJoined ? "shown" : "folded")
@@ -173,6 +247,7 @@ struct ChannelList: View {
             }
         }
         .columnList()
+        .onAppear { showsNotJoined = keptShowsNotJoined }
         .overlay {
             if sections.isEmpty {
                 if query.isEmpty {
@@ -194,16 +269,14 @@ struct ChannelList: View {
         }
     }
 
-    private func header(_ title: String, icon: String? = nil, isFirst: Bool = false) -> some View {
-        HStack(spacing: 4) {
-            if let icon { Image(systemName: icon) }
-            Text(title)
-        }
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(.secondary)
+    /// For the mouse only, and not with Reduce Motion: rows that slide are movement.
+    static func foldMotion(isClick: Bool, reduceMotion: Bool) -> Animation? {
+        isClick && !reduceMotion ? .swift(0.18) : nil
+    }
+
+    private func header(_ title: String, isOpen: Bool? = nil, isFirst: Bool = false) -> some View {
         // Under the search field there is room already.
-        .padding(.top, isFirst ? 0 : 8)
-        .accessibilityAddTraits(.isHeader)
+        SectionTitle(title: title, isOpen: isOpen).padding(.top, isFirst ? 0 : 8)
     }
 
     private func rows(_ section: SidebarSection) -> some View {

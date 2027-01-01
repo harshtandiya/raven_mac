@@ -41,6 +41,7 @@ enum Scenes {
         if looks.isEmpty { looks = ["light", "dark"] }
 
         let started = Date()
+        SelfTest.isQuiet = true
         let target = isBefore ? folder.appending(path: "before") : folder
         try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         var same: [String] = [], changed: [String] = []
@@ -53,9 +54,9 @@ enum Scenes {
                     return fail("\(name) could not be drawn")
                 }
                 // A blinking caret would make every second run look like a change.
-                for text in SelfTest.views(NSTextView.self, in: stage.host) { text.insertionPointColor = .clear }
+                for caret in SelfTest.views(NSTextInsertionIndicator.self, in: stage.host) { caret.displayMode = .hidden }
                 try? await Task.sleep(for: .milliseconds(50))
-                let picture = UIScene.picture(stage)
+                let picture = await UIScene.picture(stage)
                 stage.end()
                 guard let picture, let png = picture.representation(using: .png, properties: [:]),
                       (try? png.write(to: target.appending(path: file))) != nil
@@ -80,20 +81,36 @@ enum Scenes {
         return 1
     }
 
-    /// Both are made the same way, so the bytes only differ where the picture does. A few stray pixels are glass.
+    /// Both are made the same way, so the pixels only differ where the picture does. A few stray ones are glass.
     private static func isSame(_ old: NSBitmapImageRep, _ new: NSBitmapImageRep) -> Bool {
         guard old.pixelsWide == new.pixelsWide, old.pixelsHigh == new.pixelsHigh else { return false }
+        let row = old.pixelsWide * 4
+        let a = bytes(old), b = bytes(new)
         var differing = 0
-        for x in 0..<old.pixelsWide {
-            for y in 0..<old.pixelsHigh {
-                guard let a = old.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), let b = new.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                if abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent) > 0.06 {
-                    differing += 1
-                    if differing > 40 { return false }
-                }
+        for start in stride(from: 0, to: a.count, by: row) {
+            // Most rows are the same to the byte, which is quick to see even in a debug build.
+            let isEqual = a.withUnsafeBytes { first in b.withUnsafeBytes { memcmp(first.baseAddress! + start, $0.baseAddress! + start, row) == 0 } }
+            if isEqual { continue }
+            for pixel in stride(from: start, to: start + row, by: 4)
+            where (0..<3).reduce(0, { $0 + abs(Int(a[pixel + $1]) - Int(b[pixel + $1])) }) > 15 {
+                differing += 1
+                if differing > 40 { return false }
             }
         }
         return true
+    }
+
+    private static func bytes(_ image: NSBitmapImageRep) -> [UInt8] {
+        var data = [UInt8](repeating: 0, count: image.pixelsWide * image.pixelsHigh * 4)
+        data.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: image.pixelsWide, height: image.pixelsHigh, bitsPerComponent: 8,
+                bytesPerRow: image.pixelsWide * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let picture = image.cgImage
+            else { return }
+            context.draw(picture, in: CGRect(x: 0, y: 0, width: image.pixelsWide, height: image.pixelsHigh))
+        }
+        return data
     }
 
     /// Both pictures side by side.

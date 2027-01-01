@@ -59,6 +59,7 @@ struct TranscriptView: View {
 
     @ViewState private var model = TranscriptModel()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
         TranscriptTable(view: self, model: model)
@@ -92,14 +93,21 @@ struct TranscriptView: View {
                 systemImage: "arrow.down"
             )
             .monospacedDigit()
+            // An inactive window draws the prominent button pale, where the light ink would not show.
+            .foregroundStyle(count > 0 && appearsActive ? Theme.buttonInk : Color.primary)
         }
         Group {
-            if count > 0 { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
+            if count > 0 {
+                button.buttonStyle(.glassProminent).tint(Theme.button)
+            } else {
+                // Enough of the card in the glass that the text reads over a picture. `Glass.tint` does nothing here.
+                button.buttonStyle(.glass(.regular)).tint(Theme.card.opacity(0.65))
+            }
         }
         .buttonBorderShape(.capsule)
         .controlSize(.large)
-        // An inactive window draws the button see-through, over the messages.
-        .background(Theme.card, in: .capsule)
+        // An inactive window takes the tint out of the glass, and dark mode's white text fades on a bright picture.
+        .background(Theme.card.opacity(appearsActive ? 0 : 0.65), in: .capsule)
         .padding(.bottom, 12)
         .accessibilityHint("Jumps to the newest message")
     }
@@ -126,6 +134,10 @@ final class TranscriptModel {
     @ObservationIgnored var actions: TranscriptActions?
 
     var hoveredID: String?
+    /// Chips that just came or changed their count on a row on screen. Only these move.
+    @ObservationIgnored var movingChips: Set<String> = []
+    /// The message a key asked to react to: its chips change at once.
+    @ObservationIgnored var keyedReaction: String?
     /// Code blocks and spoilers the reader opened. Kept here because rows are rebuilt while scrolling.
     var opened: Set<String> = []
     var newCount = 0
@@ -133,6 +145,13 @@ final class TranscriptModel {
     var isFarFromNewest = false
     var preview: Preview?
     @ObservationIgnored var jumpToNewest: () -> Void = {}
+
+    static func chip(_ messageID: String, _ key: String) -> String { "\(messageID)\n\(key)" }
+
+    func react(_ message: Message, _ emoji: String, event: NSEvent.EventType? = NSApp.currentEvent?.type) {
+        keyedReaction = event == .keyDown || event == .keyUp ? message.id : nil
+        actions?.react(message, emoji)
+    }
 
     func name(of userID: String) -> String? { users[userID]?.fullName }
 

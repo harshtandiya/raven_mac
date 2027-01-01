@@ -1,3 +1,4 @@
+import AppKit
 import RavenKit
 
 extension Session {
@@ -30,6 +31,8 @@ extension Session {
 
     func createThread(on message: Message) {
         guard canCreateThread(in: message.channelID), busyIDs.insert(message.id).inserted else { return }
+        // Read now: the server answers after other events.
+        let byMouse = Motion.isClick(NSApp.currentEvent?.type)
         Task {
             defer { busyIDs.remove(message.id) }
             do {
@@ -45,6 +48,7 @@ extension Session {
                 var root = message
                 root.isThread = true
                 openThread(root)
+                isThreadOpenedByMouse = byMouse
             } catch {
                 show(notice: "Couldn't create the thread. \(error.userText)")
             }

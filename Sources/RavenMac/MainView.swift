@@ -31,8 +31,8 @@ struct MainView: View {
         }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        // No background of its own behind the split view: the sidebar shows the system's material.
         .containerBackground(Theme.canvas, for: .window)
-        .background(Theme.canvas)
         .background(TypeAnywhere(session: session))
         .sheet(isPresented: $session.isSwitcherShown) { QuickSwitcher(session: session) }
         // The split view is wider than the window when its columns do not fit, so measure a frame that is not.
@@ -46,11 +46,18 @@ struct MainView: View {
     private func fit() {
         if isTight, hasColumnOne {
             isAutoHidden = true
-            columns = .detailOnly
+            atOnce { columns = .detailOnly }
         } else if !isTight, isAutoHidden {
             isAutoHidden = false
-            columns = .all
+            atOnce { columns = .all }
         }
+    }
+
+    /// An animated width would lay out the transcript on every frame.
+    private func atOnce(_ change: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
     }
 
     /// Not columns of the split view, and no `.inspector`: SwiftUI draws a line beside those and has no switch for it.
@@ -73,6 +80,7 @@ struct MainView: View {
                     .frame(width: widths.thread)
                     .padding(.vertical, Theme.gap)
                     .ignoresSafeArea(.container, edges: .top)
+                    .modifier(ThreadEntrance(byMouse: session.isThreadOpenedByMouse))
             }
         }
         .padding(.trailing, Theme.gap)
@@ -88,6 +96,34 @@ struct MainView: View {
             .padding(.horizontal, -2)
             .ignoresSafeArea(.container, edges: .top)
             .zIndex(1)
+    }
+}
+
+/// Motion answers the mouse. A key never sets anything moving.
+enum Motion {
+    static func isClick(_ event: NSEvent.EventType?) -> Bool {
+        event == .leftMouseDown || event == .leftMouseUp || event == .rightMouseDown || event == .rightMouseUp
+    }
+
+    /// Where the thread card comes from. With Reduce Motion it only fades.
+    static func threadStart(byMouse: Bool, reduceMotion: Bool) -> (opacity: Double, offset: CGFloat) {
+        byMouse ? (0, reduceMotion ? 0 : 10) : (1, 0)
+    }
+}
+
+/// The card comes in when a click opened it. The layout has changed already, and closing is instant.
+private struct ThreadEntrance: ViewModifier {
+    @ViewState private var isIn: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(byMouse: Bool) { _isIn = ViewState(initialValue: !byMouse) }
+
+    func body(content: Content) -> some View {
+        let start = Motion.threadStart(byMouse: true, reduceMotion: reduceMotion)
+        content
+            .opacity(isIn ? 1 : start.opacity)
+            .offset(x: isIn ? 0 : start.offset)
+            .onAppear { if !isIn { withAnimation(.swift(0.2)) { isIn = true } } }
     }
 }
 
@@ -118,8 +154,20 @@ struct PaneWidths {
 /// One quiet line above the messages, only while something is wrong.
 struct StatusBar: View {
     let session: Session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Opacity and a little from above. Only the bar moves: the messages under it are in place at once.
+    private var motion: AnyTransition {
+        let moved = reduceMotion ? AnyTransition.opacity : .opacity.combined(with: .offset(y: -6))
+        return .asymmetric(insertion: moved.animation(.swift(0.2)), removal: moved.animation(.swift(0.15)))
+    }
 
     var body: some View {
+        // A stack of its own, so that a line that goes can still fade.
+        VStack(spacing: 0) { line }
+    }
+
+    @ViewBuilder private var line: some View {
         if let rejection = session.rejection {
             off(rejection)
         } else if let notice = session.notice {
@@ -155,5 +203,6 @@ struct StatusBar: View {
             .padding(.horizontal, 16)
             .background(.bar, ignoresSafeAreaEdges: [])
             .overlay(alignment: .bottom) { Divider() }
+            .transition(motion)
     }
 }

@@ -152,7 +152,7 @@ private struct MessageRow: View {
 
     private func header(_ name: String, isBot: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+            Text(name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
             if isBot {
                 Text("Bot").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                     .padding(.horizontal, 4).padding(.vertical, 1)
@@ -281,11 +281,11 @@ struct HoverToolbar: View {
             let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             HStack(spacing: 1) {
                 ForEach(Self.quickReactions, id: \.self) { emoji in
-                    button("React with \(emoji)", action: { model.actions?.react(message, emoji) }) { Text(emoji) }
+                    ToolbarButton(title: "React with \(emoji)", action: { model.react(message, emoji) }) { Text(emoji) }
                 }
-                button("Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }
+                ToolbarButton(title: "Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }
                 if canCreateThread {
-                    button("Create Thread", action: { model.actions?.createThread(message) }) { Image(systemName: "text.bubble") }
+                    ToolbarButton(title: "Create Thread", action: { model.actions?.createThread(message) }) { Image(systemName: "text.bubble") }
                 }
                 more(message)
             }
@@ -303,7 +303,7 @@ struct HoverToolbar: View {
             // A submenu, not a palette: a menu always draws text items.
             Menu("Add Reaction", systemImage: "face.smiling") {
                 ForEach(Self.moreReactions, id: \.self) { emoji in
-                    Button(emoji) { model.actions?.react(message, emoji) }
+                    Button(emoji) { model.react(message, emoji) }
                 }
             }
             if canCreateThread {
@@ -319,11 +319,29 @@ struct HoverToolbar: View {
         .help("More")
         .accessibilityLabel("More")
     }
+}
 
-    private func button(_ title: String, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
-        Button(action: action) { label().frame(width: 18, height: 20) }
-            .help(title)
-            .accessibilityLabel(title)
+/// Presses like our other plain buttons, and keeps the hover fill of the accessory bar beside it.
+private struct ToolbarButton<Content: View>: View {
+    let title: String
+    let action: () -> Void
+    @ViewBuilder let label: Content
+
+    @ViewState private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            label
+                .foregroundStyle(.secondary)
+                // The size of an accessory bar button, which the menu beside these still is.
+                .frame(width: 38, height: 24)
+                .background(.quaternary.opacity(isHovered ? 1 : 0), in: .rect(cornerRadius: 6, style: .continuous))
+                .contentShape(.rect)
+        }
+        .buttonStyle(PressStyle())
+        .onHover { isHovered = $0 }
+        .help(title)
+        .accessibilityLabel(title)
     }
 }
 
@@ -378,8 +396,10 @@ private struct FileCard: View {
             }
             Spacer(minLength: 8)
             if let path = message.filePath, let load = model.actions?.loadData {
-                SaveButton(path: path, name: name, loadData: load)
-                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+                SaveButton(path: path, name: name, loadData: load, hitPadding: 5)
+                    .labelStyle(.iconOnly).buttonStyle(PressStyle()).foregroundStyle(.secondary)
+                    // The room for the click takes none from the name.
+                    .padding(-5)
             }
         }
         .padding(8).padding(.trailing, 4)
@@ -445,7 +465,7 @@ private struct ThreadLine: View {
             .background(isOpen ? Theme.fill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .padding(.leading, -4)
         .accessibilityLabel(count.map { "\($0), view thread" } ?? "View thread")
         .accessibilityAddTraits(isOpen ? .isSelected : [])
@@ -469,11 +489,15 @@ private struct ReactionChips: View {
     let message: Message
     let model: TranscriptModel
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         FlowLayout(spacing: 5) {
             ForEach(message.reactions) { reaction in
                 let isMine = reaction.userIDs.contains(model.currentUserID)
-                Button { model.actions?.react(message, reaction.value) } label: {
+                // Set only for a chip that changed on a row already on screen, and not by a key.
+                let isMoving = model.movingChips.contains(TranscriptModel.chip(message.id, reaction.key))
+                Button { model.react(message, reaction.value) } label: {
                     HStack(spacing: 4) {
                         if reaction.isCustom {
                             CustomEmoji(path: reaction.value, name: reaction.key, model: model)
@@ -481,6 +505,8 @@ private struct ReactionChips: View {
                             Text(reaction.value)
                         }
                         Text("\(reaction.userIDs.count)").monospacedDigit()
+                            .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(reaction.userIDs.count)))
+                            .animation(isMoving ? .swift(0.16) : nil, value: reaction.userIDs.count)
                     }
                     .font(.system(size: 12, weight: isMine ? .medium : .regular))
                     .foregroundStyle(isMine ? Theme.ownInk : Color.secondary)
@@ -489,7 +515,8 @@ private struct ReactionChips: View {
                     .background(isMine ? Theme.ownFill : Theme.fill, in: .capsule)
                     .contentShape(.capsule)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
+                .modifier(Entrance(isNew: isMoving, scale: 0.9, duration: 0.16))
                 .help(names(reaction))
                 .accessibilityLabel("\(reaction.key), \(reaction.userIDs.count)")
                 .accessibilityHint(isMine ? "Removes your reaction" : "Adds your reaction")
@@ -517,6 +544,7 @@ private struct CustomEmoji: View {
         Group {
             if let image = loaded ?? ImageStore.cached(path, maxPixels: 48) {
                 Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 14, height: 14)
+                    .modifier(Entrance(isNew: loaded != nil, duration: 0.2))
             } else {
                 Text(":\(name):").font(.caption).lineLimit(1)
             }

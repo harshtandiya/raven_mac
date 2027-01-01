@@ -168,20 +168,29 @@ struct ThreadPane: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            Menu("Thread Options", systemImage: "ellipsis") {
-                if !session.mustJoin(thread.id) { Button("Leave Thread") { session.leave(thread.id) } }
-                Button("Open in Browser", action: session.openThreadInBrowser)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .labelStyle(.iconOnly)
-            .fixedSize()
-            .help("Thread options")
-            if !isPage {
-                Button("Close Thread", systemImage: "xmark", action: session.closeThread)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Close thread (⌘[)")
+            GlassEffectContainer {
+                HStack(spacing: 8) {
+                    Menu {
+                        if !session.mustJoin(thread.id) { Button("Leave Thread") { session.leave(thread.id) } }
+                        Button("Open in Browser", action: session.openThreadInBrowser)
+                    } label: {
+                        Image(nsImage: menuEllipsis)
+                    }
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .accessibilityLabel("Thread Options")
+                    .help("Thread options")
+                    if !isPage {
+                        Button(action: session.closeThread) {
+                            Label { Text("Close Thread") } icon: { Image(systemName: "xmark").frame(width: 14, height: 14) }
+                                .labelStyle(.iconOnly)
+                        }
+                            .help("Close thread (⌘[)")
+                    }
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
             }
         }
         .padding(.horizontal, 14)
@@ -189,11 +198,32 @@ struct ThreadPane: View {
     }
 }
 
+/// A menu's circle is AppKit's, as big as its image and no bigger: the symbol alone is a few points high. In a
+/// square of the close symbol's size, both circles come out the same.
+private let menuEllipsis: NSImage = {
+    let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { box in
+        guard let symbol = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil) else { return false }
+        let size = symbol.size
+        symbol.draw(in: NSRect(x: (box.width - size.width) / 2, y: (box.height - size.height) / 2, width: size.width, height: size.height))
+        return true
+    }
+    image.isTemplate = true
+    return image
+}()
+
 /// The message a thread hangs on, clipped to a few lines until clicked.
 struct ThreadRoot: View {
     let session: Session
     let message: Message
     @ViewState private var isExpanded = false
+    /// The heights of the clipped text and of all of it.
+    @ViewState private var clippedHeight: CGFloat = 0
+    @ViewState private var fullHeight: CGFloat = 0
+
+    /// Only then is there something to show. The half point is for rounding.
+    static func isCut(clipped: CGFloat, full: CGFloat) -> Bool { clipped > 0 && full > clipped + 0.5 }
+
+    private var isCut: Bool { message.filePath == nil && Self.isCut(clipped: clippedHeight, full: fullHeight) }
 
     var body: some View {
         Button {
@@ -215,6 +245,12 @@ struct ThreadRoot: View {
                     } else {
                         text
                     }
+                    if isCut {
+                        Text(isExpanded ? "Show less" : "Show more")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -227,7 +263,7 @@ struct ThreadRoot: View {
         .buttonStyle(.plain)
         .accessibilityLabel(
             "First message, from \(session.name(of: message.authorID))\(session.isOnline(message.authorID) ? ", online" : ""): \(message.plainText)")
-        .accessibilityHint(isExpanded ? "Shows less" : "Shows all of it")
+        .accessibilityHint(isCut ? (isExpanded ? "Shows less" : "Shows all of it") : "")
     }
 
     @ViewBuilder private var text: some View {
@@ -239,7 +275,18 @@ struct ThreadRoot: View {
             }
             .frame(maxHeight: 240)
         } else {
-            Text(message.plainText).lineLimit(3)
+            Text(message.plainText)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { clippedHeight = $0 }
+                // All of it at the same width, unseen, to tell whether the three lines cut anything.
+                .background(alignment: .top) {
+                    Text(message.plainText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                }
         }
     }
 }

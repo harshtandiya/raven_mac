@@ -83,6 +83,28 @@ enum ImageStore {
     }
 }
 
+/// Comes in once, when it is new. With Reduce Motion it only fades.
+struct Entrance: ViewModifier {
+    let isNew: Bool
+    var scale: CGFloat = 1
+    let duration: Double
+
+    @ViewState private var isIn = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func start(isNew: Bool, scale: CGFloat, reduceMotion: Bool) -> (opacity: Double, scale: CGFloat) {
+        isNew ? (0, reduceMotion ? 1 : scale) : (1, 1)
+    }
+
+    func body(content: Content) -> some View {
+        let start = Self.start(isNew: isNew, scale: scale, reduceMotion: reduceMotion)
+        content
+            .scaleEffect(isIn ? 1 : start.scale)
+            .opacity(isIn ? 1 : start.opacity)
+            .onAppear { withAnimation(isNew ? .swift(duration) : nil) { isIn = true } }
+    }
+}
+
 /// An image in a box whose size is known before it loads, when the message says so.
 struct RemoteImage: View {
     let path: String
@@ -108,7 +130,9 @@ struct RemoteImage: View {
             ZStack {
                 Rectangle().fill(.quaternary.opacity(0.5))
                 if let image {
+                    // `loaded` is set only when the picture was not in the cache.
                     Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFit()
+                        .modifier(Entrance(isNew: loaded != nil, duration: 0.2))
                 } else if hasFailed {
                     Label("Image not loaded. Click to try again.", systemImage: "arrow.clockwise")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(8)
@@ -149,12 +173,14 @@ struct ImagePreview: View {
     @Environment(\.dismiss) private var dismiss
     @ViewState private var image: CGImage?
     @ViewState private var hasFailed = false
+    @ViewState private var wasCached = false
 
     var body: some View {
         VStack(spacing: 0) {
             Group {
                 if let image {
                     Image(decorative: image, scale: 2).resizable().scaledToFit()
+                        .modifier(Entrance(isNew: !wasCached, duration: 0.2))
                         .accessibilityElement().accessibilityLabel(item.name)
                 } else if hasFailed {
                     ContentUnavailableView("Can't Load Image", systemImage: "photo.badge.exclamationmark")
@@ -174,6 +200,7 @@ struct ImagePreview: View {
         }
         .frame(minWidth: 480, idealWidth: 860, minHeight: 360, idealHeight: 640)
         .task {
+            wasCached = ImageStore.cached(item.path, maxPixels: 2400) != nil
             image = await ImageStore.image(item.path, maxPixels: 2400, load: loadData)
             hasFailed = image == nil
         }
@@ -185,6 +212,8 @@ struct SaveButton: View {
     let path: String
     let name: String
     let loadData: (String) async throws -> Data
+    /// Room around a bare icon that is still part of the button.
+    var hitPadding: CGFloat = 0
 
     @ViewState private var isSaving = false
     @ViewState private var problem: String?
@@ -195,7 +224,9 @@ struct SaveButton: View {
                 Text(problem).font(.caption).foregroundStyle(.red).lineLimit(1).help(problem)
             }
             if isSaving { ProgressView().controlSize(.small) }
-            Button("Save…", systemImage: "arrow.down.to.line", action: save)
+            Button(action: save) {
+                Label("Save…", systemImage: "arrow.down.to.line").padding(hitPadding).contentShape(.rect)
+            }
                 .disabled(isSaving).help("Save…").accessibilityLabel("Save \(name)")
         }
     }

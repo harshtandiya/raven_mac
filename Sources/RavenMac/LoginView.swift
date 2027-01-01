@@ -5,13 +5,25 @@ struct LoginView: View {
     let message: String?
     let logIn: (Credentials) async throws -> Void
 
-    @ViewState private var site = ""
+    private enum Field { case site, key, secret }
+
+    @ViewState private var site: String
     @ViewState private var key = ""
     @ViewState private var secret = ""
-    @ViewState private var socket = ""
-    @ViewState private var showsSocket = false
+    @ViewState private var socket: String
+    @ViewState private var showsSocket: Bool
     @ViewState private var error: String?
     @ViewState private var isBusy = false
+    @FocusState private var focus: Field?
+
+    /// `previous` gives its addresses only, never its key or secret.
+    init(message: String?, previous: Credentials? = nil, logIn: @escaping (Credentials) async throws -> Void) {
+        self.message = message
+        self.logIn = logIn
+        _site = ViewState(initialValue: previous?.siteURL.absoluteString ?? "")
+        _socket = ViewState(initialValue: previous?.socketURL?.absoluteString ?? "")
+        _showsSocket = ViewState(initialValue: previous?.socketURL != nil)
+    }
 
     var body: some View {
         VStack(spacing: 20) {
@@ -25,11 +37,15 @@ struct LoginView: View {
             }
             Form {
                 TextField("Site address", text: $site, prompt: Text("chat.example.com")).textContentType(.URL)
-                TextField("API key", text: $key)
-                SecureField("API secret", text: $secret)
+                    .focused($focus, equals: .site)
+                TextField("API key", text: $key).focused($focus, equals: .key)
+                SecureField("API secret", text: $secret).focused($focus, equals: .secret)
                 if isLocal {
                     DisclosureGroup("Local bench", isExpanded: $showsSocket) {
+                        // The disclosure group cuts off the field's outline without this room.
                         TextField("Socket address", text: $socket, prompt: Text(socketGuess))
+                            .padding(.vertical, 2)
+                            .padding(.trailing, 1)
                     }
                 }
             }
@@ -37,6 +53,8 @@ struct LoginView: View {
             .textFieldStyle(.roundedBorder)
             .controlSize(.large)
             .disabled(isBusy)
+            // The first empty one.
+            .onAppear { focus = site.isEmpty ? .site : .key }
 
             if let text = error ?? message {
                 Label(text, systemImage: "exclamationmark.triangle.fill")
@@ -47,15 +65,18 @@ struct LoginView: View {
 
             Button(action: submit) {
                 ZStack {
-                    Text("Log In").opacity(isBusy ? 0 : 1)
+                    Text("Log In")
+                        .buttonInk(isEnabled: !isIncomplete)
+                        .opacity(isBusy ? 0 : 1)
                     if isBusy { ProgressView().controlSize(.small) }
                 }
                 .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
+            .tint(isIncomplete ? Theme.fill : Theme.button)
             .controlSize(.large)
             .keyboardShortcut(.defaultAction)
-            .disabled(isBusy || [site, key, secret].contains { $0.allSatisfy(\.isWhitespace) })
+            .disabled(isBusy || isIncomplete)
 
             Text("To make a key, open your user profile on the site, then **Settings → API Access → Generate Keys**. The secret is shown only once.")
                 .font(.callout)
@@ -67,6 +88,8 @@ struct LoginView: View {
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+
+    private var isIncomplete: Bool { [site, key, secret].contains { $0.allSatisfy(\.isWhitespace) } }
 
     private var isLocal: Bool { site.contains("localhost") || site.contains("127.0.0.1") }
 

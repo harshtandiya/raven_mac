@@ -7,7 +7,7 @@ import SwiftUI
 enum ThemeOverride {
     private static let colors: [String: (Color) -> Void] = [
         "canvas": { Theme.canvas = $0 }, "card": { Theme.card = $0 }, "selected": { Theme.selected = $0 },
-        "hover": { Theme.hover = $0 }, "areaSelected": { Theme.areaSelected = $0 }, "fill": { Theme.fill = $0 },
+        "hover": { Theme.hover = $0 }, "fill": { Theme.fill = $0 },
         "border": { Theme.border = $0 }, "button": { Theme.button = $0 }, "buttonInk": { Theme.buttonInk = $0 },
         "badge": { Theme.badge = $0 }, "online": { Theme.online = $0 }, "mentionInk": { Theme.mentionInk = $0 },
         "mentionFill": { Theme.mentionFill = $0 }, "ownInk": { Theme.ownInk = $0 }, "ownFill": { Theme.ownFill = $0 },

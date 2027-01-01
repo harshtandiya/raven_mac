@@ -38,6 +38,8 @@ final class Session {
     private(set) var selectedID: String?
     /// A thread: beside `selectedID`, or in column 3 when that is nil.
     private(set) var thread: OpenThread?
+    /// A click opened it, so its card may come in with motion.
+    @ObservationIgnored var isThreadOpenedByMouse = false
 
     // State of the columns. Only the Session extensions write it.
     var area = Area.directMessages {
@@ -662,6 +664,7 @@ final class Session {
         reveal = nil
         guard thread.id != self.thread?.id else { return ask(toFocus: thread.id, focus) }
         flushReads()
+        isThreadOpenedByMouse = Motion.isClick(NSApp.currentEvent?.type)
         self.thread = thread
         // Says whether I am in it, so the composer or the Join bar shows.
         loadSummary(thread.id)

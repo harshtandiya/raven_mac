@@ -133,7 +133,7 @@ struct RootView: View {
         case .connecting:
             ProgressView("Connecting…").controlSize(.small)
         case .loggedOut(let message):
-            LoginView(message: message, logIn: model.logIn)
+            LoginView(message: message, previous: model.rejectedLogin, logIn: model.logIn)
         case .failed(let message, let credentials):
             ContentUnavailableView {
                 Label("Can't Connect", systemImage: "wifi.exclamationmark")

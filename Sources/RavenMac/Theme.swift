@@ -8,10 +8,10 @@ enum Theme {
     static var card = color(0xFFFFFF, 0x171717)
     static var selected = color(0xFFFFFF, 0x383838, contrast: (0xDCDCDB, 0x555555))
     static var hover = color(0xEEEEED, 0x383838, contrast: (0xDADADA, 0x555555))
-    /// Column 1's selection, on the sidebar's own gray.
-    static var areaSelected = color(0xDCDCDB, 0x404040, contrast: (0xC4C4C4, 0x5C5C5C))
     static var fill = color(0xF3F3F3, 0x292A29)
     static var border = color(0xE2E2E2, 0x383838, contrast: (0x8A8A8A, 0x808080))
+    /// The composer's outline while it gets the typing.
+    static var focusBorder = color(0x8A8A8A, 0x808080, contrast: (0x171717, 0xD9D9DA))
     static var button = color(0x171717, 0xD9D9DA)
     static var buttonInk = color(0xFFFFFF, 0x171717)
     static var badge = color(0xE03434, 0xB03030)
@@ -80,7 +80,25 @@ struct PressStyle: ButtonStyle {
     }
 }
 
+/// The label of a dark button. A window behind draws the button pale, where light ink would not show.
+private struct ButtonInk: ViewModifier {
+    let isEnabled: Bool
+    @Environment(\.appearsActive) private var appearsActive
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(style)
+    }
+
+    /// Disabled in the front window, AppKit fades the label itself, which brings `.primary` down to about secondary.
+    private var style: AnyShapeStyle {
+        if !isEnabled { appearsActive ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary) }
+        else { appearsActive ? AnyShapeStyle(Theme.buttonInk) : AnyShapeStyle(.primary) }
+    }
+}
+
 extension View {
+    func buttonInk(isEnabled: Bool = true) -> some View { modifier(ButtonInk(isEnabled: isEnabled)) }
+
     /// A raised surface: rounded, outlined, with a faint shadow.
     func card() -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)

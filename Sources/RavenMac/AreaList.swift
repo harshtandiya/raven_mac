@@ -1,7 +1,7 @@
 import RavenKit
 import SwiftUI
 
-/// Column 1: the areas, the workspaces, and me.
+/// Column 1: the areas, the workspaces, and me. A plain system sidebar: the system draws its glass and the selection.
 struct AreaList: View {
     let session: Session
     @ViewState private var isPickingWorkspace = false
@@ -9,23 +9,27 @@ struct AreaList: View {
     var body: some View {
         let workspaces = session.workspaceList
         List(selection: selection) {
-            row(.directMessages, AreaRow(title: "DMs", icon: "bubble.left.and.bubble.right", count: session.directMessageCount))
-            row(.threads, AreaRow(title: "Threads", icon: "text.bubble", count: session.unreadThreadCount))
-            row(.notifications, AreaRow(title: "Notifications", icon: "bell", count: session.unreadNotificationCount))
-            row(.saved, AreaRow(title: "Saved", icon: "bookmark", count: 0))
+            AreaRow(title: "DMs", icon: "bubble.left.and.bubble.right", count: session.directMessageCount).tag(Area.directMessages)
+            AreaRow(title: "Threads", icon: "text.bubble", count: session.unreadThreadCount).tag(Area.threads)
+            AreaRow(title: "Notifications", icon: "bell", count: session.unreadNotificationCount).tag(Area.notifications)
+            AreaRow(title: "Saved", icon: "bookmark", count: 0).tag(Area.saved)
             if !workspaces.isEmpty || !session.joinableWorkspaces.isEmpty {
-                Section("Workspaces") {
+                Section {
                     ForEach(workspaces) { workspace in
-                        row(.workspace(workspace.id), AreaRow(title: workspace.name, count: session.mentionCount(in: workspace.id)) {
+                        AreaRow(title: workspace.name, count: session.mentionCount(in: workspace.id)) {
                             WorkspaceTile(workspace: workspace, load: session.client.data(at:))
-                        })
+                        }
+                        .tag(Area.workspace(workspace.id))
                         .help(workspace.name)
                     }
                     if !session.joinableWorkspaces.isEmpty { more }
+                } header: {
+                    SectionTitle(title: "Workspaces")
                 }
             }
         }
         .listStyle(.sidebar)
+        .background(ClickHandsOnFocus())
         .safeAreaInset(edge: .bottom, spacing: 0) { me }
     }
 
@@ -34,7 +38,7 @@ struct AreaList: View {
         Button {
             isPickingWorkspace = true
         } label: {
-            AreaRow(title: "More…", icon: "ellipsis", count: 0).contentShape(.rect)
+            AreaRow(title: "More", icon: "ellipsis", count: 0).contentShape(.rect)
         }
         .buttonStyle(.plain)
         .selectionDisabled()
@@ -48,21 +52,11 @@ struct AreaList: View {
         Binding { session.area } set: { if let area = $0 { session.show(area, focus: isClick) } }
     }
 
-    private func row(_ area: Area, _ content: some View) -> some View {
-        content
-            .tag(area)
-            // A focused list turns `.primary` white, which the pale fill cannot carry.
-            .foregroundStyle(Color(nsColor: .textColor))
-            .listRowBackground(
-                session.area == area
-                    ? RoundedRectangle(cornerRadius: 8).fill(Theme.areaSelected).padding(.horizontal, 8) : nil)
-    }
-
     private var me: some View {
         let isOnline = session.isOnline(session.me.id)
         return HStack(spacing: 8) {
             AvatarView(
-                user: session.me, name: session.me.fullName, size: 28, isOnline: isOnline, ring: Theme.canvas,
+                user: session.me, name: session.me.fullName, size: 28, isOnline: isOnline, ring: .clear,
                 load: session.client.data(at:))
             VStack(alignment: .leading, spacing: 0) {
                 Text(session.me.fullName).font(.callout).lineLimit(1)
@@ -73,6 +67,62 @@ struct AreaList: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A focused sidebar draws its selection blue: the sign of keyboard use. So a click does not leave the keyboard in
+/// column 1. Where the composer does not take it, column 2's list does.
+private struct ClickHandsOnFocus: NSViewRepresentable {
+    func makeNSView(context: Context) -> ClickHandOnView { ClickHandOnView() }
+
+    func updateNSView(_ view: ClickHandOnView, context: Context) {}
+}
+
+final class ClickHandOnView: NSView {
+    private var monitor: Any?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            if let self, event.window === window, bounds.contains(convert(event.locationInWindow, from: nil)) {
+                handOn(after: event.type)
+            }
+            return event
+        }
+    }
+
+    /// A key leaves the keyboard where it is.
+    func handOn(after event: NSEvent.EventType?) {
+        guard Motion.isClick(event) else { return }
+        // Not while the table tracks the mouse: column 2 still shows the old list then.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in Task { @MainActor in await self?.handOn() } }
+    }
+
+    private func handOn() async {
+        guard let window, let focused = window.firstResponder as? NSTableView, isColumnOne(focused) else { return }
+        // ponytail: a list that is still loading is waited for 2 s; after that the keyboard stays nowhere.
+        for _ in 0..<20 {
+            if let list = window.contentView.flatMap(listOfColumnTwo) {
+                window.makeFirstResponder(list)
+                return
+            }
+            window.makeFirstResponder(nil)
+            try? await Task.sleep(for: .milliseconds(100))
+            guard window.firstResponder === window else { return }
+        }
+    }
+
+    /// Column 2's list reaches under column 1, but also beyond it.
+    private func isColumnOne(_ table: NSTableView) -> Bool {
+        table.convert(table.bounds, to: nil).maxX <= convert(bounds, to: nil).maxX + 1
+    }
+
+    private func listOfColumnTwo(in view: NSView) -> NSTableView? {
+        if let table = view as? NSTableView { return table is TranscriptNSTableView || isColumnOne(table) ? nil : table }
+        return view.subviews.lazy.compactMap { self.listOfColumnTwo(in: $0) }.first
     }
 }
 
