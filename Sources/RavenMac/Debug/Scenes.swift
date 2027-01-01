@@ -41,6 +41,12 @@ struct UIScene {
             session.go(to: "general")
             session.openThread(root)
         },
+        app("typing", "people type in a channel and in its thread") { session, root, _ in
+            session.go(to: "general")
+            session.openThread(root)
+            session.handle(.typersChanged(channelID: "general", userIDs: ["u1", "u2", "u3", "u4"]))
+            session.handle(.typersChanged(channelID: root.id, userIDs: ["u0", "u1"]))
+        },
         app("narrow-thread", "a thread in a small window", size: CGSize(width: 880, height: 600)) { session, root, _ in
             session.go(to: "general")
             session.openThread(root)

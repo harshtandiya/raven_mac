@@ -10,6 +10,7 @@ extension Session {
 
     func send(in id: String) {
         guard canSend(in: id), let draft = drafts[id], let window = windows[id] else { return }
+        stopTyping()
         if !draft.files.isEmpty {
             sendBatch(draft: draft, in: id, window: window)
             return

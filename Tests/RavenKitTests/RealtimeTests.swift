@@ -50,6 +50,35 @@ struct RealtimeTests {
         await connection.stop()
     }
 
+    @Test func whoLooksHearsWhoTypes() async throws {
+        let server = try await FakeSocketServer()
+        let (connection, log) = connect(server)
+        func sent(_ name: String, _ channel: String) -> String { #"42/\#(site),["\#(name)","\#(channel)"]"# }
+        func room(_ name: String, _ channel: String) -> String { #"42/\#(site),["\#(name)","Raven Channel","\#(channel)"]"# }
+        await connection.setTyping(true, in: "general")
+        await connection.view(["general"])
+        await connection.start()
+        try await eventually { server.frames.first?.count == 4 }
+        #expect(server.frames[0].suffix(2) == [room("doc_open", "general"), sent("raven_channel_get_typers", "general")])
+
+        await connection.view(["general"])
+        await connection.setTyping(true, in: "general")
+        await connection.setTyping(false, in: "general")
+        await connection.view(["random"])
+        try await eventually { server.frames[0].count == 9 }
+        #expect(server.frames[0].suffix(5) == [
+            sent("raven_channel_typing", "general"), sent("raven_channel_typing_stopped", "general"),
+            room("doc_close", "general"), room("doc_open", "random"), sent("raven_channel_get_typers", "random"),
+        ])
+        server.push(#"42/\#(site),["raven_channel_typers",{"channel":"random","users":["a@x","b@x"]}]"#)
+        try await eventually { log.all == ["connected", "typers random: a@x b@x"] }
+
+        server.dropAll()
+        try await eventually { server.frames.count == 2 && server.frames[1].contains(room("doc_open", "random")) }
+        #expect(!server.frames[1].contains(room("doc_open", "general")))
+        await connection.stop()
+    }
+
     @Test(arguments: ["41/site.test,", "1"])
     func serverGoodbyeReconnects(frame: String) async throws {
         let server = try await FakeSocketServer()

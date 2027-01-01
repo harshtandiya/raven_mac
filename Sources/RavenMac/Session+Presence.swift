@@ -76,6 +76,7 @@ extension Session {
 
     /// The same for quitting, which has to wait for the request, but not for long.
     func leavePresenceBeforeQuit() async {
+        stopTyping()
         // Or "active" could be said again while "away" is on its way.
         cancelTimer("active")
         cancelTimer("away")

@@ -75,12 +75,12 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Link previews
 - Search in messages, files and links (⌘F, and ⇧⌘F in one conversation)
 - Unread messages, mentions, saved messages and presence
+- Who is typing
 - Notifications for direct messages and mentions, with a sound
 - Quick switcher (⌘K)
 
 ## What does not work
 
-- Typing indicators
 - Recording voice messages
 - Installing updates by itself
 

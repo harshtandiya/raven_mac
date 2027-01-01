@@ -50,6 +50,7 @@ final class Session {
                 if pollFormChannelID == oldValue { pollFormChannelID = nil }
                 releaseUnread()
                 syncInactiveDraftText()
+                viewChanged()
             }
         }
     }
@@ -63,6 +64,7 @@ final class Session {
             if oldValue?.id != thread?.id {
                 if pollFormChannelID == oldValue?.id { pollFormChannelID = nil }
                 syncInactiveDraftText()
+                viewChanged()
             }
         }
     }
@@ -99,6 +101,10 @@ final class Session {
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
     var threadUnreadOnly = false { didSet { if oldValue != threadUnreadOnly { threadList.restart() } } }
     var onlineIDs: Set<String> = []
+    /// Who else is typing in the conversations on screen.
+    var typerIDs: [String: [String]] = [:]
+    /// Where the server thinks I am typing.
+    @ObservationIgnored var typingIn: String?
     /// Stored link previews keyed by raw URL. Explicit `nil` means server answered "no preview" for this session.
     var linkPreviews: [String: LinkPreview?] = [:]
     let previewQueue = PreviewQueue()
@@ -300,6 +306,7 @@ final class Session {
     /// Ends the login for good.
     func stop() {
         leavePresence()
+        stopTyping()
         isStopped = true
         cleanUpFilesOnStop()
         eventsTask?.cancel()

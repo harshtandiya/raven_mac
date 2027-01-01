@@ -21,6 +21,8 @@ public enum RealtimeEvent: Sendable {
     /// A thread the user is a member of has something new.
     case unreadThread(threadID: String, senderID: String?)
     case presenceChanged(userID: String, isActive: Bool)
+    /// Everybody who is typing in a channel that `view` named, me included. Replaces the last list.
+    case typersChanged(channelID: String, userIDs: [String])
     case pollUpdated(channelID: String, messageID: String, pollID: String)
     case linkPreviewsUpdated(channelID: String, previews: [LinkPreview])
     /// There is no socket server at this address ("host:port", or two of them with "or"): a few tries in a row were
@@ -110,6 +112,7 @@ public actor RealtimeConnection {
     private let socketNames: String
 
     private var channelIDs: Set<String> = []
+    private var viewedIDs: Set<String> = []
     private var runner: Task<Void, Never>?
     private var sleeper: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
@@ -181,20 +184,49 @@ public actor RealtimeConnection {
 
     /// Receive live messages of this channel. Kept across reconnects.
     public func subscribe(to channelID: String) {
-        guard channelIDs.insert(channelID).inserted, isJoined else { return }
-        // The server checks each new room with the token of the handshake, and says nothing when it refuses.
-        // Once that token is spent, only a new connection gets the room.
-        if let oauth = client.credentials.oauth, let socketToken, !oauth.isCurrent(socketToken) {
-            isRenewing = true
-            socket?.cancel()
-        } else {
-            emit("doc_subscribe", "Raven Channel", channelID)
-        }
+        guard channelIDs.insert(channelID).inserted, isJoined, !renewIfSpent() else { return }
+        emit("doc_subscribe", "Raven Channel", channelID)
+    }
+
+    /// The server checks each new room with the token of the handshake, and says nothing when it refuses.
+    /// Once that token is spent, only a new connection gets the room. It joins all rooms again.
+    private func renewIfSpent() -> Bool {
+        guard let oauth = client.credentials.oauth, let socketToken, !oauth.isCurrent(socketToken) else { return false }
+        isRenewing = true
+        socket?.cancel()
+        return true
     }
 
     public func unsubscribe(from channelID: String) {
         guard channelIDs.remove(channelID) != nil, isJoined else { return }
         emit("doc_unsubscribe", "Raven Channel", channelID)
+    }
+
+    /// The channels on screen. Only those who look at a channel hear who is typing in it. Kept across reconnects.
+    public func view(_ channelIDs: Set<String>) {
+        let new = channelIDs.subtracting(viewedIDs), old = viewedIDs.subtracting(channelIDs)
+        viewedIDs = channelIDs
+        guard isJoined else { return }
+        for id in old { emit("doc_close", "Raven Channel", id) }
+        guard !new.isEmpty, !renewIfSpent() else { return }
+        for id in new { openRoom(id) }
+    }
+
+    /// The answer is a `typersChanged`. Nobody says so when a typing person's connection breaks, so ask now and then.
+    public func askForTypers(in channelID: String) {
+        guard isJoined else { return }
+        emit("raven_channel_get_typers", channelID)
+    }
+
+    /// The server tells the others once, and keeps it until the opposite or the end of this connection.
+    public func setTyping(_ isTyping: Bool, in channelID: String) {
+        guard isJoined else { return }
+        emit(isTyping ? "raven_channel_typing" : "raven_channel_typing_stopped", channelID)
+    }
+
+    private func openRoom(_ channelID: String) {
+        emit("doc_open", "Raven Channel", channelID)
+        emit("raven_channel_get_typers", channelID)
     }
 
     // MARK: Run loop
@@ -316,6 +348,7 @@ public actor RealtimeConnection {
         // Every Raven user may read this doctype. Its room gets the activity of all normal channels.
         emit("doctype_subscribe", "Raven User")
         for channelID in channelIDs { emit("doc_subscribe", "Raven Channel", channelID) }
+        for channelID in viewedIDs { openRoom(channelID) }
         continuation.yield(.connected(isReconnect: wasJoined))
         wasJoined = true
     }

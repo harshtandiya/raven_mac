@@ -42,6 +42,11 @@ struct ComposerView: View {
         .padding(.horizontal, 10)
         .padding(.top, 6)
         .padding(.bottom, 10)
+        // In the empty strip under the last message, so nothing moves when somebody starts to type.
+        .overlay(alignment: .topLeading) {
+            TypingLine(session: session, channelID: channelID)
+                .alignmentGuide(.top) { $0[.bottom] - 4 }
+        }
         .onChange(of: session.mentionedUserIDs(in: channelID)) { _, _ in
             session.ensureMembersLoadedForMentions(in: channelID)
         }
@@ -200,7 +205,10 @@ struct ComposerView: View {
     }
 
     private var text: Binding<String> {
-        Binding { session.drafts[channelID]?.text ?? "" } set: { session.drafts[channelID, default: .init()].text = $0 }
+        Binding { session.drafts[channelID]?.text ?? "" } set: {
+            session.drafts[channelID, default: .init()].text = $0
+            session.noteTyping($0, in: channelID)
+        }
     }
 
     private var mentions: Binding<[Mention]> {

@@ -90,6 +90,11 @@ extension RealtimeEvent {
             self = .presenceChanged(userID: userID, isActive: isActive)
             return
         }
+        if name == "raven_channel_typers" {
+            guard let channelID = payload?.string("channel"), let userIDs = payload?.fields["users"] as? [String] else { return nil }
+            self = .typersChanged(channelID: channelID, userIDs: userIDs)
+            return
+        }
         guard let payload, let channelID = payload.string("channel_id") else { return nil }
         if name == "thread_reply" {
             // Here `channel_id` is the thread. The server does not name the parent.

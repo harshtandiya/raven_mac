@@ -215,6 +215,7 @@ struct WireSocketTests {
     @Test(arguments: [
         #"["thread_reply"]"#, #"["thread_reply",{"number_of_replies":1}]"#, #"["thread_reply",[1]]"#,
         #"["raven:unread_thread_count_updated",{"channel_id":""}]"#, #"["raven:user_active_state_updated",{"user":"a"}]"#,
+        #"["raven_channel_typers",{"channel":"c"}]"#, #"["raven_channel_typers",{"users":["a"]}]"#, #"["raven_channel_typers",{"channel":"c","users":[1]}]"#,
         #"["raven:user_active_state_updated",{"active":true}]"#, #"["raven:user_active_state_updated",{"user":{},"active":1}]"#,
     ])
     func brokenEventsAreDropped(json: String) {

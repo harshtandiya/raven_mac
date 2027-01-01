@@ -67,6 +67,7 @@ extension Session {
             flushReads()
         case .disconnected:
             noteDisconnected()
+            forgetTyping()
         case .unreachable(let address):
             missingServer = address
         case .rejected(let reason):
@@ -102,6 +103,8 @@ extension Session {
             receiveUnreadThread(threadID, from: senderID)
         case .presenceChanged(let userID, let isActive):
             setOnline(userID, isActive)
+        case .typersChanged(let channelID, let userIDs):
+            setTypers(userIDs, in: channelID)
         case .pollUpdated(let channelID, let messageID, _):
             receivePollUpdate(channelID: channelID, messageID: messageID)
         case .linkPreviewsUpdated(let channelID, let previews):
