@@ -176,7 +176,11 @@ extension Workspace {
 extension ThreadSummary {
     init?(_ row: WireObject) {
         guard let members = row.object("members"), let replyCount = row.count("message_count") else { return nil }
-        self.init(memberIDs: members.fields.keys.sorted(), replyCount: replyCount)
+        let quiet = members.fields.keys.filter {
+            guard let member = members.object($0) else { return false }
+            return member.flag("muted") == true || member.flag("allow_notifications") == false
+        }
+        self.init(memberIDs: members.fields.keys.sorted(), replyCount: replyCount, quietIDs: Set(quiet))
     }
 }
 

@@ -110,7 +110,7 @@ extension RavenClient {
 }
 // RealtimeEvent, new cases
 case threadReply(threadID: String, parentID: String?, replyCount: Int?, lastReplyAt: String?)
-case unreadThread(threadID: String, senderID: String?)
+case unreadThread(threadID: String, senderID: String?, at: String?)
 case presenceChanged(userID: String, isActive: Bool)
 case unreachable(address: String)   // no socket server there: refused or 404 three times in a row
 // Credentials

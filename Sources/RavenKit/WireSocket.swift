@@ -106,7 +106,8 @@ extension RealtimeEvent {
         if name == "raven:unread_thread_count_updated" {
             // A delete can only lower the count. Its `thread_reply` (without a time) covers it.
             guard payload.string("event_type") != "message_deleted" else { return nil }
-            self = .unreadThread(threadID: channelID, senderID: payload.string("sent_by"))
+            self = .unreadThread(threadID: channelID, senderID: payload.string("sent_by"),
+                at: payload.string("last_message_timestamp"))
             return
         }
         if name == "raven:unread_channel_count_updated" {

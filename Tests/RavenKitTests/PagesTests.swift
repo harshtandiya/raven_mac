@@ -52,8 +52,8 @@ struct PagesTests {
         #expect(try await members.memberIDs(of: "a b") == ["al@x", "bob@x"])
         #expect(calls("members.test")[0].query == ["channel_id": "a b"])
 
-        let summary = replying("summary.test", #"{"members": {"b": {}, "a": {}}, "message_count": "3"}"#)
-        #expect(try await summary.threadSummary("t") == ThreadSummary(memberIDs: ["a", "b"], replyCount: 3))
+        let summary = replying("summary.test", #"{"members": {"b": {"muted": 1}, "a": {"muted": 0, "allow_notifications": 1}, "c": {"allow_notifications": 0}, "d": {}}, "message_count": "3"}"#)
+        #expect(try await summary.threadSummary("t") == ThreadSummary(memberIDs: ["a", "b", "c", "d"], replyCount: 3, quietIDs: ["b", "c"]))
         #expect(calls("summary.test")[0].query == ["thread_id": "t"])
     }
 

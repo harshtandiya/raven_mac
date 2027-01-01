@@ -76,7 +76,7 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Search in messages, files and links (⌘F, and ⇧⌘F in one conversation)
 - Unread messages, mentions, saved messages and presence
 - Who is typing
-- Notifications for direct messages and mentions, with a sound
+- Notifications for direct messages, mentions and replies in your threads, with a sound
 - Quick switcher (⌘K)
 
 ## What does not work

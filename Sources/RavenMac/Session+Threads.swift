@@ -128,13 +128,30 @@ extension Session {
     }
 
     /// Only for threads I am in.
-    func receiveUnreadThread(_ id: String, from senderID: String?) {
+    func receiveUnreadThread(_ id: String, from senderID: String?, at: String?) {
         if area == .threads, !threadList.items.contains(where: { $0.id == id }) {
             later("threads", after: .seconds(1)) { self.threadList.reload() }
         }
         guard senderID != me.id else { return }
         // In front, the transcript reads it first.
         refetchUnreadThreads(after: isInFront(id) ? .seconds(2) : .milliseconds(500))
+        if let at { Task { await notifyOfReply(in: id, at: at) } }
+    }
+
+    private func notifyOfReply(in id: String, at: String) async {
+        if isInFront(id) { try? await Task.sleep(for: Self.timeToSee) }
+        func isUnread() -> Bool { !isStopped && at > (readUpTo[id] ?? "") }
+        guard isUnread() else { return }
+        async let details = try? client.threadSummary(id)
+        let message = (try? await client.messages(in: id))?.messages.last { $0.createdAt == at }
+        let summary = await details ?? threadSummaries[id]
+        // Read in the meantime, deleted, or a line like "Bob joined".
+        guard isUnread(), let message, message.kind != .system, summary?.quietIDs.contains(me.id) != true else { return }
+        // The id of the message, as for a mention: a reply that mentions me notifies once.
+        notifier.post(
+            id: message.id, channelID: id, title: "\(name(of: message.authorID)) in a thread",
+            body: message.plainText.isEmpty ? "New message" : message.plainText
+        )
     }
 
     func refetchUnreadThreads(after delay: Duration = .milliseconds(500)) {
@@ -146,6 +163,8 @@ extension Session {
                 // The server is behind for threads whose read position is still on its way.
                 var merged = counts.filter { self.unsentReads[$0.key] == nil && $0.value > 0 }
                 for id in self.unsentReads.keys { merged[id] = self.unreadThreads[id] }
+                // Read on another device.
+                for id in self.unreadThreads.keys where merged[id] == nil { self.notifier.clear(channelID: id) }
                 self.unreadThreads = merged
             }
         }

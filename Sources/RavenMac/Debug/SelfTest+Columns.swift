@@ -464,6 +464,19 @@ extension SelfTest {
         bob.closeThread()
         say("while away", alice, in: id)
         await wait("live: a reply to a closed thread makes it unread") { bob.unreadThreads[id] != nil }
+        let away = alice.items(in: id).last { $0.message.plainText == "selftest while away" }?.message.id ?? ""
+        await wait("live: and notifies bob, not alice") {
+            bob.notifier.postedIDs.contains(away) && !alice.notifier.postedIDs.contains(away)
+        }
+        func mute(_ isMuted: Bool) async -> Bool {
+            await post("raven.api.raven_channel_member.set_channel_muted", ["channel_id": id, "muted": isMuted], as: bob) != nil
+        }
+        let isMuted = await mute(true), posted = bob.notifier.postedIDs, count = bob.unreadThreads[id] ?? 0
+        say("while muted", alice, in: id)
+        await wait("live: a muted thread still counts") { bob.unreadThreads[id] ?? 0 > count }
+        try? await Task.sleep(for: .seconds(1))
+        check("live: but does not notify", isMuted && bob.notifier.postedIDs == posted)
+        check("live: bob unmutes it", await mute(false))
         bob.show(.threads)
         await wait("live: the Threads list has it") { bob.threadList.items.contains { $0.id == id } }
         if let item = bob.threadList.items.first(where: { $0.id == id }) { bob.openFromList(item) }

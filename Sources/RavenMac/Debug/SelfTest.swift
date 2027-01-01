@@ -71,6 +71,7 @@ enum SelfTest {
         ("checkBrowserLogin", checkBrowserLogin),
         ("checkUpdates", checkUpdates),
         ("checkTyping", checkTyping),
+        ("checkThreadReplies", checkThreadReplies),
         ("checkSearch", checkSearch),
         ("checkAvatarCache", checkAvatarCache),
         ("checkPolls", checkPolls),

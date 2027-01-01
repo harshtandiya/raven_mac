@@ -99,8 +99,8 @@ extension Session {
             refetchChannels(after: .milliseconds(500))
         case .threadReply(let threadID, _, let replyCount, let lastReplyAt):
             receiveReply(in: threadID, count: replyCount, at: lastReplyAt)
-        case .unreadThread(let threadID, let senderID):
-            receiveUnreadThread(threadID, from: senderID)
+        case .unreadThread(let threadID, let senderID, let at):
+            receiveUnreadThread(threadID, from: senderID, at: at)
         case .presenceChanged(let userID, let isActive):
             setOnline(userID, isActive)
         case .typersChanged(let channelID, let userIDs):

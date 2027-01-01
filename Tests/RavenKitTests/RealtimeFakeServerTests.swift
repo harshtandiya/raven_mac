@@ -175,7 +175,7 @@ final class EventLog: Sendable {
         case .mentionRemoved(let id): "mention removed \(id)"
         case .channelListChanged: "channels"
         case .threadReply(let id, _, let count, let at): "thread reply \(id): \(count ?? -1)\(at == nil ? " after delete" : "")"
-        case .unreadThread(let id, _): "unread thread \(id)"
+        case .unreadThread(let id, _, _): "unread thread \(id)"
         case .presenceChanged(let id, let isActive): "presence \(id): \(isActive)"
         case .typersChanged(let id, let users): "typers \(id): \(users.joined(separator: " "))"
         case .pollUpdated(let channelID, let messageID, let pollID): "poll \(channelID) \(messageID) \(pollID)"

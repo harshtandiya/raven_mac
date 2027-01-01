@@ -261,10 +261,13 @@ public struct Workspace: Identifiable, Sendable, Hashable {
 public struct ThreadSummary: Sendable, Hashable {
     public var memberIDs: [String]
     public var replyCount: Int
+    /// Members who muted the thread or turned its notifications off.
+    public var quietIDs: Set<String>
 
-    public init(memberIDs: [String], replyCount: Int) {
+    public init(memberIDs: [String], replyCount: Int, quietIDs: Set<String> = []) {
         self.memberIDs = memberIDs
         self.replyCount = replyCount
+        self.quietIDs = quietIDs
     }
 }
 

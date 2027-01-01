@@ -19,7 +19,8 @@ public enum RealtimeEvent: Sendable {
     /// hangs in, when the server says. A `lastReplyAt` of nil means a delete.
     case threadReply(threadID: String, parentID: String?, replyCount: Int?, lastReplyAt: String?)
     /// A thread the user is a member of has something new.
-    case unreadThread(threadID: String, senderID: String?)
+    /// `at` is the time of the new reply.
+    case unreadThread(threadID: String, senderID: String?, at: String?)
     case presenceChanged(userID: String, isActive: Bool)
     /// Everybody who is typing in a channel that `view` named, me included. Replaces the last list.
     case typersChanged(channelID: String, userIDs: [String])

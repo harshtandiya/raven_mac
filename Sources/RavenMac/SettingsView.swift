@@ -327,7 +327,7 @@ private struct NotificationSettings: View {
 
     var body: some View {
         Section {
-            Toggle("Notify me about direct messages and mentions", isOn: $isEnabled)
+            Toggle("Notify me about direct messages, mentions and thread replies", isOn: $isEnabled)
             if isEnabled, !isAllowedBySystem {
                 LabeledContent("Notifications are off for Raven in System Settings.") {
                     Button("Open System Settings") {

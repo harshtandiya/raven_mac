@@ -201,9 +201,9 @@ struct WireSocketTests {
     }
 
     @Test func unreadThreadsAndPresence() {
-        guard case .unreadThread("t", "b") = event(#"42/chat.example.com,["raven:unread_thread_count_updated",{"channel_id":"t","sent_by":"b","event_type":"new_message"}]"#)
+        guard case .unreadThread("t", "b", "2026-12-31 10:00:00.5") = event(#"42/chat.example.com,["raven:unread_thread_count_updated",{"channel_id":"t","sent_by":"b","last_message_timestamp":"2026-12-31 10:00:00.5","event_type":"new_message"}]"#)
         else { Issue.record("no unread"); return }
-        guard case .unreadThread("t", nil) = event(#"42/chat.example.com,["raven:unread_thread_count_updated",{"channel_id":"t"}]"#)
+        guard case .unreadThread("t", nil, nil) = event(#"42/chat.example.com,["raven:unread_thread_count_updated",{"channel_id":"t"}]"#)
         else { Issue.record("no unread without a type"); return }
         #expect(event(#"42/chat.example.com,["raven:unread_thread_count_updated",{"channel_id":"t","event_type":"message_deleted"}]"#) == nil)
         guard case .presenceChanged("a@x", true) = event(#"42/chat.example.com,["raven:user_active_state_updated",{"user":"a@x","active":true}]"#)
