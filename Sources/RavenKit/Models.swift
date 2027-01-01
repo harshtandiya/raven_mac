@@ -171,12 +171,17 @@ public struct Message: Identifiable, Sendable, Hashable {
     public var isForwarded: Bool
     /// True when a thread hangs off this message. The thread's channel id equals the message id.
     public var isThread: Bool
+    /// Server-extracted raw URLs, one per line.
+    public var links: String?
+    /// True when the sender hid the link preview for everyone.
+    public var hideLinkPreview: Bool
 
     public init(
         id: String, channelID: String, authorID: String, kind: Kind = .text, html: String = "",
         plainText: String = "", createdAt: String, filePath: String? = nil, thumbnailPath: String? = nil,
         imageWidth: Double? = nil, imageHeight: Double? = nil, reactions: [Reaction] = [], quote: Quote? = nil,
-        isEdited: Bool = false, isForwarded: Bool = false, isThread: Bool = false
+        isEdited: Bool = false, isForwarded: Bool = false, isThread: Bool = false,
+        links: String? = nil, hideLinkPreview: Bool = false
     ) {
         self.id = id
         self.channelID = channelID
@@ -194,6 +199,8 @@ public struct Message: Identifiable, Sendable, Hashable {
         self.isEdited = isEdited
         self.isForwarded = isForwarded
         self.isThread = isThread
+        self.links = links
+        self.hideLinkPreview = hideLinkPreview
     }
 }
 
@@ -205,12 +212,18 @@ public struct MessagePage: Sendable {
     public var hasNewer: Bool
     /// How far the user has read, as a raw timestamp. Only the latest page has it.
     public var lastVisit: String?
+    /// Stored link previews keyed by raw URL, sent beside the messages.
+    public var previews: [String: LinkPreview?]
 
-    public init(messages: [Message], hasOlder: Bool, hasNewer: Bool = false, lastVisit: String? = nil) {
+    public init(
+        messages: [Message], hasOlder: Bool, hasNewer: Bool = false, lastVisit: String? = nil,
+        previews: [String: LinkPreview?] = [:]
+    ) {
         self.messages = messages
         self.hasOlder = hasOlder
         self.hasNewer = hasNewer
         self.lastVisit = lastVisit
+        self.previews = previews
     }
 }
 

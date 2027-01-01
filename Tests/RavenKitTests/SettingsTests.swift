@@ -38,15 +38,22 @@ struct SettingsTests {
     }
 
     @Test func theLoginGetsUserAndProfileInOneRequest() async throws {
-        let (user, profile) = try await client("open.settings.test").currentUserAndProfile()
+        let (user, profile, _) = try await client("open.settings.test").currentUserState()
         #expect(user.id == "a@x.test" && user.fullName == "Alice" && profile.is24Hour == true)
         #expect(StubProtocol.seen("open.settings.test").count == 1)
         await #expect(throws: RavenError.notAuthorized) {
-            try await client("refused.settings.test", status: 403).currentUserAndProfile()
+            try await client("refused.settings.test", status: 403).currentUserState()
         }
         await #expect(throws: RavenError.ravenUnavailable) {
-            try await client("noraven.settings.test", status: 417).currentUserAndProfile()
+            try await client("noraven.settings.test", status: 417).currentUserState()
         }
+    }
+
+    @Test func theLoginGetsUserProfileAndPinsInOneRequest() async throws {
+        let pinned = #"{"name": "a@x.test", "full_name": "Alice", "pinned_channels": [{"channel_id": "general"}]}"#
+        let state = try await client("pins.settings.test", pinned).currentUserState()
+        #expect(state.user.id == "a@x.test" && state.profile.id == "a@x.test" && state.pinnedIDs == ["general"])
+        #expect(StubProtocol.seen("pins.settings.test").count == 1)
     }
 
     @Test func aChangeSendsOnlyItsFields() async throws {

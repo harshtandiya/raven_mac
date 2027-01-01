@@ -157,35 +157,40 @@ extension SelfTest {
         session.select("dm1")
         guard let (window, host) = realWindow(session, width: 1000, height: 700) else { return }
         func pause(_ milliseconds: Int = 700) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
-        await pause()
-        let areas = views(NSSplitView.self, in: host).compactMap { $0.delegate as? NSSplitViewController }
-            .first { $0.splitViewItems.first?.behavior == .sidebar }?.splitViewItems.first
-        guard let areas else { return check("columns: there is a sidebar", false) }
+        func sidebarItem() -> NSSplitViewItem? {
+            views(NSSplitView.self, in: host).compactMap { $0.delegate as? NSSplitViewController }
+                .first { $0.splitViewItems.first?.behavior == .sidebar }?.splitViewItems.first
+        }
+        await wait(until: { sidebarItem() != nil })
+        guard let areas = sidebarItem() else { return check("columns: there is a sidebar", false) }
         check("columns: all are there without a thread", !areas.isCollapsed)
         session.openThread(root)
-        await pause()
+        await wait(until: { areas.isCollapsed })
         check("columns: a thread in a small window folds column 1 away", areas.isCollapsed)
         session.closeThread()
-        await pause()
+        await wait(until: { !areas.isCollapsed })
         check("columns: and closing it brings column 1 back", !areas.isCollapsed)
         window.setContentSize(NSSize(width: 1400, height: 700))
-        await pause()
+        await wait(until: { window.contentLayoutRect.width == 1400 })
         session.openThread(root)
+        // Negative check: a wide window must keep column 1 open.
         await pause()
         check("columns: a wide window keeps all four", !areas.isCollapsed)
         window.setContentSize(NSSize(width: 1000, height: 700))
-        await pause()
+        await wait(until: { areas.isCollapsed })
         check("columns: making it smaller folds column 1 away", areas.isCollapsed)
         window.setContentSize(NSSize(width: 1400, height: 700))
-        await pause()
+        await wait(until: { !areas.isCollapsed })
         check("columns: making it wider brings it back", !areas.isCollapsed)
         session.closeThread()
+        // True at once, so there is nothing to wait for: the views need the time to react.
         await pause()
         areas.isCollapsed = true
         await pause()
         session.openThread(root)
         await pause()
         session.closeThread()
+        // Negative check: closing the thread must not bring back a manually hidden sidebar.
         await pause()
         check("columns: what I hid stays hidden", areas.isCollapsed)
         window.orderOut(nil)

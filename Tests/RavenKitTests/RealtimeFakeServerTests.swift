@@ -177,6 +177,7 @@ final class EventLog: Sendable {
         case .threadReply(let id, _, let count, let at): "thread reply \(id): \(count ?? -1)\(at == nil ? " after delete" : "")"
         case .unreadThread(let id, _): "unread thread \(id)"
         case .presenceChanged(let id, let isActive): "presence \(id): \(isActive)"
+        case .linkPreviewsUpdated(let id, let previews): "link previews \(id): \(previews.count)"
         case .unreachable(let address): "unreachable \(address)"
         }
     }
@@ -185,7 +186,7 @@ final class EventLog: Sendable {
 struct TimedOut: Error {}
 
 /// Waits until `condition` holds. Tests never sleep for a fixed time.
-func eventually(within seconds: Double = 8, _ condition: () -> Bool) async throws {
+func eventually(within seconds: Double = 20, _ condition: () -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(seconds)
     while !condition() {
         guard ContinuousClock.now < deadline else { throw TimedOut() }

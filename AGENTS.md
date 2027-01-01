@@ -51,7 +51,7 @@ If the tools for a job are slow, fix the tools first.
 - **One copy each:** `scripts/lane.sh <name>`. Nobody waits for, or breaks on, another's half-finished edit.
 - **The brief** says: the goal, the files, what must not change, the checks to add, which groups to run with `--only`,
   and what to report: what is done, results, pictures, edits outside the files, what is not verified.
-- **A builder** makes no commits, does not sleep to wait for others, and reports what it could not verify.
+- **A builder** commits each working piece on its own lane's branch, never pushes, does not sleep to wait for others, and reports what it could not verify.
 - **The lead** reviews the code and every picture, merges one lane at a time, and runs `scripts/check-commit.sh`.
   Look at running builders every two minutes, and step in when one is stuck.
 
@@ -94,7 +94,8 @@ The owner may have `build/Raven.app` open. Do not rebuild it unless asked, and t
 
 ## Git
 
-- The lead commits finished work and pushes it to `two-tier` as it goes. Builders never do. Never force a push.
-- Commit only what `scripts/check-commit.sh` passed: it builds and tests a clean copy of exactly what is staged,
+- The lead commits finished work and pushes it to `two-tier` as it goes. Builders commit only in their own lane. Never force a push.
+- Commit in between, in small steps. Push only what `scripts/check-commit.sh` passed: it builds and tests a clean copy of what is
+  committed and staged,
   and looks for keys and passwords in it.
 - Never commit `.local/`, `.build/`, `build/` or `build-dev/`.

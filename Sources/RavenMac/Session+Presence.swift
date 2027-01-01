@@ -5,7 +5,11 @@ extension Session {
 
     func setOnline(_ userID: String, _ isOnline: Bool) {
         presenceDuringLoad[userID] = isOnline
-        if isOnline { onlineIDs.insert(userID) } else { onlineIDs.remove(userID) }
+        if isOnline {
+            if !onlineIDs.contains(userID) { onlineIDs.insert(userID) }
+        } else if onlineIDs.contains(userID) {
+            onlineIDs.remove(userID)
+        }
     }
 
     func refreshPresence() {
@@ -19,7 +23,7 @@ extension Session {
                 if isOnline { online.insert(id) } else { online.remove(id) }
             }
             if reportedActive { online.insert(me.id) }
-            onlineIDs = online
+            if onlineIDs != online { onlineIDs = online }
         }
     }
 

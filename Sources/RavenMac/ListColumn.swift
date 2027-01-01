@@ -367,7 +367,7 @@ struct DirectMessageRow: View {
     private var isOnline: Bool { session.isOnline(channel.peerID) }
 
     private var preview: String {
-        if session.hasDraft(channel.id) { return "Draft: \(session.drafts[channel.id]?.text ?? "")" }
+        if session.hasDraft(channel.id) { return "Draft: \(session.draftPreview(channel.id))" }
         let text = channel.lastMessagePreview ?? ""
         return channel.lastMessageSenderID == session.me.id && !text.isEmpty ? "You: \(text)" : text
     }

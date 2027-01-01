@@ -53,7 +53,8 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 - The selected row in column 2 is a card-colored pill with an outline and no shadow: the list would cut it off. Column 1's is the system's. Rows of column 2 fill quietly under the pointer. Row text uses `NSColor.textColor`, not `.primary`: a focused list turns `.primary` white on a selected row.
 - Avatars are circles: one initial, pastel fill, ink from the same hue. Presence dot bottom right with a ring in the color behind it.
 - Color appears only in mentions, my reactions, unread marks, presence, avatars and file icons.
-- Composer: rounded outline, text area on top, tools and a dark "Send" button below. Show only tools that work today (emoji through the system palette). No dead buttons.
+- Composer: rounded outline, text area on top, tools (`@` mention button and emoji through the system palette) and a dark "Send" button below. No dead buttons.
+- Mentions while typing: `@` at the start or after a non-word character opens a non-key child panel of people (avatar with presence dot, name, id on duplicates); `#` lists channels with workspace name at the right. Up/Down move, Return/Tab/click pick, Esc closes only the list. Picked mentions draw as rounded pills in the text (amber for me, subtle fill for others and channels), Backspace right behind removes the whole mention, interior edits drop it back to plain text, undo/redo keep text and mentions in step, and a quiet non-member line appears above the composer once membership is known (never blocking send).
 - No animation on things done from the keyboard. Respect Reduce Motion, Increase Contrast and both appearances.
 
 ## Contract
@@ -148,4 +149,10 @@ Plus `Theme.avatar(for name: String) -> (fill: Color, ink: Color)` with the pale
 | Transcript | `Theme.swift`, `AvatarView.swift`, `Sources/RavenMac/Transcript/` |
 | Shell | every other file in `Sources/RavenMac/`, `scripts/`, `docs/ARCHITECTURE.md` |
 
-Out of scope now: polls, link previews, voice, attachments, edit, delete, pin, search page.
+Out of scope now: polls, voice, attachments, edit, delete, pin, search page.
+
+## Link previews
+
+- Under a message with a previewable link: a rounded card (`<= 512` pt wide, radius 10, `Theme.border` hairline) with site name, title (2 lines), description (2 lines), and reserved image box. Large images (`>= 400` pt wide, ratio `>= 1.4`) and narrow columns (`< 340` pt) sit edge-to-edge on top (capped at 256 pt / 160 pt); small, tall, or unsized images sit at the right as a thumbnail. The thread head omits the picture so replies keep room.
+- Clicking opens the message's own raw link via `MessageHTML.safeLink`, never the preview's `url`. Context menu and hover toolbar offer `Copy Link`; the sender also gets `Remove Preview` / `Show Preview` (`raven.api.preview_links.hide_link_preview`), updated live for everyone.
+- VoiceOver exposes the card as one link element labeled `"Link: title, site"` with a `Copy Link` action.

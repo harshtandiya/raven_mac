@@ -94,7 +94,7 @@ private struct SystemMessage: View {
     }
 }
 
-private struct MessageRow: View {
+struct MessageRow: View {
     let rowID: String
     let item: TranscriptItem
     let date: Date
@@ -111,9 +111,7 @@ private struct MessageRow: View {
                 // Holds the column open: a frame around nothing takes no space.
                 Color.clear.frame(height: 0)
                 if isFirst {
-                    AvatarView(
-                        user: author, name: name, size: 32, isOnline: model.onlineIDs.contains(message.authorID),
-                        load: model.load)
+                    AuthorAvatar(author: author, name: name, authorID: message.authorID, model: model)
                         .padding(.top, 2)
                 } else {
                     GutterTime(rowID: rowID, date: date, model: model)
@@ -147,6 +145,17 @@ private struct MessageRow: View {
                 Button("Create Thread") { model.actions?.createThread(message) }
             }
             if message.hasText { Button("Copy Text") { message.copyText() } }
+            if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
+                Button("Copy Link") { message.copyLink(siteURL: model.siteURL) }
+            }
+            if item.state == .sent, message.authorID == model.currentUserID,
+               message.firstPreviewableLink(siteURL: model.siteURL) != nil,
+               let toggle = model.actions?.setLinkPreviewHidden,
+               message.hideLinkPreview || model.preview(for: message) != nil {
+                Button(message.hideLinkPreview ? "Show Preview" : "Remove Preview") {
+                    toggle(!message.hideLinkPreview, message)
+                }
+            }
         }
     }
 
@@ -189,6 +198,12 @@ private struct MessageRow: View {
         case .contact: notice("Contact", "person.crop.circle")
         case .unknown: notice("This message can't be shown here", "questionmark.bubble")
         }
+        if let preview = model.preview(for: message) {
+            LinkPreviewCard(
+                messageLink: preview.raw, preview: preview.data, siteURL: model.siteURL,
+                loadImage: model.actions?.loadPreviewImage)
+                .padding(.top, 2)
+        }
         if !message.reactions.isEmpty { ReactionChips(message: message, model: model) }
         if message.isThread { ThreadLine(message: message, model: model) }
     }
@@ -227,6 +242,20 @@ private struct MessageRow: View {
         case .failed: ", not sent"
         }
         return "\(name), \(Clock.shared.time(date))\(state). \(message.plainText.prefix(300))"
+    }
+}
+
+/// Reads presence on its own, so one person coming online redraws only avatars and not message bodies.
+struct AuthorAvatar: View {
+    let author: User?
+    let name: String
+    let authorID: String
+    let model: TranscriptModel
+
+    var body: some View {
+        AvatarView(
+            user: author, name: name, size: 32, isOnline: model.onlineIDs.contains(authorID),
+            load: model.load)
     }
 }
 
@@ -310,6 +339,17 @@ struct HoverToolbar: View {
                 Button("Create Thread", systemImage: "text.bubble") { model.actions?.createThread(message) }
             }
             Button("Copy Text", systemImage: "doc.on.doc") { message.copyText() }.disabled(!message.hasText)
+            if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
+                Button("Copy Link", systemImage: "link") { message.copyLink(siteURL: model.siteURL) }
+            }
+            if message.authorID == model.currentUserID, message.firstPreviewableLink(siteURL: model.siteURL) != nil,
+               let toggle = model.actions?.setLinkPreviewHidden,
+               message.hideLinkPreview || model.preview(for: message) != nil {
+                let hide = !message.hideLinkPreview
+                Button(hide ? "Remove Preview" : "Show Preview", systemImage: hide ? "eye.slash" : "link") {
+                    toggle(hide, message)
+                }
+            }
             Button("Open in Browser", systemImage: "safari") { model.actions?.openInBrowser(message) }
         } label: {
             Image(systemName: "ellipsis").frame(width: 18, height: 20)
@@ -353,6 +393,12 @@ extension Message {
         guard hasText else { return }
         pasteboard.clearContents()
         pasteboard.setString(html.isEmpty ? plainText : MessageHTML.plainText(MessageHTML.parse(html)), forType: .string)
+    }
+
+    func copyLink(siteURL: URL? = nil, to pasteboard: NSPasteboard = .general) {
+        guard let raw = firstPreviewableLink(siteURL: siteURL), let safe = LinkPreview.safeOpenURL(messageLink: raw) else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(safe.absoluteString, forType: .string)
     }
 }
 

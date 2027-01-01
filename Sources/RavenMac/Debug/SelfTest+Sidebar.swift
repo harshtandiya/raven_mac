@@ -20,7 +20,7 @@ extension SelfTest {
         session.workspaces = [Workspace(id: "Acme", name: "Acme")]
         session.go(to: "general")
         guard let (window, host) = realWindow(session, width: 1200, height: 600) else { return }
-        await settle()
+        await wait(until: { table(1, in: host)?.numberOfRows == 7 })
         // Search, the four areas, the header and the workspace.
         check("workspaces: one workspace still has its section", table(1, in: host)?.numberOfRows == 7)
         check("workspaces: and column 2 is called by its name",
@@ -80,7 +80,7 @@ extension SelfTest {
     // MARK: Panes
 
     /// As a mouse does it, `by` points to the right from `start`.
-    private static func drag(_ window: NSWindow, from start: NSPoint, by distance: CGFloat) async {
+    private static func drag(_ window: NSWindow, from start: NSPoint, by distance: CGFloat, settleAfter: Bool = false) async {
         func send(_ type: NSEvent.EventType, x: CGFloat) {
             guard let event = NSEvent.mouseEvent(
                 with: type, location: NSPoint(x: x, y: start.y), modifierFlags: [],
@@ -95,7 +95,7 @@ extension SelfTest {
             await settle(40)
         }
         send(.leftMouseUp, x: start.x + distance)
-        await settle(300)
+        if settleAfter { await settle(300) }
     }
 
     /// The right edge of column 2, in window coordinates.
@@ -118,30 +118,36 @@ extension SelfTest {
         guard var (window, host) = realWindow(session, width: 1400, height: 700, store: store) else { return }
         (window as? OffscreenWindow)?.looksKey = true
         session.openThread(root)
-        await settle(900)
-        check("panes: no split divider but column 1's", views(NSSplitView.self, in: host).count == 1)
-
         // The table, not its scroll view: that one reaches under column 1.
         func width(_ column: Int) -> CGFloat { table(column, in: host).map { $0.convert($0.bounds, to: nil).width } ?? 0 }
         func thread() -> CGFloat { inputs(in: host).first { $0.channelID == root.id }?.enclosingScrollView?.frame.width ?? 0 }
         func listHandle() -> NSPoint { NSPoint(x: listEdge(host) + Theme.gap / 2, y: 300) }
+        await wait(until: {
+            views(NSSplitView.self, in: host).count == 1 && inputs(in: host).count == 2
+                && table(2, in: host) != nil && listEdge(host) > 0 && thread() > 0
+        })
+        check("panes: no split divider but column 1's", views(NSSplitView.self, in: host).count == 1)
         let list = width(2), pane = thread()
         checkNoDivider(window, host, list: listEdge(host), thread: 1400 - Theme.gap - 318)
 
         await drag(window, from: listHandle(), by: 40)
+        await wait(until: { abs(width(2) - list - 40) < 1 })
         print("      panes: list \(list) → \(width(2))")
         check("panes: column 2 can be resized", abs(width(2) - list - 40) < 1)
         await drag(window, from: NSPoint(x: 1400 - Theme.gap - 318 - Theme.gap / 2, y: 300), by: -60)
+        await wait(until: { abs(thread() - pane - 60) < 1 })
         print("      panes: thread text \(pane) → \(thread())")
         check("panes: the thread can be resized", abs(thread() - pane - 60) < 1)
         check("panes: the widths are kept for the next launch",
               ["listWidth", "threadWidth"].map { store.double(forKey: $0) } == [Double(list) + 40, 378])
 
         await drag(window, from: listHandle(), by: 900)
+        await wait(until: { abs(width(2) - PaneWidths.listLimits.upperBound) < 1 })
         check("panes: column 2 stops at its widest", abs(width(2) - PaneWidths.listLimits.upperBound) < 1)
         await drag(window, from: listHandle(), by: -900)
+        await wait(until: { abs(width(2) - PaneWidths.listLimits.lowerBound) < 1 })
         check("panes: and at its narrowest", abs(width(2) - PaneWidths.listLimits.lowerBound) < 1)
-        await drag(window, from: NSPoint(x: 1400 - Theme.gap - 378 - Theme.gap / 2, y: 300), by: 900)
+        await drag(window, from: NSPoint(x: 1400 - Theme.gap - 378 - Theme.gap / 2, y: 300), by: 900, settleAfter: true)
         check("panes: the thread cannot be dragged shut", session.thread?.id == root.id && abs(pane - thread() - 38) < 1)
         window.orderOut(nil)
         session.stop()
@@ -150,7 +156,7 @@ extension SelfTest {
         session.select("dm1")
         guard let next = realWindow(session, width: 1400, height: 700, store: store) else { return }
         (window, host) = next
-        await settle()
+        await wait(until: { abs(width(2) - PaneWidths.listLimits.lowerBound) < 1 })
         check("panes: a new window has the width left before", abs(width(2) - PaneWidths.listLimits.lowerBound) < 1)
         window.orderOut(nil)
         session.stop()

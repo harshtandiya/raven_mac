@@ -85,7 +85,8 @@ extension Session {
         let now: SidebarHold = mentions[id]?.isEmpty == false ? .mentioned
             : ChatLogic.isUnread(channel, unread: unread, mentions: mentions) ? .unread : .outside
         // Inside Unread a first mention still moves it up.
-        unreadHolds[id] = unreadHolds[id].map { $0 == .outside ? $0 : max($0, now) } ?? now
+        let next = unreadHolds[id].map { $0 == .outside ? $0 : max($0, now) } ?? now
+        if unreadHolds[id] != next { unreadHolds[id] = next }
     }
 
     /// I went to another conversation or area: what was held goes where it belongs.
@@ -214,8 +215,16 @@ extension Session {
     }
 
     func loadWorkspaces() async {
-        guard let found = try? await client.workspaces(), !isStopped else { return }
-        (workspaces, joinableWorkspaces) = found
+        let revision = workspaceRevision
+        guard let found = try? await client.workspaces(), !isStopped, revision == workspaceRevision else { return }
+        if workspaces != found.joined { workspaces = found.joined }
+        if joinableWorkspaces != found.joinable { joinableWorkspaces = found.joinable }
+    }
+
+    func refreshPinned() async {
+        let revision = pinnedRevision
+        guard let found = try? await client.pinnedChannelIDs(), !isStopped, revision == pinnedRevision else { return }
+        if pinnedIDs != found { pinnedIDs = found }
     }
 
     /// Joins a public workspace and shows it.
@@ -233,6 +242,7 @@ extension Session {
             }
             guard !isStopped else { return }
             // Said here too, so that it can be shown even if the reload fails.
+            workspaceRevision += 1
             joinableWorkspaces.removeAll { $0.id == workspace.id }
             workspaces.append(workspace)
             await loadWorkspaces()
@@ -243,10 +253,11 @@ extension Session {
     }
 
     /// What the columns show besides channels and messages. Also after a reconnect.
-    func refreshExtras() {
-        Task {
-            await loadWorkspaces()
-            if let found = try? await client.pinnedChannelIDs(), !isStopped { pinnedIDs = found }
+    /// `Session.open` already fetches workspaces and favourites, so initial startup skips repeating them.
+    func refreshExtras(includeAccount: Bool = true) {
+        if includeAccount {
+            Task { await loadWorkspaces() }
+            Task { await refreshPinned() }
         }
         refetchUnreadThreads(after: .zero)
         refreshPresence()
@@ -265,7 +276,12 @@ extension Session {
 
     /// Typed but not sent, in a conversation that is not on screen.
     func hasDraft(_ id: String) -> Bool {
-        id != selectedID && drafts[id]?.text.allSatisfy(\.isWhitespace) == false
+        id != selectedID && draftIDs.contains(id)
+    }
+
+    /// Preview text of a saved draft that is not open in a composer.
+    func draftPreview(_ id: String) -> String {
+        inactiveDraftText[id] ?? ""
     }
 
     // MARK: Counts
@@ -331,6 +347,7 @@ extension Session {
         change(id, "Couldn't leave.") { try await self.client.leave(id) } then: {
             self.forgetUnread(id)
             if let channel = self.channels[id] {
+                self.pinnedRevision += 1
                 self.pinnedIDs.remove(id)
                 self.memberIDs[id] = nil
                 // A private channel is gone with the membership. It is not one to join again.
@@ -355,13 +372,18 @@ extension Session {
     func toggleFavourite(_ id: String) {
         guard busyIDs.insert(id).inserted else { return }
         let was = pinnedIDs.contains(id)
+        pinnedRevision += 1
         if was { pinnedIDs.remove(id) } else { pinnedIDs.insert(id) }
         Task {
             defer { busyIDs.remove(id) }
             do {
                 let pinned = try await client.togglePinnedChannel(id)
-                if !isStopped { pinnedIDs = pinned }
+                if !isStopped {
+                    pinnedRevision += 1
+                    if pinnedIDs != pinned { pinnedIDs = pinned }
+                }
             } catch {
+                pinnedRevision += 1
                 if was { pinnedIDs.insert(id) } else { pinnedIDs.remove(id) }
                 show(notice: "Couldn't change Favourites. \(error.userText)")
             }
