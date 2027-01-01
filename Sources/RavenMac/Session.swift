@@ -147,7 +147,7 @@ final class Session {
     @ObservationIgnored var presenceDuringLoad: [String: Bool] = [:]
     /// The "New" divider by conversation. Stays in place while the conversation is open.
     private(set) var firstUnreadIDs: [String: String] = [:]
-    private(set) var windows: [String: ChannelWindow] = [:]
+    var windows: [String: ChannelWindow] = [:]
     var outbox: [String: [PendingSend]] = [:]
     var drafts: [String: Draft] = [:] {
         didSet { syncDrafts() }
@@ -170,11 +170,11 @@ final class Session {
     private(set) var inactiveDraftText: [String: String] = [:]
 
     /// Offline for long enough to tell the user.
-    private(set) var isOffline = false
+    var isOffline = false
     /// Why the server refused the live connection.
-    private(set) var rejection: String?
+    var rejection: String?
     /// "host:port" of a live server that is not there.
-    private(set) var missingServer: String?
+    var missingServer: String?
     /// A short message about something that failed, gone after a few seconds.
     private(set) var notice: String?
     /// Where the browser can do what the notice says this app cannot.
@@ -216,16 +216,16 @@ final class Session {
     @ObservationIgnored private var loadTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var olderTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var newerTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private var connection: RealtimeConnection?
-    @ObservationIgnored private var connectionWork: Task<Void, Never>?
-    @ObservationIgnored private var eventsTask: Task<Void, Never>?
-    @ObservationIgnored private var timers: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var connection: RealtimeConnection?
+    @ObservationIgnored var connectionWork: Task<Void, Never>?
+    @ObservationIgnored var eventsTask: Task<Void, Never>?
+    @ObservationIgnored var timers: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private(set) var isStopped = false
     /// Keeps App Nap from delaying messages while the window is closed.
     @ObservationIgnored private var activity: (any NSObjectProtocol)?
 
     /// Channels with live updates, most recently opened first.
-    @ObservationIgnored private var warmIDs: [String] = []
+    @ObservationIgnored var warmIDs: [String] = []
     @ObservationIgnored private var lastCatchUp: [String: ContinuousClock.Instant] = [:]
     /// Furthest position the user has read, and the part of it the server does not know yet.
     @ObservationIgnored private var readUpTo: [String: String] = [:]
@@ -254,7 +254,7 @@ final class Session {
     /// Server messages that already belong to a local send.
     @ObservationIgnored private var claimedIDs: Set<String> = []
     /// Ids that a refetch did not explain. Asking again for each event would flood the server.
-    @ObservationIgnored private var unknownIDs: Set<String> = []
+    @ObservationIgnored var unknownIDs: Set<String> = []
 
     private static let warmLimit = 10
     static let pageLimit = 4
@@ -370,115 +370,6 @@ final class Session {
         return peerID == me.id ? "\(peer.fullName) (you)" : peer.fullName
     }
 
-    // MARK: Connection
-
-    func reconnectNow() { tellConnection { await $0.reconnectNow() } }
-
-    /// Tries again after the server refused the connection, or was not there.
-    func retryConnection() {
-        rejection = nil
-        missingServer = nil
-        noteDisconnected()
-        tellConnection {
-            // The first does nothing while it still tries, the second ends the wait between two tries.
-            await $0.start()
-            await $0.reconnectNow()
-        }
-    }
-
-    private func connect() {
-        let connection = RealtimeConnection(credentials: credentials, siteName: site.siteName)
-        self.connection = connection
-        eventsTask = Task { [weak self] in
-            for await event in connection.events { self?.handle(event) }
-        }
-        noteDisconnected()
-        tellConnection { await $0.start() }
-    }
-
-    /// Runs one after another: a subscribe must not overtake an unsubscribe.
-    private func tellConnection(_ work: @escaping (RealtimeConnection) async -> Void) {
-        guard let connection else { return }
-        connectionWork = Task { [connectionWork] in
-            await connectionWork?.value
-            await work(connection)
-        }
-    }
-
-    private func noteDisconnected() {
-        guard timers["offline"] == nil else { return }
-        later("offline", after: .seconds(2)) { self.isOffline = true }
-    }
-
-    func handle(_ event: RealtimeEvent) {
-        guard !isStopped else { return }
-        switch event {
-        case .connected:
-            // Also after the first connect: events between the first fetch and now went nowhere.
-            cancelTimer("offline")
-            isOffline = false
-            missingServer = nil
-            for id in warmIDs where !visibleIDs.contains(id) { evict(id) }
-            visibleIDs.forEach {
-                if windows[$0]?.hasNewer == true { refreshSlice($0) } else { load($0) }
-            }
-            if case .connected(true) = event {
-                failedPreviewURLs = []
-                refreshExtras(includeAccount: true)
-                refreshVisiblePolls()
-            }
-            // A report that did not get through while offline goes out now.
-            if isWindowActive, lastReport == nil { notePresence() }
-            // Channels first: a mention in a channel joined while away counts only when the channel is known.
-            Task {
-                await refreshChannels()
-                refetchUnread(after: .zero)
-            }
-            flushReads()
-        case .disconnected:
-            noteDisconnected()
-        case .unreachable(let address):
-            missingServer = address
-        case .rejected(let reason):
-            missingServer = nil
-            cancelTimer("offline")
-            isOffline = false
-            rejection = reason
-        case .messageCreated(let message):
-            receive(message)
-        case .messageEdited(let edit):
-            handleRemoteEdit(edit)
-        case .reactionsChanged(let channelID, let messageID, _):
-            windows[channelID]?.apply(event)
-            // The server has no event for the reaction notification this may have made.
-            if windows[channelID]?.items.contains(where: { $0.message.id == messageID && $0.message.authorID == me.id }) == true {
-                refreshNotifications()
-            }
-        case .messageDeleted(let channelID, let messageID):
-            handleRemoteDelete(channelID: channelID, messageID: messageID)
-        case .mentionRemoved(let messageID):
-            forgetMention(messageID)
-        case .channelActivity(let activity):
-            receive(activity)
-        case .mentioned(let channelID, let messageID):
-            refreshNotifications()
-            Task { await receiveMention(messageID, in: channelID) }
-        case .channelListChanged:
-            unknownIDs = []
-            refetchChannels(after: .milliseconds(500))
-        case .threadReply(let threadID, _, let replyCount, let lastReplyAt):
-            receiveReply(in: threadID, count: replyCount, at: lastReplyAt)
-        case .unreadThread(let threadID, let senderID):
-            receiveUnreadThread(threadID, from: senderID)
-        case .presenceChanged(let userID, let isActive):
-            setOnline(userID, isActive)
-        case .pollUpdated(let channelID, let messageID, _):
-            receivePollUpdate(channelID: channelID, messageID: messageID)
-        case .linkPreviewsUpdated(let channelID, let previews):
-            applyPreviewsUpdated(channelID: channelID, previews: previews)
-        }
-    }
-
     // MARK: Channels and unread counts
 
     func setChannels(_ list: [Channel]) {
@@ -510,7 +401,7 @@ final class Session {
         if !gone.isEmpty { threadList.items.removeAll { gone.contains($0.root.channelID) } }
     }
 
-    private func refetchChannels(after delay: Duration) {
+    func refetchChannels(after delay: Duration) {
         later("channels", after: delay) { Task { await self.refreshChannels() } }
     }
 
@@ -519,7 +410,7 @@ final class Session {
         setChannels(list)
     }
 
-    private func refetchUnread(after delay: Duration = .milliseconds(500)) {
+    func refetchUnread(after delay: Duration = .milliseconds(500)) {
         later("unread", after: delay) { Task { await self.refreshUnread() } }
     }
 
@@ -602,7 +493,7 @@ final class Session {
     /// In front of the user, who may still be scrolled up in the history.
     func isInFront(_ channelID: String) -> Bool { isWindowActive && visibleIDs.contains(channelID) }
 
-    private func receive(_ activity: ChannelActivity) {
+    func receive(_ activity: ChannelActivity) {
         let id = activity.channelID
         if activity.kind == .newMessage, let at = activity.at { catchUp(id, to: at) }
         guard !activity.isThread else { return }
@@ -669,7 +560,7 @@ final class Session {
         }
     }
 
-    private func receiveMention(_ messageID: String, in channelID: String) async {
+    func receiveMention(_ messageID: String, in channelID: String) async {
         if channels[channelID] == nil { await refreshChannels() }
         // A DM already notifies and counts by itself.
         guard !isStopped, channels[channelID]?.isDirectMessage != true else { return }
@@ -851,7 +742,7 @@ final class Session {
         (windows[channelID]?.items ?? []) + (outbox[channelID] ?? []).map(\.item)
     }
 
-    private func evict(_ id: String) {
+    func evict(_ id: String) {
         markChannelPollsStale(id)
         warmIDs.removeAll { $0 == id }
         windows[id] = nil
@@ -896,7 +787,7 @@ final class Session {
 
     /// Refreshes edits, reactions and deletions inside a kept historical slice after reconnect.
     /// All of it or nothing: a part would cut the slice short under the reader.
-    private func refreshSlice(_ id: String) {
+    func refreshSlice(_ id: String) {
         guard let window = windows[id], window.isLoaded, window.hasNewer,
               let oldest = window.items.first?.message.id,
               let newestPosition = window.items.last?.message.position
@@ -1049,7 +940,7 @@ final class Session {
         }
     }
 
-    private func receive(_ message: Message) {
+    func receive(_ message: Message) {
         let id = message.channelID
         noteAuthors([message])
         if message.authorID == me.id, sendingIDs.contains(id) {
