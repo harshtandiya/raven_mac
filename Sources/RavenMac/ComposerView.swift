@@ -132,7 +132,12 @@ struct ComposerView: View {
     }
 
     private var mentions: Binding<[Mention]> {
-        Binding { session.drafts[channelID]?.mentions ?? [] } set: { session.drafts[channelID, default: .init()].mentions = $0 }
+        Binding {
+            session.drafts[channelID]?.mentions ?? []
+        } set: { newValue in
+            guard (session.drafts[channelID]?.mentions ?? []) != newValue else { return }
+            session.drafts[channelID, default: .init()].mentions = newValue
+        }
     }
 
     private var placeholder: String {

@@ -67,7 +67,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func setBadge(_ count: Int) {
-        NSApplication.shared.dockTile.badgeLabel = count > 0 ? String(count) : nil
+        let label = count > 0 ? String(count) : nil
+        if NSApplication.shared.dockTile.badgeLabel != label {
+            NSApplication.shared.dockTile.badgeLabel = label
+        }
     }
 
     // The session has already decided that this one should show, even with the app in front.

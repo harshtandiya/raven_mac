@@ -102,17 +102,45 @@ struct AvatarStack: View {
 }
 
 enum AvatarCache {
-    private static var images: [String: CGImage] = [:]
+    private final class Entry {
+        let image: CGImage
+        init(_ image: CGImage) { self.image = image }
+    }
 
-    static func clear() { images = [:] }
+    private static let cache: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 500
+        return cache
+    }()
+    private static var running: [String: Task<CGImage?, Never>] = [:]
+    private static var generation = 0
 
-    static func cached(_ path: String) -> CGImage? { images[path] }
+    static func clear() {
+        generation += 1
+        cache.removeAllObjects()
+        running.values.forEach { $0.cancel() }
+        running = [:]
+    }
 
-    static func image(at path: String, load: (String) async throws -> Data) async -> CGImage? {
-        if let image = images[path] { return image }
-        guard let data = try? await load(path), let image = await thumbnail(data), !Task.isCancelled else { return nil }
-        images[path] = image
-        return image
+    static func cached(_ path: String) -> CGImage? {
+        cache.object(forKey: path as NSString)?.image
+    }
+
+    /// Rows that ask for the same picture share one download, and a row going away does not cancel it.
+    static func image(at path: String, load: @escaping (String) async throws -> Data) async -> CGImage? {
+        if let image = cached(path) { return image }
+        if let task = running[path] { return await task.value }
+        let started = generation
+        let task = Task { () -> CGImage? in
+            defer { if generation == started { running[path] = nil } }
+            guard let data = try? await load(path), !Task.isCancelled, generation == started,
+                  let image = await thumbnail(data), !Task.isCancelled, generation == started
+            else { return nil }
+            cache.setObject(Entry(image), forKey: path as NSString)
+            return image
+        }
+        running[path] = task
+        return await task.value
     }
 
     @concurrent private nonisolated static func thumbnail(_ data: Data) async -> CGImage? {
@@ -120,6 +148,7 @@ enum AvatarCache {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: 96,
         ] as CFDictionary)
     }

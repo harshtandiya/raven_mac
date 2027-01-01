@@ -29,7 +29,8 @@ final class Session {
     }
     var channels: [String: Channel] = [:] {
         didSet {
-            channelNames = channels.mapValues { title(of: $0) }
+            let names = channels.mapValues { title(of: $0) }
+            if names != channelNames { channelNames = names }
             cachedMentionIndex = nil
             updateBadge()
         }
@@ -41,13 +42,24 @@ final class Session {
     var mentions: [String: Set<String>] = [:] { didSet { updateBadge(); holdUnread() } }
 
     /// The conversation in column 3. Nil when column 3 is empty or shows a thread on its own.
-    private(set) var selectedID: String? { didSet { if oldValue != selectedID { releaseUnread() } } }
+    private(set) var selectedID: String? {
+        didSet {
+            if oldValue != selectedID {
+                releaseUnread()
+                syncInactiveDraftText()
+            }
+        }
+    }
     /// The places column 2 keeps for the open channel and for those stepped past.
     var unreadHolds: [String: SidebarHold] = [:]
     /// The row the open channel had when it was opened.
     var openPlace: SidebarPlace?
     /// A thread: beside `selectedID`, or in column 3 when that is nil.
-    private(set) var thread: OpenThread?
+    private(set) var thread: OpenThread? {
+        didSet {
+            if oldValue?.id != thread?.id { syncInactiveDraftText() }
+        }
+    }
     /// A click opened it, so its card may come in with motion.
     @ObservationIgnored var isThreadOpenedByMouse = false
 
@@ -97,7 +109,13 @@ final class Session {
     private(set) var firstUnreadIDs: [String: String] = [:]
     private(set) var windows: [String: ChannelWindow] = [:]
     private(set) var outbox: [String: [PendingSend]] = [:]
-    var drafts: [String: Draft] = [:]
+    var drafts: [String: Draft] = [:] {
+        didSet { syncDrafts() }
+    }
+    /// Channels and threads with non-whitespace drafts, so sidebar rows only re-evaluate when emptiness flips.
+    private(set) var draftIDs: Set<String> = []
+    /// Draft text for conversations not open in a composer, so typing in the active one never rebuilds other DM rows.
+    private(set) var inactiveDraftText: [String: String] = [:]
 
     /// Offline for long enough to tell the user.
     private(set) var isOffline = false
@@ -163,6 +181,10 @@ final class Session {
     @ObservationIgnored private var unsentMentionReads: Set<String> = []
     @ObservationIgnored private var isSendingMentionReads = false
     @ObservationIgnored private var visibleWhileInactive: [String: Message] = [:]
+    /// Goes up with every local change of `pinnedIDs`, so a refresh fetched before the change is thrown away.
+    @ObservationIgnored var pinnedRevision = 0
+    /// Goes up with every local workspace join, so a list fetched before the join is thrown away.
+    @ObservationIgnored var workspaceRevision = 0
     /// Goes up with every local change of `unread`, so a count fetched before the change is thrown away.
     @ObservationIgnored private(set) var unreadRevision = 0
     @ObservationIgnored private var dividerCanMove: Set<String> = []
@@ -183,13 +205,17 @@ final class Session {
     init(
         credentials: Credentials, site: SiteInfo, me: User, users: [User], channels: [Channel],
         unread: [String: Int], mentions: [String: [String: String]] = [:], notifier: Notifier, client: RavenClient? = nil,
-        profile: Profile? = nil
+        profile: Profile? = nil, pinnedIDs: Set<String> = [], workspaces: [Workspace] = [],
+        joinableWorkspaces: [Workspace] = []
     ) {
         self.credentials = credentials
         self.site = site
         self.me = me
         self.users = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         self.unread = unread
+        self.pinnedIDs = pinnedIDs
+        self.workspaces = workspaces
+        self.joinableWorkspaces = joinableWorkspaces
         self.notifier = notifier
         self.client = client ?? RavenClient(credentials: credentials)
         account = AccountStore(
@@ -199,19 +225,26 @@ final class Session {
         addMentions(mentions)
     }
 
-    static func open(_ credentials: Credentials, notifier: Notifier) async throws -> Session {
-        let client = RavenClient(credentials: credentials)
-        async let site = RavenClient.siteInfo(for: credentials.siteURL)
-        async let me = client.currentUserAndProfile()
+    static func open(_ credentials: Credentials, notifier: Notifier, client: RavenClient? = nil) async throws -> Session {
+        let client = client ?? RavenClient(credentials: credentials)
+        async let site = client.siteInfo()
+        async let me = client.currentUserState()
         async let users = client.users()
         async let channels = client.channels()
         async let unread = client.unreadCounts()
         // Older Raven versions do not have it.
         async let mentions = try? client.unreadMentions()
+        // A failure to load workspaces must not fail the login.
+        async let workspaces = try? client.workspaces()
         // The site comes first: its error says more than the failed calls that follow from it.
-        return try await Session(
-            credentials: credentials, site: site, me: me.0, users: users, channels: channels,
-            unread: unread, mentions: mentions ?? [:], notifier: notifier, profile: me.1
+        let (siteInfo, account, userList, channelList, unreadCounts, mentionMap, spaceList) = try await (
+            site, me, users, channels, unread, mentions, workspaces
+        )
+        return Session(
+            credentials: credentials, site: siteInfo, me: account.user, users: userList, channels: channelList,
+            unread: unreadCounts, mentions: mentionMap ?? [:], notifier: notifier, client: client,
+            profile: account.profile, pinnedIDs: account.pinnedIDs,
+            workspaces: spaceList?.joined ?? [], joinableWorkspaces: spaceList?.joinable ?? []
         )
     }
 
@@ -220,7 +253,7 @@ final class Session {
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Receiving messages")
         connect()
         restoreSelection()
-        refreshExtras()
+        refreshExtras(includeAccount: false)
     }
 
     /// Ends the login for good.
@@ -322,7 +355,7 @@ final class Session {
             missingServer = nil
             for id in warmIDs where !visibleIDs.contains(id) { evict(id) }
             visibleIDs.forEach { load($0) }
-            if case .connected(true) = event { refreshExtras() }
+            if case .connected(true) = event { refreshExtras(includeAccount: true) }
             // A report that did not get through while offline goes out now.
             if isWindowActive, lastReport == nil { notePresence() }
             // Channels first: a mention in a channel joined while away counts only when the channel is known.
@@ -887,6 +920,23 @@ final class Session {
                 unreadRevision += 1
             }
         }
+    }
+
+    private func syncDrafts() {
+        let nextIDs = Set(drafts.compactMap { id, draft in
+            draft.text.allSatisfy(\.isWhitespace) ? nil : id
+        })
+        if nextIDs != draftIDs { draftIDs = nextIDs }
+        syncInactiveDraftText()
+    }
+
+    private func syncInactiveDraftText() {
+        let nextText = drafts.reduce(into: [String: String]()) { result, entry in
+            let (id, draft) = entry
+            guard id != selectedID, id != thread?.id, !draft.text.allSatisfy(\.isWhitespace) else { return }
+            result[id] = draft.text
+        }
+        if nextText != inactiveDraftText { inactiveDraftText = nextText }
     }
 
     // MARK: Sending

@@ -149,6 +149,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     var isMeasuringForChecks: Bool { idleTask != nil }
     let menuStandInForChecks = NSMenu()
     func jumpToNewestForChecks() { jumpToNewest() }
+    func measureForChecks(_ row: TranscriptRow, width: CGFloat, fresh: Bool) -> CGFloat { measureHeight(row, width: width, with: fresh ? NSHostingController(rootView: RowRoot(row: nil, model: model, report: nil)) : sizer) }
     #endif
 
     func stop() {
@@ -415,13 +416,17 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         var changed = IndexSet()
         for index in stale {
             let row = rows[index]
-            sizer.rootView = RowRoot(row: row, model: model, report: nil)
-            let height = max(1, sizer.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up))
+            let height = measureHeight(row, width: width, with: sizer)
             if heights[row.id]?.value != height { changed.insert(index) }
             heights[row.id] = Height(value: height, isExact: true)
             if let deadline, deadline <= .now { break }
         }
         noteHeights(changed)
+    }
+
+    private func measureHeight(_ row: TranscriptRow, width: CGFloat, with host: NSHostingController<RowRoot>) -> CGFloat {
+        host.rootView = RowRoot(row: row, model: model, report: nil)
+        return max(1, host.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up))
     }
 
     /// The table asks for heights lazily and guesses until then, which would move rows behind our back.
@@ -762,13 +767,18 @@ private struct RowRoot: View {
 
     var body: some View {
         if let row {
-            RowView(row: row, model: model)
+            let content = RowView(row: row, model: model)
                 .frame(maxWidth: .infinity)
                 .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { report?(row.id, $0) }
-                .frame(maxHeight: report == nil ? nil : .infinity, alignment: .top)
-                // A reused cell must not keep the state of the message it showed before.
-                .id(row.id)
+            if let report {
+                content
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { report(row.id, $0) }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    // A reused cell must not keep the state of the message it showed before.
+                    .id(row.id)
+            } else {
+                content
+            }
         }
     }
 }
