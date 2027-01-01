@@ -62,6 +62,14 @@ struct SiteHTTP: Sendable {
         return try await send(URLRequest(url: url), withSecret: Self.wantsSecret(url))
     }
 
+    /// Same rules as `data(at:)`, but the body goes to disk, so a large file never sits in memory.
+    func download(at path: String, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
+        guard let url = fileURL(path) else { throw RavenError.badResponse }
+        return try await authorized(URLRequest(url: url), withSecret: Self.wantsSecret(url)) { request in
+            try await performDownload(request, progress: progress)
+        }
+    }
+
     /// Adds the secret only for this site's own origin, over TLS or on this Mac. A browser login passes the token
     /// to send as `bearer`; without one, its request goes out bare.
     func authorize(_ request: inout URLRequest, bearer: String? = nil) {
@@ -119,20 +127,28 @@ struct SiteHTTP: Sendable {
         _ request: URLRequest, withSecret: Bool = true, uploadFile: URL? = nil,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> Data {
+        try await authorized(request, withSecret: withSecret) { request in
+            try await perform(request, uploadFile: uploadFile, progress: progress)
+        }
+    }
+
+    private func authorized<T>(
+        _ request: URLRequest, withSecret: Bool, _ run: (URLRequest) async throws -> T
+    ) async throws -> T {
         var request = request
         guard withSecret, let oauth = credentials?.oauth, mayCarrySecret(request.url) else {
             if withSecret { authorize(&request) }
-            return try await perform(request, uploadFile: uploadFile, progress: progress)
+            return try await run(request)
         }
         let token = try await oauth.accessToken(replacing: nil, over: session)
         authorize(&request, bearer: token)
         do {
-            return try await perform(request, uploadFile: uploadFile, progress: progress)
+            return try await run(request)
         } catch RavenError.notAuthorized {
             let newer = try await oauth.accessToken(replacing: token, over: session)
             guard newer != token else { throw RavenError.notAuthorized }
             authorize(&request, bearer: newer)
-            return try await perform(request, uploadFile: uploadFile, progress: progress)
+            return try await run(request)
         }
     }
 
@@ -142,7 +158,7 @@ struct SiteHTTP: Sendable {
         let (data, response): (Data, URLResponse)
         do {
             if let uploadFile {
-                let delegate = UploadTaskDelegate(progress: progress)
+                let delegate = TransferDelegate(progress: progress)
                 (data, response) = try await session.upload(for: request, fromFile: uploadFile, delegate: delegate)
             } else {
                 (data, response) = try await session.data(for: request)
@@ -150,13 +166,40 @@ struct SiteHTTP: Sendable {
         } catch {
             throw Self.readable(error)
         }
+        try check(response, of: request) { data }
+        return data
+    }
+
+    /// A temporary file with the whole body. The caller moves it away or removes it.
+    private func performDownload(_ request: URLRequest, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
+        let (file, response): (URL, URLResponse)
+        do {
+            (file, response) = try await session.download(for: request, delegate: TransferDelegate(progress: progress))
+        } catch {
+            throw Self.readable(error)
+        }
+        do {
+            // An error page is short. A few KB hold what Frappe has to say.
+            try check(response, of: request) {
+                let handle = try? FileHandle(forReadingFrom: file)
+                defer { try? handle?.close() }
+                return (try? handle?.read(upToCount: 64 * 1024)) ?? Data()
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: file)
+            throw error
+        }
+        return file
+    }
+
+    private func check(_ response: URLResponse, of request: URLRequest, body: () -> Data) throws {
         guard let status = (response as? HTTPURLResponse)?.statusCode else { throw RavenError.badResponse }
         switch status {
-        case 200..<300: return data
+        case 200..<300: return
         case 401 where request.value(forHTTPHeaderField: "Authorization") != nil: throw RavenError.notAuthorized
         default:
             let sent = request.value(forHTTPHeaderField: "Authorization")
-            throw RavenError.server(status: status, message: redacted(WireError.text(in: data, status: status), sent: sent))
+            throw RavenError.server(status: status, message: redacted(WireError.text(in: body(), status: status), sent: sent))
         }
     }
 
@@ -202,11 +245,18 @@ struct SiteHTTP: Sendable {
     }
 }
 
-/// Keeps redirect safety on upload tasks and reports body upload progress.
-final class UploadTaskDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+/// Keeps redirect safety on upload and download tasks and reports how far they are.
+final class TransferDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let progress: (@Sendable (Double) -> Void)?
+    /// Watches a download, which reports no body bytes to a task delegate. Set once, before the task runs.
+    private var watch: NSKeyValueObservation?
 
     init(progress: (@Sendable (Double) -> Void)?) { self.progress = progress }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        guard let progress, task is URLSessionDownloadTask else { return }
+        watch = task.progress.observe(\.fractionCompleted) { value, _ in progress(min(1, max(0, value.fractionCompleted))) }
+    }
 
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
