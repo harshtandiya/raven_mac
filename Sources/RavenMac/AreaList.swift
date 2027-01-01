@@ -12,32 +12,37 @@ struct AreaList: View {
 
     var body: some View {
         let workspaces = session.workspaceList
-        List(selection: selection) {
-            row(.search, "Search", "magnifyingglass")
-            row(.directMessages, "DMs", "bubble.left.and.bubble.right", count: session.directMessageCount)
-            row(.threads, "Threads", "text.bubble", count: session.unreadThreadCount)
-            row(.notifications, "Notifications", "bell", count: session.unreadNotificationCount)
-            row(.saved, "Saved", "bookmark")
-            // No header: "Workspaces" is wider than the rail. The gap sets them apart.
-            if !workspaces.isEmpty || !session.joinableWorkspaces.isEmpty {
-                Section {
-                    ForEach(workspaces) { workspace in
-                        AreaRow(title: workspace.name, count: session.mentionCount(in: workspace.id)) {
-                            WorkspaceTile(workspace: workspace, size: 24, load: session.client.data(at:))
+        // Not insets over the list: rows that scroll would show through the window buttons and me.
+        VStack(spacing: 0) {
+            List(selection: selection) {
+                row(.search, "Search", "magnifyingglass")
+                row(.directMessages, "DMs", "bubble.left.and.bubble.right", count: session.directMessageCount)
+                row(.threads, "Threads", "text.bubble", count: session.unreadThreadCount)
+                row(.notifications, "Notifications", "bell", count: session.unreadNotificationCount)
+                row(.saved, "Saved", "bookmark")
+                // No header: "Workspaces" is wider than the rail. The gap sets them apart.
+                if !workspaces.isEmpty || !session.joinableWorkspaces.isEmpty {
+                    Section {
+                        ForEach(workspaces) { workspace in
+                            AreaRow(title: workspace.name, count: session.mentionCount(in: workspace.id)) {
+                                WorkspaceTile(workspace: workspace, size: 24, load: session.client.data(at:))
+                            }
+                            .tag(Area.workspace(workspace.id))
+                            .help(workspace.name)
                         }
-                        .tag(Area.workspace(workspace.id))
-                        .help(workspace.name)
+                        if !session.joinableWorkspaces.isEmpty { more }
                     }
-                    if !session.joinableWorkspaces.isEmpty { more }
                 }
             }
+            .listStyle(.sidebar)
+            // A scroller that is always shown would take a fifth of the rail.
+            .scrollIndicators(.never)
+            .background(ClickHandsOnFocus())
+            .background(NeverFolds())
+            // A list that touches the title bar reaches under it.
+            .padding(.top, 1)
+            me
         }
-        .listStyle(.sidebar)
-        // A scroller that is always shown would take a fifth of the rail.
-        .scrollIndicators(.never)
-        .background(ClickHandsOnFocus())
-        .background(NeverFolds())
-        .safeAreaInset(edge: .bottom, spacing: 0) { me }
     }
 
     /// The selected area has the filled symbol, where there is one.

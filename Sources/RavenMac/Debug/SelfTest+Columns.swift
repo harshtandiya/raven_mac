@@ -196,6 +196,14 @@ extension SelfTest {
 
         checkRailBadge(window, rows, row: 1)
 
+        // The list ends under the window buttons and above my avatar, so no row scrolls behind them.
+        if let scroll = rows.enclosingScrollView {
+            let frame = scroll.convert(scroll.bounds, to: nil)
+            let clear = window.frame.height - frame.maxY
+            print("      columns: the rail's list starts \(clear) points from the top and ends \(frame.minY) from the bottom")
+            check("columns: rows scroll neither under the window buttons nor under me", clear >= 33 && frame.minY >= 49)
+        }
+
         // After the app has been used for a while: an update of the split view must not bring folding back.
         session.closeThread()
         window.setContentSize(NSSize(width: 1400, height: 600))
