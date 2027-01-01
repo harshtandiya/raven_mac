@@ -75,6 +75,121 @@ extension SelfTest {
         await checkChannelState()
         await checkJumps()
         await checkStopping()
+        await checkRedraws()
+    }
+
+    /// Counts how often observation callbacks fire when nothing visible changed.
+    private static func checkRedraws() async {
+        func hits(_ body: () -> Void, after mutate: () -> Void) -> Int {
+            let counter = OSAllocatedUnfairLock(initialState: 0)
+            withObservationTracking(body) { counter.withLock { $0 += 1 } }
+            mutate()
+            return counter.withLock { $0 }
+        }
+
+        // 1a) Equal channel update -> channelNames
+        let session = syntheticSession(client: FakeSite.client())
+        let general = session.channels["general"]!
+        let nameHits = hits { _ = session.channelNames } after: { session.channels["general"] = general }
+        print("      perf: equal channel update -> channelNames hits = \(nameHits)")
+        check("redraws: equal channel update does not touch channelNames", nameHits == 0)
+
+        // 1a) holdUnread equal write -> unreadHolds
+        session.select("general")
+        let holdHits = hits { _ = session.unreadHolds } after: { session.holdUnread() }
+        print("      perf: equal holdUnread() -> unreadHolds hits = \(holdHits)")
+        check("redraws: equal holdUnread does not touch unreadHolds", holdHits == 0)
+
+        // 1a) Notifier.setBadge equal write
+        let notifier = Notifier()
+        notifier.setBadge(3)
+        let badgeBefore = NSApplication.shared.dockTile.badgeLabel
+        notifier.setBadge(3)
+        let badgeSame = NSApplication.shared.dockTile.badgeLabel
+        notifier.setBadge(0)
+        print("      perf: setBadge(3)=\(badgeBefore ?? "nil") repeat=\(badgeSame ?? "nil") clear=\(NSApplication.shared.dockTile.badgeLabel ?? "nil")")
+        check("redraws: setBadge updates and clears the Dock badge",
+              badgeBefore == "3" && badgeSame == "3" && NSApplication.shared.dockTile.badgeLabel == nil)
+
+        // 1b) Draft typing: ChannelRow and DirectMessageRow (both unselected with/without draft)
+        let otherChannel = session.channels["design"]!
+        let dm1 = session.channels["dm1"]!
+        let dm2 = session.channels["dm2"]!
+        session.drafts["dm2"] = .init(text: "saved draft")
+        check("redraws: unselected DM draft shows its flag and preview",
+              session.hasDraft("dm2") && session.draftPreview("dm2") == "saved draft")
+        session.select("dm1")
+        func draftHits(_ mutate: () -> Void) -> (ch: Int, dm: Int, dmWithDraft: Int) {
+            let ch = OSAllocatedUnfairLock(initialState: 0)
+            let dm = OSAllocatedUnfairLock(initialState: 0)
+            let dm2c = OSAllocatedUnfairLock(initialState: 0)
+            withObservationTracking { _ = ChannelRow(session: session, channel: otherChannel).body } onChange: { ch.withLock { $0 += 1 } }
+            withObservationTracking { _ = DirectMessageRow(session: session, channel: dm1).body } onChange: { dm.withLock { $0 += 1 } }
+            withObservationTracking { _ = DirectMessageRow(session: session, channel: dm2).body } onChange: { dm2c.withLock { $0 += 1 } }
+            mutate()
+            return (ch.withLock { $0 }, dm.withLock { $0 }, dm2c.withLock { $0 })
+        }
+        let first = draftHits { session.drafts["dm1"] = .init(text: "a") }
+        let second = draftHits { session.drafts["dm1"]?.text = "ab" }
+        let third = draftHits { session.drafts["dm1"]?.text = "abc" }
+        let last = draftHits { session.drafts["dm1"]?.text = "" }
+        let reply = draftHits { session.drafts["dm1", default: .init()].replyTo = message(1) }
+        print("      perf: draft first=\(first) second=\(second) third=\(third) last=\(last) reply=\(reply)")
+        check("redraws: first and last letter touch row draft dependencies", first.ch == 1 && last.ch == 1)
+        check("redraws: second and third letter do not touch row dependencies",
+              second == (0, 0, 0) && third == (0, 0, 0))
+        check("redraws: setting reply without text does not touch row dependencies", reply == (0, 0, 0))
+
+        // Draft icon/preview through typing, switching, clearing, sending and whitespace.
+        session.drafts["dm1"] = .init(text: "hello")
+        check("redraws: active DM hides its own draft flag", !session.hasDraft("dm1"))
+        session.select("general")
+        check("redraws: switching away reveals the draft flag and preview",
+              session.hasDraft("dm1") && session.draftPreview("dm1") == "hello")
+        session.drafts["dm1"] = .init(text: "   ")
+        check("redraws: whitespace-only draft clears the flag", !session.hasDraft("dm1") && session.draftPreview("dm1").isEmpty)
+        session.drafts["dm1"] = .init(text: "hi")
+        var sentWindow = ChannelWindow()
+        _ = sentWindow.beginLoad()
+        sentWindow.finishLoad([], hasOlder: false)
+        session.setForChecks(window: sentWindow, in: "dm1")
+        session.send(in: "dm1")
+        check("redraws: sending clears the draft flag and preview", !session.hasDraft("dm1") && session.draftPreview("dm1").isEmpty)
+        session.drafts["design"] = .init(text: "keep")
+        session.drafts = [:]
+        check("redraws: clearing all drafts clears flags and previews",
+              session.draftIDs.isEmpty && session.inactiveDraftText.isEmpty)
+
+        // 1c) Presence: MessageRow.body vs AuthorAvatar.body, setOnline equal & refreshPresence equal
+        let model = TranscriptModel()
+        model.users = session.users
+        model.onlineIDs = ["u1"]
+        let row = MessageRow(rowID: "r1", item: TranscriptItem(message: message(1, by: "u1"), id: "m1"), date: .now, isFirst: true, model: model)
+        let avatar = AuthorAvatar(author: session.users["u1"], name: "Bob", authorID: "u1", model: model)
+        let rowHits = hits { _ = row.body } after: { model.onlineIDs = ["u1", "u2"] }
+        let avatarHits = hits { _ = avatar.body } after: { model.onlineIDs = ["u1"] }
+        print("      perf: presence change -> MessageRow.body hits = \(rowHits), AuthorAvatar.body hits = \(avatarHits)")
+        check("redraws: presence change does not rebuild MessageRow", rowHits == 0 && avatarHits == 1)
+
+        session.onlineIDs = ["u1"]
+        let setOnlineHits = hits { _ = session.onlineIDs } after: {
+            session.setOnline("u1", true)
+            session.setOnline("u9", false)
+        }
+        print("      perf: equal setOnline -> session.onlineIDs hits = \(setOnlineHits)")
+        check("redraws: equal setOnline does not touch onlineIDs", setOnlineHits == 0)
+
+        FakeSite.answer("get_active_users", #"["u1"]"#)
+        let refreshCounter = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking { _ = session.onlineIDs } onChange: { refreshCounter.withLock { $0 += 1 } }
+        session.refreshPresence()
+        await wait("redraws: presence refresh answered") { FakeSite.count("get_active_users") == 1 }
+        try? await Task.sleep(for: .milliseconds(50))
+        let refreshHits = refreshCounter.withLock { $0 }
+        print("      perf: equal refreshPresence -> session.onlineIDs hits = \(refreshHits)")
+        check("redraws: equal refreshPresence does not touch onlineIDs", refreshHits == 0)
+
+        session.stop()
     }
 
     private static func checkPresenceTiming() async {

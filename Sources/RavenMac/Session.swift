@@ -26,7 +26,8 @@ final class Session {
     var users: [String: User]
     var channels: [String: Channel] = [:] {
         didSet {
-            channelNames = channels.mapValues { title(of: $0) }
+            let names = channels.mapValues { title(of: $0) }
+            if names != channelNames { channelNames = names }
             updateBadge()
         }
     }
@@ -36,13 +37,24 @@ final class Session {
     var mentions: [String: Set<String>] = [:] { didSet { updateBadge(); holdUnread() } }
 
     /// The conversation in column 3. Nil when column 3 is empty or shows a thread on its own.
-    private(set) var selectedID: String? { didSet { if oldValue != selectedID { releaseUnread() } } }
+    private(set) var selectedID: String? {
+        didSet {
+            if oldValue != selectedID {
+                releaseUnread()
+                syncInactiveDraftText()
+            }
+        }
+    }
     /// The places column 2 keeps for the open channel and for those stepped past.
     var unreadHolds: [String: SidebarHold] = [:]
     /// The row the open channel had when it was opened.
     var openPlace: SidebarPlace?
     /// A thread: beside `selectedID`, or in column 3 when that is nil.
-    private(set) var thread: OpenThread?
+    private(set) var thread: OpenThread? {
+        didSet {
+            if oldValue?.id != thread?.id { syncInactiveDraftText() }
+        }
+    }
     /// A click opened it, so its card may come in with motion.
     @ObservationIgnored var isThreadOpenedByMouse = false
 
@@ -92,7 +104,13 @@ final class Session {
     private(set) var firstUnreadIDs: [String: String] = [:]
     private(set) var windows: [String: ChannelWindow] = [:]
     private(set) var outbox: [String: [PendingSend]] = [:]
-    var drafts: [String: Draft] = [:]
+    var drafts: [String: Draft] = [:] {
+        didSet { syncDrafts() }
+    }
+    /// Channels and threads with non-whitespace drafts, so sidebar rows only re-evaluate when emptiness flips.
+    private(set) var draftIDs: Set<String> = []
+    /// Draft text for conversations not open in a composer, so typing in the active one never rebuilds other DM rows.
+    private(set) var inactiveDraftText: [String: String] = [:]
 
     /// Offline for long enough to tell the user.
     private(set) var isOffline = false
@@ -882,6 +900,23 @@ final class Session {
                 unreadRevision += 1
             }
         }
+    }
+
+    private func syncDrafts() {
+        let nextIDs = Set(drafts.compactMap { id, draft in
+            draft.text.allSatisfy(\.isWhitespace) ? nil : id
+        })
+        if nextIDs != draftIDs { draftIDs = nextIDs }
+        syncInactiveDraftText()
+    }
+
+    private func syncInactiveDraftText() {
+        let nextText = drafts.reduce(into: [String: String]()) { result, entry in
+            let (id, draft) = entry
+            guard id != selectedID, id != thread?.id, !draft.text.allSatisfy(\.isWhitespace) else { return }
+            result[id] = draft.text
+        }
+        if nextText != inactiveDraftText { inactiveDraftText = nextText }
     }
 
     // MARK: Sending

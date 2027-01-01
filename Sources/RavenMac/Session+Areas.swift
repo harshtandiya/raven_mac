@@ -83,7 +83,8 @@ extension Session {
         let now: SidebarHold = mentions[id]?.isEmpty == false ? .mentioned
             : ChatLogic.isUnread(channel, unread: unread, mentions: mentions) ? .unread : .outside
         // Inside Unread a first mention still moves it up.
-        unreadHolds[id] = unreadHolds[id].map { $0 == .outside ? $0 : max($0, now) } ?? now
+        let next = unreadHolds[id].map { $0 == .outside ? $0 : max($0, now) } ?? now
+        if unreadHolds[id] != next { unreadHolds[id] = next }
     }
 
     /// I went to another conversation or area: what was held goes where it belongs.
@@ -255,7 +256,12 @@ extension Session {
 
     /// Typed but not sent, in a conversation that is not on screen.
     func hasDraft(_ id: String) -> Bool {
-        id != selectedID && drafts[id]?.text.allSatisfy(\.isWhitespace) == false
+        id != selectedID && draftIDs.contains(id)
+    }
+
+    /// Preview text of a saved draft that is not open in a composer.
+    func draftPreview(_ id: String) -> String {
+        inactiveDraftText[id] ?? ""
     }
 
     // MARK: Counts
