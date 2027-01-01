@@ -16,12 +16,33 @@ struct SettingsView: View {
                 }
             }
         }
+        .background(WindowReader { model.settingsWindow = $0 })
         // When the window opens or comes back: the web may have changed something meanwhile.
         .task(id: model.session.map(ObjectIdentifier.init)) { await model.session?.account.load() }
         .onChange(of: appearsActive) {
             if appearsActive { Task { await model.session?.account.load() } }
         }
     }
+}
+
+/// Says which window this is.
+private struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow) -> Void
+
+    final class Probe: NSView {
+        var found: (NSWindow) -> Void = { _ in }
+        override func viewDidMoveToWindow() {
+            if let window { found(window) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe {
+        let view = Probe()
+        view.found = found
+        return view
+    }
+
+    func updateNSView(_ view: Probe, context: Context) {}
 }
 
 /// The content of one tab.

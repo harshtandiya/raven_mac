@@ -14,18 +14,12 @@ extension SelfTest {
         check("login: the app takes the redirect address",
               types?.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] } == [OAuth.scheme])
 
-        if let request = OAuth.Request(siteURL: site, clientID: "c") {
-            let browser = BrowserLogin(request)
-            let wait = Task { try await browser.callback(opening: false) }
-            try? await Task.sleep(for: .milliseconds(20))
-            browser.finish(.success(url))
-            browser.finish(.success(nil))
-            check("login: a wait for the browser ends once", (try? await wait.value) == url)
-        }
+        checkOtherCopies()
+        await checkWaiting(site)
 
         let model = AppModel()
         model.openURL(url)
-        check("login: a callback nobody waits for is ignored", model.browserStep == .idle && model.session == nil)
+        check("login: a callback nobody waits for changes nothing", model.browserStep == .idle && model.session == nil)
         model.logInInBrowser(site, socketURL: nil)
         await wait("login: a site that cannot be reached is said in the form") {
             model.browserStep == .failed("Can't reach the site. Check the address and your connection.")
@@ -35,6 +29,7 @@ extension SelfTest {
         model.cancelBrowserLogin()
         try? await Task.sleep(for: .milliseconds(300))
         check("login: Cancel leaves a clean form", model.browserStep == .idle)
+        await checkSettingsCloses()
 
         let browserLogin = Credentials(tokens: OAuthTokens(
             siteURL: site, clientID: "c", accessToken: "a", refreshToken: "r", expiresAt: .now + 3600))
@@ -52,6 +47,99 @@ extension SelfTest {
         check("login: after a browser login the form is the browser's", await fields(.idle, previous: browserLogin) == 1)
     }
 
+    private static func checkOtherCopies() {
+        let callback = URL(string: "raven.thecommit.company://oauth?code=c&state=s")!
+        let mine = URL(filePath: "/Applications/Raven.app"), other = URL(filePath: "/tmp/build-dev/Raven Dev.app")
+        let stranger = URL(filePath: "/Applications/Other.app"), old = URL(filePath: "/tmp/old/Raven.app")
+        let running = [
+            OtherCopies.Running(bundleID: "local.raven-mac", bundleURL: mine, processID: 1),
+            OtherCopies.Running(bundleID: "local.raven-mac" + ".dev", bundleURL: other, processID: 2),
+            OtherCopies.Running(bundleID: "com.example.other", bundleURL: stranger, processID: 3),
+            OtherCopies.Running(bundleID: "local.raven-macros", bundleURL: stranger, processID: 4),
+            // Runs, and does not take the scheme.
+            OtherCopies.Running(bundleID: "local.raven-mac", bundleURL: old, processID: 5),
+        ]
+        func to(_ url: URL, passedOn: URL? = nil) -> [URL] {
+            OtherCopies.recipients(of: url, passedOn: passedOn, claiming: [mine, other, stranger], running: running, me: 1)
+        }
+        check("login: a callback for another copy goes to the other running one of ours only", to(callback) == [other])
+        check("login: one that comes back is dropped", to(callback, passedOn: callback).isEmpty)
+        check("login: a foreign address is never passed on",
+              to(URL(string: "https://oauth?code=c&state=s")!).isEmpty && to(URL(string: "other.app://oauth")!).isEmpty)
+
+        let model = AppModel()
+        var handed: [URL] = []
+        model.findCopies = { to($0, passedOn: $1) }
+        model.handOver = { url, _ in handed.append(url) }
+        model.openURL(callback)
+        model.openURL(callback)
+        check("login: it is passed on once and not twice", handed == [callback])
+    }
+
+    /// The wait for the browser, without a site: the request is made here.
+    private static func checkWaiting(_ site: URL) async {
+        guard let request = OAuth.Request(siteURL: site, clientID: "c") else { return check("login: a request", false) }
+        let model = AppModel()
+        var opened: [URL] = []
+        var handed = 0
+        model.openInBrowser = { url in
+            opened.append(url)
+            return true
+        }
+        model.findCopies = { _, _ in [URL(filePath: "/tmp/Raven.app")] }
+        model.handOver = { _, _ in handed += 1 }
+        model.awaitCallback(of: request, socketURL: nil)
+        model.openLoginPage()
+        check("login: opening the page again opens the same request", opened == [request.url, request.url] && model.browserStep == .waiting)
+        let state = URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value
+        model.openURL(URL(string: "raven.thecommit.company://oauth?error=access_denied&state=\(state ?? "")")!)
+        await wait("login: its own callback ends the wait") { model.browserStep == .failed("You didn't allow the login in the browser.") }
+        check("login: its own callback is not passed on", handed == 0)
+        model.openLoginPage()
+        check("login: after the wait there is no page to open", opened.count == 2)
+
+        model.openInBrowser = { _ in false }
+        model.awaitCallback(of: request, socketURL: nil)
+        check("login: a browser that does not open is said in the form",
+              model.browserStep == .failed("Couldn't open the login page in your browser. Try again."))
+    }
+
+    private static func checkSettingsCloses() async {
+        func window(for model: AppModel) async -> NSWindow {
+            let window = OffscreenWindow(
+                contentRect: NSRect(x: -30000, y: -30000, width: 500, height: 400), styleMask: [.titled, .closable],
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: SettingsView(model: model))
+            window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+            window.orderFrontRegardless()
+            try? await Task.sleep(for: .milliseconds(200))
+            return window
+        }
+        let model = AppModel()
+        var mainOpened = 0
+        model.openMainWindow = { mainOpened += 1 }
+        let settings = await window(for: model)
+        guard settings.screen == nil else {
+            settings.orderOut(nil)
+            return check("settings: the window stays off screen", false)
+        }
+        check("settings: opened logged out, it stays", settings.isVisible && model.settingsWindow === settings && mainOpened == 0)
+
+        // As when the confirmation that holds the button is still there.
+        let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: .titled, backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
+        settings.beginSheet(sheet, completionHandler: nil)
+        model.logOut()
+        await wait("settings: logging out closes it, sheet and all, and brings the main window") {
+            !settings.isVisible && settings.attachedSheet == nil && mainOpened == 1
+        }
+        model.logOut()
+        try? await Task.sleep(for: .milliseconds(100))
+        check("settings: a closed window is left alone", mainOpened == 1)
+        settings.contentView = nil
+    }
+
     // MARK: Live server
 
     /// The whole browser login against the test server, with the browser's part done by hand: Alice's password goes
@@ -67,9 +155,14 @@ extension SelfTest {
         check("login live: the browser is logged in on the site", await browser.post("/api/method/login", form).status == 200)
 
         let model = AppModel()
+        var opened: URL?
+        model.openInBrowser = { url in
+            opened = url
+            return true
+        }
         model.logInInBrowser(aliceLogin.siteURL, socketURL: aliceLogin.socketURL)
         await wait("login live: the app waits for the browser") { model.browserStep == .waiting }
-        guard let authorize = model.browser?.request.url, let callback = await browser.allow(authorize) else {
+        guard let authorize = opened, let callback = await browser.allow(authorize) else {
             return check("login live: the site sends the browser back with a code", false)
         }
         var forged = URLComponents(url: callback, resolvingAgainstBaseURL: false)!
@@ -142,7 +235,7 @@ extension SelfTest {
         // And once more, to log out by hand.
         model.logInInBrowser(aliceLogin.siteURL, socketURL: aliceLogin.socketURL)
         await wait("login live: a second login waits") { model.browserStep == .waiting }
-        if let authorize = model.browser?.request.url, let callback = await browser.allow(authorize) { model.openURL(callback) }
+        if let authorize = opened, let callback = await browser.allow(authorize) { model.openURL(callback) }
         await wait("login live: a second login") { model.session != nil }
         let tokens = model.session?.credentials.oauth?.tokens
         model.logOut()

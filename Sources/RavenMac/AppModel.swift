@@ -26,11 +26,23 @@ final class AppModel {
     /// The login the site turned down, so the form can start with its addresses.
     private(set) var rejectedLogin: Credentials?
     private(set) var browserStep = BrowserStep.idle
-    /// The wait for the browser, while there is one.
-    @ObservationIgnored private(set) var browser: BrowserLogin?
+    /// The browser login that waits for its callback.
+    @ObservationIgnored private var pending: (request: OAuth.Request, socketURL: URL?)?
     @ObservationIgnored private var browserTask: Task<Void, Never>?
     /// The tokens of the current browser login. What an earlier one still does is ignored.
     @ObservationIgnored private var oauth: OAuthLogin?
+    /// The last callback handed to another copy, so that it does not go round.
+    @ObservationIgnored private var passedOn: URL?
+    /// Set by the Settings window, which logging out closes.
+    @ObservationIgnored weak var settingsWindow: NSWindow?
+
+    // What leaves the app. A test run opens no browser and no other app.
+    /// The default browser, in a normal tab. False when there is none to open.
+    @ObservationIgnored var openInBrowser: (URL) -> Bool = { isTestRun || NSWorkspace.shared.open($0) }
+    @ObservationIgnored var findCopies: (URL, URL?) -> [URL] = { isTestRun ? [] : OtherCopies.recipients(of: $0, passedOn: $1) }
+    @ObservationIgnored var handOver: (URL, URL) -> Void = { url, app in
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
 
     /// Set by the main window. Opens it again after the user closed it.
     @ObservationIgnored var openMainWindow: () -> Void = {}
@@ -93,13 +105,63 @@ final class AppModel {
         notifier.requestPermission()
     }
 
-    /// Asks the site for its login client, sends the user to the browser and logs in with what comes back.
+    /// Asks the site for its login client and sends the user to the browser. `openURL` takes it from there.
     func logInInBrowser(_ siteURL: URL, socketURL: URL?) {
         cancelBrowserLogin()
         browserStep = .checking
+        runBrowserStep {
+            let site = try await RavenClient.siteInfo(for: siteURL)
+            try Task.checkCancellation()
+            guard let clientID = site.clientID, let request = OAuth.Request(siteURL: siteURL, clientID: clientID) else {
+                self.browserStep = .unsupported
+                return
+            }
+            self.awaitCallback(of: request, socketURL: socketURL)
+        }
+    }
+
+    func awaitCallback(of request: OAuth.Request, socketURL: URL?) {
+        pending = (request, socketURL)
+        browserStep = .waiting
+        openLoginPage()
+    }
+
+    /// Also for "Open the Page Again": the same request, so the first tab still counts.
+    func openLoginPage() {
+        guard let request = pending?.request, !openInBrowser(request.url) else { return }
+        pending = nil
+        browserStep = .failed("Couldn't open the login page in your browser. Try again.")
+    }
+
+    /// Also takes away what the last try left in the form. The only way out of a wait: nobody says that a tab closed.
+    func cancelBrowserLogin() {
+        browserTask?.cancel()
+        pending = nil
+        browserStep = .idle
+    }
+
+    /// The site sends the browser to our address, and macOS brings that here. A callback this copy does not wait for
+    /// may belong to another copy.
+    func openURL(_ url: URL) {
+        guard let (request, socketURL) = pending, request.isAnswered(by: url) else {
+            for copy in findCopies(url, passedOn) {
+                passedOn = url
+                handOver(url, copy)
+            }
+            return
+        }
+        pending = nil
+        browserStep = .finishing
+        runBrowserStep { try await self.finishLogin(url, of: request, socketURL: socketURL) }
+        guard !isTestRun else { return }
+        openMainWindow()
+        NSApplication.shared.activate()
+    }
+
+    private func runBrowserStep(_ work: @escaping () async throws -> Void) {
         browserTask = Task {
             do {
-                try await browserLogin(siteURL, socketURL: socketURL)
+                try await work()
             } catch {
                 // A cancelled one says nothing: the form may already belong to the next.
                 if !Task.isCancelled { browserStep = .failed(error.userText) }
@@ -107,45 +169,10 @@ final class AppModel {
         }
     }
 
-    /// Also takes away what the last try left in the form.
-    func cancelBrowserLogin() {
-        browserTask?.cancel()
-        browser?.finish(.success(nil))
-        browser = nil
-        browserStep = .idle
-    }
-
-    /// The link in a login email opens in a normal browser tab, outside the browser session, and the site then sends
-    /// that tab to our address. Anything else that arrives here is ignored.
-    func openURL(_ url: URL) {
-        guard browserStep == .waiting, let browser, browser.request.isAnswered(by: url) else { return }
-        browser.finish(.success(url))
-        guard !isTestRun else { return }
-        openMainWindow()
-        NSApplication.shared.activate()
-    }
-
-    private func browserLogin(_ siteURL: URL, socketURL: URL?) async throws {
-        let site = try await RavenClient.siteInfo(for: siteURL)
-        try Task.checkCancellation()
-        guard let clientID = site.clientID, let request = OAuth.Request(siteURL: siteURL, clientID: clientID) else {
-            browserStep = .unsupported
-            return
-        }
-        let browser = BrowserLogin(request)
-        self.browser = browser
-        browserStep = .waiting
-        let url = try await browser.callback(opening: !isTestRun)
-        try Task.checkCancellation()
-        self.browser = nil
-        guard let url else {
-            browserStep = .idle
-            return
-        }
+    private func finishLogin(_ url: URL, of request: OAuth.Request, socketURL: URL?) async throws {
         let failure: String
         switch request.answer(in: url) {
         case .code(let code):
-            browserStep = .finishing
             let credentials = Credentials(tokens: try await request.tokens(for: code), socketURL: socketURL)
             do {
                 try Task.checkCancellation()
@@ -210,6 +237,7 @@ final class AppModel {
         AvatarCache.clear()
         TranscriptCache.clear()
         phase = .loggedOut(message: message)
+        closeSettings()
         // Gone from this Mac first, then from the site.
         Task {
             if !isTestRun {
@@ -220,6 +248,19 @@ final class AppModel {
                 }
             }
             await ended?.revoke()
+        }
+    }
+
+    /// Its settings belong to the login that ended. The main window comes forward with the form.
+    private func closeSettings() {
+        guard let window = settingsWindow else { return }
+        // Closed in any case: a hidden app's open window does not say it is visible.
+        let wasVisible = window.isVisible
+        // In a turn of its own, and the sheet first: the button may sit in a confirmation that is closing right now.
+        Task {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close()
+            if wasVisible { openMainWindow() }
         }
     }
 

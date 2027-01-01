@@ -137,7 +137,7 @@ struct RootView: View {
         case .loggedOut(let message):
             LoginView(
                 message: message, previous: model.rejectedLogin, logIn: model.logIn, step: model.browserStep,
-                continueInBrowser: model.logInInBrowser, cancel: model.cancelBrowserLogin)
+                continueInBrowser: model.logInInBrowser, openAgain: model.openLoginPage, cancel: model.cancelBrowserLogin)
         case .failed(let message, let credentials):
             ContentUnavailableView {
                 Label("Can't Connect", systemImage: "wifi.exclamationmark")

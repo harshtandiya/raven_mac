@@ -106,11 +106,13 @@ extension SelfTest {
     /// The same through a session, as column 2 and ⌥↓ see it.
     private static func checkSettingsListing() {
         let session = syntheticSession(client: FakeSite.client())
+        // One moment for all: "open" and "shown" are equally old, and a millisecond between them would order them.
+        let now = Date.now
         let rooms = crowd(15).map { channel in
             var channel = channel
             // Dated from now, as "the last 30 days" is.
             let age = channel.lastMessageAt!.contains("-01 ") || channel.id == "shown" ? 60.0 : Double(31 - Int(channel.lastMessageAt!.dropFirst(8).prefix(2))!)
-            channel.lastMessageAt = ServerTime.string(from: .now - age * 24 * 3600, in: .gmt)
+            channel.lastMessageAt = ServerTime.string(from: now - age * 24 * 3600, in: .gmt)
             return channel
         }
         session.channels = Dictionary(uniqueKeysWithValues: rooms.map { ($0.id, $0) })

@@ -7,6 +7,7 @@ struct LoginView: View {
     let logIn: (Credentials) async throws -> Void
     let step: AppModel.BrowserStep
     let continueInBrowser: (URL, URL?) -> Void
+    let openAgain: () -> Void
     /// Ends a wait for the browser, and takes away what the last try said.
     let cancel: () -> Void
 
@@ -26,12 +27,13 @@ struct LoginView: View {
     init(
         message: String?, previous: Credentials? = nil, logIn: @escaping (Credentials) async throws -> Void,
         step: AppModel.BrowserStep = .idle, continueInBrowser: @escaping (URL, URL?) -> Void = { _, _ in },
-        cancel: @escaping () -> Void = {}
+        openAgain: @escaping () -> Void = {}, cancel: @escaping () -> Void = {}
     ) {
         self.message = message
         self.logIn = logIn
         self.step = step
         self.continueInBrowser = continueInBrowser
+        self.openAgain = openAgain
         self.cancel = cancel
         _site = ViewState(initialValue: previous?.siteURL.absoluteString ?? "")
         _socket = ViewState(initialValue: previous?.socketURL?.absoluteString ?? "")
@@ -69,14 +71,18 @@ struct LoginView: View {
             Text(step == .waiting ? "Finish logging in in your browser" : "Logging in…").font(.headline)
         }
         if step == .waiting {
-            Text("Used an email link and landed on your site? Cancel and press Continue again. You are logged in already.")
+            Text("Ended up on your site, for example after an email link? Open the page again. You are logged in already.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Cancel", action: cancel)
-                .controlSize(.large)
-                .keyboardShortcut(.cancelAction)
+            VStack(spacing: 10) {
+                Button("Cancel", action: cancel)
+                    .controlSize(.large)
+                    .keyboardShortcut(.cancelAction)
+                Button("Open the Page Again", action: openAgain)
+                    .buttonStyle(.link)
+            }
         }
     }
 

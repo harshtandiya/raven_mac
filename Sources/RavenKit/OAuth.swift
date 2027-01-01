@@ -193,7 +193,7 @@ public enum OAuth {
             return .code(code)
         }
 
-        /// For a callback that arrives from outside the browser session: only one that carries our state counts.
+        /// Whether `url` is the callback of this request. Only one that carries our state counts.
         public func isAnswered(by url: URL) -> Bool {
             let isOurs = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
                 .contains { $0.name == "state" && $0.value == state } == true
