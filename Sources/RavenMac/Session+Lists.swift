@@ -85,7 +85,10 @@ extension Session {
             } else {
                 let channel = channels[id] ?? parentID(ofThread: id).flatMap { channels[$0] }
                 let url = channel.map { client.webURL(channel: $0, messageID: channels[id] == nil ? id : messageID) }
-                show(notice: "That message is too far back.", url: url)
+                let text = windows[id]?.hasOlder == false
+                    ? "That message was deleted."
+                    : "That message wasn't found. It may have been deleted or is too far back."
+                show(notice: text, url: url)
             }
         }
     }

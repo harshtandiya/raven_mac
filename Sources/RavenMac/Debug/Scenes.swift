@@ -191,6 +191,43 @@ struct UIScene {
                 Mention(kind: .user, id: "u2", label: "Carol Danvers", range: (text as NSString).range(of: "@Carol Danvers")),
             ])
         },
+        view("edit-bar", "composer editing a message", width: 560, height: 150) {
+            SelfTest.editingScene()
+        },
+        view("edit-error", "composer editing with conflict warning and save error", width: 560, height: 190) {
+            SelfTest.editingScene(error: "You don't have permission to edit this message.", changedRemotely: true)
+        },
+        view("edit-rows", "edited message and row marked as being edited", width: 560, height: 160) {
+            SelfTest.editedRowScene()
+        },
+        view("edit-toolbar-own", "hover toolbar on own editable message", width: 420, height: 70) {
+            SelfTest.editToolbarScene(kind: "own")
+        },
+        view("edit-toolbar-other", "hover toolbar on another person's message", width: 420, height: 70) {
+            SelfTest.editToolbarScene(kind: "other")
+        },
+        view("edit-toolbar-web", "hover toolbar on own formatted message", width: 420, height: 70) {
+            SelfTest.editToolbarScene(kind: "web")
+        },
+        app("edit-narrow", "narrow window editing a message with non-Latin text", size: CGSize(width: 820, height: 560)) { session, _, _ in
+            let own = Message(
+                id: "edit-m1", channelID: "general", authorID: "u0",
+                html: "<p>नमस्ते — release notes updated for next Monday.</p>",
+                plainText: "नमस्ते — release notes updated for next Monday.",
+                createdAt: "2026-12-31 11:00:00.000000"
+            )
+            let edited = Message(
+                id: "edit-m2", channelID: "general", authorID: "u0",
+                html: "<p>This line was already edited earlier.</p>",
+                plainText: "This line was already edited earlier.",
+                createdAt: "2026-12-31 11:01:00.000000",
+                isEdited: true
+            )
+            session.seed([own, edited], in: "general")
+            session.go(to: "general")
+            session.beginEdit(own)
+            session.drafts["general"]?.text = "नमस्ते — release notes updated for next Tuesday, with a long line that wraps cleanly in a narrow column."
+        },
         view("status-bar", "an action that failed", width: 560, height: 40) {
             let session = SelfTest.syntheticSession()
             session.show(notice: "Couldn't react. Can't reach the site.")

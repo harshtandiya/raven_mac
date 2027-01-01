@@ -6,7 +6,7 @@ import RavenKit
 /// Everything that belongs to one login. Logging out drops the whole object, so late answers land nowhere.
 @Observable
 final class Session {
-    struct Draft {
+    struct Draft: Equatable {
         var text = ""
         var replyTo: Message?
         var mentions: [Mention] = []
@@ -112,6 +112,15 @@ final class Session {
     var drafts: [String: Draft] = [:] {
         didSet { syncDrafts() }
     }
+    /// Active inline edit per conversation/thread.
+    var edits: [String: EditTarget] = [:]
+    /// Incremented whenever an edit opens, closes, or is replaced so `ChatTextView` clears undo even on identical text.
+    var editTokens: [String: Int] = [:]
+    @ObservationIgnored var editRevisions: [String: Int] = [:]
+    @ObservationIgnored var inFlightEditHTML: [String: String] = [:]
+    @ObservationIgnored var pendingDeletes: Set<String> = []
+    /// Checks replace this so no alert ever opens on screen.
+    @ObservationIgnored var confirmDelete: ((Message) -> Void)?
     /// Channels and threads with non-whitespace drafts, so sidebar rows only re-evaluate when emptiness flips.
     private(set) var draftIDs: Set<String> = []
     /// Draft text for conversations not open in a composer, so typing in the active one never rebuilds other DM rows.
@@ -376,7 +385,7 @@ final class Session {
         case .messageCreated(let message):
             receive(message)
         case .messageEdited(let edit):
-            windows[edit.channelID]?.apply(event)
+            handleRemoteEdit(edit)
         case .reactionsChanged(let channelID, let messageID, _):
             windows[channelID]?.apply(event)
             // The server has no event for the reaction notification this may have made.
@@ -384,9 +393,7 @@ final class Session {
                 refreshNotifications()
             }
         case .messageDeleted(let channelID, let messageID):
-            windows[channelID]?.apply(event)
-            forgetMention(messageID)
-            forgetListed(messageID)
+            handleRemoteDelete(channelID: channelID, messageID: messageID)
         case .mentionRemoved(let messageID):
             forgetMention(messageID)
         case .channelActivity(let activity):
@@ -680,6 +687,7 @@ final class Session {
     }
 
     func markThread(_ messageID: String, in id: String) { windows[id]?.markThread(messageID) }
+    func applyToWindow(_ event: RealtimeEvent, in id: String) { windows[id]?.apply(event) }
 
     /// Moves the read position without the transcript.
     func advanceReadPosition(_ id: String, to createdAt: String) {

@@ -61,6 +61,7 @@ enum SelfTest {
         ("checkRealWindow", checkRealWindow),
         ("checkInput", checkInput),
         ("checkMentions", checkMentions),
+        ("checkEdit", checkEdit),
         ("checkMessages", checkMessages),
         ("checkPanePolish", checkPanePolish),
         ("checkNewChannel", checkNewChannel),
@@ -770,6 +771,7 @@ enum SelfTest {
             ("checkNewChannelLive", { await checkNewChannelLive(aliceLogin, bobLogin) }),
             ("checkSettingsLive", { await checkSettingsLive(aliceLogin) }),
             ("checkMentionsLive", { await checkMentionsLive(aliceLogin, bobLogin) }),
+            ("checkEditLive", { await checkEditLive(aliceLogin, bobLogin) }),
             ("checkBrowserLoginLive", { await checkBrowserLoginLive(aliceLogin, bobLogin) }),
         ])
         for channel in [dm, room] {

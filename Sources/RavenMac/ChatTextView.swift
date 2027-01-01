@@ -11,6 +11,8 @@ struct ChatTextView: NSViewRepresentable {
     var focus: Int?
     /// Increment to insert `@` (or ` @` after a word character) and open the mention list.
     var insertAt = 0
+    /// Changes whenever an edit opens, closes, or is replaced so the undo stack clears even on identical text.
+    var editResetToken = 0
     var channelID = ""
     var currentUserID = ""
     var mentionIndex: MentionIndex?
@@ -29,6 +31,7 @@ struct ChatTextView: NSViewRepresentable {
         placeholder: String,
         focus: Int? = nil,
         insertAt: Int = 0,
+        editResetToken: Int = 0,
         channelID: String = "",
         currentUserID: String = "",
         mentionIndex: MentionIndex? = nil,
@@ -44,6 +47,7 @@ struct ChatTextView: NSViewRepresentable {
         self.placeholder = placeholder
         self.focus = focus
         self.insertAt = insertAt
+        self.editResetToken = editResetToken
         self.channelID = channelID
         self.currentUserID = currentUserID
         self.mentionIndex = mentionIndex
@@ -64,6 +68,7 @@ struct ChatTextView: NSViewRepresentable {
         var draft: String
         var mentions: [Mention]
         var lastInsertAt = 0
+        var lastEditResetToken = 0
         /// Trigger range dismissed with Esc, so the list stays closed until the token or caret changes.
         var dismissedRange: NSRange?
         var isInsertingMention = false
@@ -74,6 +79,7 @@ struct ChatTextView: NSViewRepresentable {
             draft = parent.text
             mentions = parent.mentions
             lastInsertAt = parent.insertAt
+            lastEditResetToken = parent.editResetToken
         }
 
         func textView(_ view: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
@@ -166,6 +172,9 @@ struct ChatTextView: NSViewRepresentable {
             if addsLine {
                 view.insertNewlineIgnoringFieldEditor(nil)
                 return true
+            }
+            if selector == #selector(NSResponder.moveUp(_:)), !view.string.isEmpty {
+                return false
             }
             return parent.onCommand(selector)
         }
@@ -353,9 +362,11 @@ struct ChatTextView: NSViewRepresentable {
         guard let view = scroll.documentView as? InputTextView else { return }
         let hasNewFocus = focus != nil && context.coordinator.parent.focus != focus
         let wantsInsertAt = insertAt != context.coordinator.lastInsertAt
+        let editResetChanged = editResetToken != context.coordinator.lastEditResetToken
         let channelChanged = view.channelID != channelID
         context.coordinator.parent = self
         context.coordinator.lastInsertAt = insertAt
+        context.coordinator.lastEditResetToken = editResetToken
         context.coordinator.textView = view
         view.channelID = channelID
         view.onFocus = onFocus
@@ -371,16 +382,16 @@ struct ChatTextView: NSViewRepresentable {
             guard let coordinator, let view else { return }
             coordinator.insertPicked(candidate, replacing: range, in: view)
         }
-        if channelChanged {
+        if channelChanged || editResetChanged {
             context.coordinator.dismissedRange = nil
             popup?.close()
         }
         // Text being composed is in the view and not yet in the draft. Only a change from outside replaces it.
-        if view.string != text, !view.hasMarkedText() || text != context.coordinator.draft {
+        if editResetChanged || (view.string != text && (!view.hasMarkedText() || text != context.coordinator.draft)) {
             view.inputContext?.discardMarkedText()
             view.undoManager?.removeAllActions(withTarget: context.coordinator)
             view.undoManager?.removeAllActions()
-            view.string = text
+            if view.string != text { view.string = text }
             context.coordinator.dismissedRange = nil
             popup?.close()
         }

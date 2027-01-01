@@ -36,6 +36,30 @@ struct SiteHTTP: Sendable {
         return try await call(request)
     }
 
+    @discardableResult
+    func putResource(_ doctype: String, name: String, body: [String: Any]) async throws -> Any? {
+        let path = "/api/resource/\(Self.encode(doctype))/\(Self.encode(name))"
+        guard let url = URL(string: path, relativeTo: siteURL)?.absoluteURL else { throw RavenError.badResponse }
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let data = try await send(request)
+        guard let reply = WireObject(data) else { throw RavenError.badResponse }
+        return reply.fields["data"]
+    }
+
+    func getResource(_ doctype: String, name: String) async throws -> Any? {
+        let path = "/api/resource/\(Self.encode(doctype))/\(Self.encode(name))"
+        guard let url = URL(string: path, relativeTo: siteURL)?.absoluteURL else { throw RavenError.badResponse }
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let data = try await send(request)
+        guard let reply = WireObject(data) else { throw RavenError.badResponse }
+        return reply.fields["data"]
+    }
+
     func data(at path: String) async throws -> Data {
         guard let url = fileURL(path) else { throw RavenError.badResponse }
         return try await send(URLRequest(url: url), withSecret: Self.wantsSecret(url))

@@ -102,7 +102,10 @@ struct ConversationBody: View {
                 currentUserID: session.me.id, timeZone: session.site.timeZone, hasOlder: window?.hasOlder ?? false,
                 isLoadingOlder: window?.isLoadingOlder ?? false, firstUnreadID: session.firstUnreadIDs[id],
                 threads: session.threadSummaries, onlineIDs: session.onlineIDs,
-                canCreateThread: session.canCreateThread(in: id), openThreadID: session.thread?.id, reveal: session.reveal,
+                canCreateThread: session.canCreateThread(in: id),
+                canModifyMessages: session.canModifyMessages(in: id),
+                editingMessageID: session.edits[id]?.messageID,
+                openThreadID: session.thread?.id, reveal: session.reveal,
                 actions: TranscriptActions(
                     loadOlder: { session.loadOlder(in: id) },
                     didSee: session.didSee,
@@ -115,7 +118,10 @@ struct ConversationBody: View {
                     openInBrowser: { session.openInBrowser($0) },
                     loadData: session.client.data(at:),
                     createThread: session.createThread(on:),
-                    threadAppeared: session.threadAppeared
+                    threadAppeared: session.threadAppeared,
+                    edit: session.beginEdit,
+                    delete: session.requestDelete,
+                    openQuote: session.openQuote
                 )
             )
         }

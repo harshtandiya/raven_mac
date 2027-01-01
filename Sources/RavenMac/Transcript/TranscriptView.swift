@@ -31,6 +31,9 @@ struct TranscriptActions {
     var createThread: (Message) -> Void
     /// A row with a thread came on screen: load its summary once.
     var threadAppeared: (String) -> Void
+    var edit: (Message) -> Void = { _ in }
+    var delete: (Message) -> Void = { _ in }
+    var openQuote: (Message.Quote, String) -> Void = { _, _ in }
 }
 
 /// Scrolling history of one channel. Opens at the bottom, or at the unread divider.
@@ -51,6 +54,9 @@ struct TranscriptView: View {
     var threads: [String: ThreadSummary]
     var onlineIDs: Set<String>
     var canCreateThread: Bool
+    var canModifyMessages: Bool = false
+    /// The message currently open in the composer for editing.
+    var editingMessageID: String? = nil
     /// Its thread line is shown as active.
     var openThreadID: String?
     /// A new count scrolls to the message and marks it briefly.
@@ -128,6 +134,8 @@ final class TranscriptModel {
     var threads: [String: ThreadSummary] = [:]
     var onlineIDs: Set<String> = []
     var canCreateThread = false
+    var canModifyMessages = false
+    var editingMessageID: String?
     var openThreadID: String?
     /// The row a reveal marks, until the mark fades.
     var flashedID: String?

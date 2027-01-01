@@ -135,7 +135,7 @@ struct MessageRow: View {
             }
         }
         .padding(.horizontal, RowMetrics.inset).padding(.vertical, RowMetrics.vertical)
-        .background { RowBackground(rowID: rowID, model: model) }
+        .background { RowBackground(rowID: rowID, messageID: message.id, model: model) }
         .padding(.horizontal, RowMetrics.side)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel(name))
@@ -145,6 +145,17 @@ struct MessageRow: View {
                 Button("Create Thread") { model.actions?.createThread(message) }
             }
             if message.hasText { Button("Copy Text") { message.copyText() } }
+            if item.state == .sent, message.authorID == model.currentUserID, model.canModifyMessages {
+                switch message.editInspection {
+                case .editable:
+                    Button("Edit") { model.actions?.edit(message) }
+                case .webOnly:
+                    Button("Edit on the Web…") { model.actions?.openInBrowser(message) }
+                case .unavailable:
+                    EmptyView()
+                }
+                Button("Delete…") { model.actions?.delete(message) }
+            }
         }
     }
 
@@ -167,7 +178,9 @@ struct MessageRow: View {
             Label("Forwarded", systemImage: "arrowshape.turn.up.right").font(.caption).foregroundStyle(.secondary)
         }
         if let quote = message.quote {
-            ReplyQuote(quote: quote, name: model.users[quote.authorID]?.fullName)
+            ReplyQuote(quote: quote, name: model.users[quote.authorID]?.fullName) {
+                model.actions?.openQuote(quote, message.channelID)
+            }
         }
         switch message.kind {
         case .text, .system: text
@@ -247,17 +260,24 @@ struct AuthorAvatar: View {
 
 private struct RowBackground: View {
     let rowID: String
+    var messageID: String? = nil
     let model: TranscriptModel
 
     var body: some View {
         let isFlashed = model.flashedID == rowID
+        let isEditing = messageID != nil && model.editingMessageID == messageID
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        ZStack {
+        ZStack(alignment: .leading) {
             shape.fill(Theme.hover.opacity(model.hoveredID == rowID ? 0.45 : 0))
             // Comes at once and leaves slowly. Only the color changes, so it suits Reduce Motion.
             shape.fill(Theme.reveal).opacity(isFlashed ? 1 : 0)
                 .animation(isFlashed ? nil : .easeOut(duration: 0.7), value: isFlashed)
+            if isEditing {
+                shape.fill(Theme.ownFill)
+                Rectangle().fill(Theme.ownInk).frame(width: 2.5)
+            }
         }
+        .clipShape(shape)
     }
 }
 
@@ -281,6 +301,7 @@ private struct GutterTime: View {
 struct HoverToolbar: View {
     let message: Message?
     let canCreateThread: Bool
+    var canModify: Bool = false
     let model: TranscriptModel
 
     @AppStorage(LocalSettings.reactionsKey, store: LocalSettings.store) private var quickReactions = LocalSettings.defaultReactions
@@ -290,6 +311,11 @@ struct HoverToolbar: View {
 
     var body: some View {
         if let message {
+            let isOwnEditable = canModify && message.authorID == model.currentUserID
+            let canEditInline: Bool = {
+                guard isOwnEditable, case .editable = message.editInspection else { return false }
+                return true
+            }()
             let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             HStack(spacing: 1) {
                 ForEach(LocalSettings.reactions(quickReactions), id: \.self) { emoji in
@@ -299,7 +325,10 @@ struct HoverToolbar: View {
                 if canCreateThread {
                     ToolbarButton(title: "Create Thread", action: { model.actions?.createThread(message) }) { Image(systemName: "text.bubble") }
                 }
-                more(message)
+                if canEditInline {
+                    ToolbarButton(title: "Edit", action: { model.actions?.edit(message) }) { Image(systemName: "pencil") }
+                }
+                more(message, isOwnModifiable: isOwnEditable)
             }
             .buttonStyle(.accessoryBar)
             .controlSize(.small)
@@ -310,7 +339,7 @@ struct HoverToolbar: View {
         }
     }
 
-    private func more(_ message: Message) -> some View {
+    private func more(_ message: Message, isOwnModifiable: Bool) -> some View {
         Menu {
             // A submenu, not a palette: a menu always draws text items.
             Menu("Add Reaction", systemImage: "face.smiling") {
@@ -323,6 +352,18 @@ struct HoverToolbar: View {
             }
             Button("Copy Text", systemImage: "doc.on.doc") { message.copyText() }.disabled(!message.hasText)
             Button("Open in Browser", systemImage: "safari") { model.actions?.openInBrowser(message) }
+            if isOwnModifiable {
+                Divider()
+                switch message.editInspection {
+                case .editable:
+                    Button("Edit", systemImage: "pencil") { model.actions?.edit(message) }
+                case .webOnly:
+                    Button("Edit on the Web…", systemImage: "safari") { model.actions?.openInBrowser(message) }
+                case .unavailable:
+                    EmptyView()
+                }
+                Button("Delete…", systemImage: "trash", role: .destructive) { model.actions?.delete(message) }
+            }
         } label: {
             Image(systemName: "ellipsis").frame(width: 18, height: 20)
         }
@@ -373,20 +414,26 @@ extension Message {
 private struct ReplyQuote: View {
     let quote: Message.Quote
     let name: String?
+    var onOpen: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Replying to \(name ?? quote.authorID)").font(.system(size: 13, weight: .medium)).lineLimit(1)
-            Text(quote.preview.isEmpty ? "Attachment" : quote.preview).font(.system(size: 14)).lineLimit(2)
+        Button(action: onOpen) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Replying to \(name ?? quote.authorID)").font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text(quote.preview.isEmpty ? "Attachment" : quote.preview).font(.system(size: 14)).lineLimit(2)
+            }
+            .foregroundStyle(.secondary)
+            .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.canvas)
+            .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
+            .clipShape(.rect(cornerRadius: 4))
+            .contentShape(.rect(cornerRadius: 4))
         }
-        .foregroundStyle(.secondary)
-        .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.canvas)
-        .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
-        .clipShape(.rect(cornerRadius: 4))
+        .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Replying to \(name ?? quote.authorID): \(quote.preview)")
+        .accessibilityHint("Jumps to the quoted message")
     }
 }
 
