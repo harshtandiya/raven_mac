@@ -21,6 +21,9 @@ public enum RealtimeEvent: Sendable {
     /// A thread the user is a member of has something new.
     case unreadThread(threadID: String, senderID: String?)
     case presenceChanged(userID: String, isActive: Bool)
+    /// There is no socket server at this address ("host:port", or two of them with "or"): a few tries in a row were
+    /// refused or answered 404. The connection goes on trying, and `connected` follows when one turns up.
+    case unreachable(address: String)
 }
 
 /// `message_edited` leaves out id fields and author, so it is a patch and not a `Message`.
@@ -78,17 +81,22 @@ public actor RealtimeConnection {
     /// One consumer. Finishes after `stop()`.
     public nonisolated let events: AsyncStream<RealtimeEvent>
 
-    private enum Outcome { case dropped, refused(String), rejected(String) }
+    /// `absent`: nothing is listening there, or what is there is not a socket server.
+    private enum Outcome { case dropped, absent, refused(String), rejected(String) }
 
     /// Covers the upgrade, the join and the server's own login check, which may take 20 s.
     private static let joinTimeout = Duration.seconds(30)
     private static let probeTimeout = Duration.seconds(5)
+    /// A site that is being restarted can answer 404 for a moment.
+    private static let triesBeforeUnreachable = 3
 
     private let continuation: AsyncStream<RealtimeEvent>.Continuation
     private let http: SiteHTTP
     private let client: RavenClient
     private let siteName: String
-    private let socketURL: URL?
+    /// Where to try, the next one first. Two when nobody typed a socket address and this is a local bench.
+    private var socketURLs: [URL]
+    private let socketNames: String
 
     private var channelIDs: Set<String> = []
     private var runner: Task<Void, Never>?
@@ -98,6 +106,8 @@ public actor RealtimeConnection {
     /// How long the server may stay silent. From its handshake.
     private var patience = Duration.seconds(45)
     private var failures = 0
+    /// Tries in a row that found no socket server.
+    private var absences = 0
     private var isJoined = false
     private var wasJoined = false
     private var isStopped = false
@@ -111,7 +121,11 @@ public actor RealtimeConnection {
         client = RavenClient(credentials: credentials, session: session)
         http = SiteHTTP(siteURL: credentials.siteURL, credentials: credentials, session: session)
         self.siteName = siteName
-        socketURL = Self.socketURL(for: credentials)
+        let socketURLs = Self.socketURLs(for: credentials)
+        self.socketURLs = socketURLs
+        socketNames = socketURLs.compactMap { url in
+            url.host(percentEncoded: false).map { host in url.port.map { "\(host):\($0)" } ?? host }
+        }.joined(separator: " or ")
         // The run loop keeps this actor alive, so a consumer that goes away has to end it.
         continuation.onTermination = { [weak self] _ in
             Task { await self?.stop() }
@@ -121,6 +135,7 @@ public actor RealtimeConnection {
     public func start() {
         guard !isStopped, runner == nil else { return }
         failures = 0
+        absences = 0
         runner = Task { await run() }
     }
 
@@ -138,6 +153,7 @@ public actor RealtimeConnection {
     public func reconnectNow() {
         guard !isStopped else { return }
         failures = 0
+        absences = 0
         sleeper?.cancel()
         guard let socket else { return }
         // The socket may be fine, and a reconnect makes the app refetch. So ask it first.
@@ -174,13 +190,17 @@ public actor RealtimeConnection {
                 return
             }
             guard !Task.isCancelled else { return }
+            if case .absent = outcome { absences += 1 } else { absences = 0 }
+            if absences == Self.triesBeforeUnreachable { continuation.yield(.unreachable(address: socketNames)) }
+            // Take turns until one has let us in, then stay with that one.
+            if !wasJoined, socketURLs.count > 1 { socketURLs.append(socketURLs.removeFirst()) }
             await backOff()
         }
     }
 
     private func finalReason(_ outcome: Outcome) async -> String? {
         switch outcome {
-        case .dropped: nil
+        case .dropped, .absent: nil
         case .rejected(let reason): reason
         // "Unauthorized" can also mean that the socket server could not reach its web server.
         // The Python server uses the same text for both, so the site itself has to say.
@@ -218,6 +238,7 @@ public actor RealtimeConnection {
             }
         } catch {
             let status = (socket.response as? HTTPURLResponse)?.statusCode
+            if status == 404 || (error as? URLError)?.code == .cannotConnectToHost { return .absent }
             return status == 401 || status == 403 ? .rejected("The server refused the login.") : .dropped
         }
     }
@@ -249,6 +270,7 @@ public actor RealtimeConnection {
         guard !isJoined else { return }
         isJoined = true
         failures = 0
+        absences = 0
         expect(answerWithin: patience, on: socket)
         // Every Raven user may read this doctype. Its room gets the activity of all normal channels.
         emit("doctype_subscribe", "Raven User")
@@ -293,7 +315,7 @@ public actor RealtimeConnection {
     }
 
     private func upgradeRequest() -> URLRequest? {
-        guard let socketURL, let origin = http.siteURL.origin else { return nil }
+        guard let socketURL = socketURLs.first, let origin = http.siteURL.origin else { return nil }
         // The watchdog decides when a quiet socket is dead, not URLSession.
         var request = URLRequest(url: socketURL, timeoutInterval: 86_400)
         request.setValue(origin, forHTTPHeaderField: "Origin")
@@ -302,10 +324,14 @@ public actor RealtimeConnection {
         return request
     }
 
-    private static func socketURL(for credentials: Credentials) -> URL? {
-        let base = credentials.socketURL ?? credentials.siteURL
-        guard base.isSafeForSecrets, let origin = base.origin else { return nil }
-        // "https://…" becomes "wss://…", and "http://…" becomes "ws://…".
-        return URL(string: "ws" + origin.dropFirst(4) + "/socket.io/?EIO=4&transport=websocket")
+    private static func socketURLs(for credentials: Credentials) -> [URL] {
+        var bases = [credentials.liveURL]
+        // A guessed address can be wrong: a bench behind a proxy serves Socket.IO on the site's own port.
+        if credentials.socketURL == nil, credentials.liveURL != credentials.siteURL { bases.append(credentials.siteURL) }
+        return bases.compactMap { base in
+            guard base.isSafeForSecrets, let origin = base.origin else { return nil }
+            // "https://…" becomes "wss://…", and "http://…" becomes "ws://…".
+            return URL(string: "ws" + origin.dropFirst(4) + "/socket.io/?EIO=4&transport=websocket")
+        }
     }
 }

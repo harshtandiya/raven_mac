@@ -38,8 +38,6 @@ final class Session {
     private(set) var selectedID: String?
     /// A thread: beside `selectedID`, or in column 3 when that is nil.
     private(set) var thread: OpenThread?
-    /// Goes up each time a thread is opened, the same one included.
-    @ObservationIgnored private(set) var threadOpenings = 0
 
     // State of the columns. Only the Session extensions write it.
     var area = Area.directMessages {
@@ -50,6 +48,8 @@ final class Session {
         }
     }
     var workspaces: [Workspace] = []
+    /// Public ones I am not in. Kept apart, so none of them can look joined.
+    var joinableWorkspaces: [Workspace] = []
     var pinnedIDs: Set<String> = []
     /// Who is in a channel, for the faces in its header.
     var memberIDs: [String: [String]] = [:]
@@ -90,6 +90,8 @@ final class Session {
     private(set) var isOffline = false
     /// Why the server refused the live connection.
     private(set) var rejection: String?
+    /// "host:port" of a live server that is not there.
+    private(set) var missingServer: String?
     /// A short message about something that failed, gone after a few seconds.
     private(set) var notice: String?
     /// Where the browser can do what the notice says this app cannot.
@@ -255,11 +257,16 @@ final class Session {
 
     func reconnectNow() { tellConnection { await $0.reconnectNow() } }
 
-    /// Tries again after the server refused the connection.
+    /// Tries again after the server refused the connection, or was not there.
     func retryConnection() {
         rejection = nil
+        missingServer = nil
         noteDisconnected()
-        tellConnection { await $0.start() }
+        tellConnection {
+            // The first does nothing while it still tries, the second ends the wait between two tries.
+            await $0.start()
+            await $0.reconnectNow()
+        }
     }
 
     private func connect() {
@@ -293,6 +300,7 @@ final class Session {
             // Also after the first connect: events between the first fetch and now went nowhere.
             cancelTimer("offline")
             isOffline = false
+            missingServer = nil
             for id in warmIDs where !visibleIDs.contains(id) { evict(id) }
             visibleIDs.forEach { load($0) }
             if case .connected(true) = event { refreshExtras() }
@@ -306,7 +314,10 @@ final class Session {
             flushReads()
         case .disconnected:
             noteDisconnected()
+        case .unreachable(let address):
+            missingServer = address
         case .rejected(let reason):
+            missingServer = nil
             cancelTimer("offline")
             isOffline = false
             rejection = reason
@@ -604,7 +615,7 @@ final class Session {
         flushReads()
         thread = nil
         selectedID = id
-        if !TestMode.isOn { UserDefaults.standard.set(id, forKey: Self.lastChannelKey) }
+        if !isTestRun { UserDefaults.standard.set(id, forKey: Self.lastChannelKey) }
         show(id, focus: focus)
     }
 
@@ -651,7 +662,6 @@ final class Session {
         reveal = nil
         guard thread.id != self.thread?.id else { return ask(toFocus: thread.id, focus) }
         flushReads()
-        threadOpenings += 1
         self.thread = thread
         // Says whether I am in it, so the composer or the Join bar shows.
         loadSummary(thread.id)
@@ -994,13 +1004,7 @@ final class Session {
     }
 
     #if DEBUG
-    /// Loaded history without a server, for the offline checks.
-    func seed(_ messages: [Message], in id: String) {
-        var window = ChannelWindow()
-        _ = window.beginLoad()
-        window.finishLoad(messages, hasOlder: false)
-        windows[id] = window
-    }
+    func setForChecks(window: ChannelWindow, in id: String) { windows[id] = window }
     #endif
 
     // MARK: Timers
@@ -1020,7 +1024,7 @@ final class Session {
     func cancelTimer(_ key: String) { timers.removeValue(forKey: key)?.cancel() }
 
     #if DEBUG
-    var timerKeys: Set<String> { Set(timers.keys) }
+    var timerKeysForChecks: Set<String> { Set(timers.keys) }
     #endif
 }
 

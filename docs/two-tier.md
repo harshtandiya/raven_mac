@@ -4,15 +4,16 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 
 ## Layout
 
-`NavigationSplitView` with three columns, plus `.inspector` for a thread beside a channel.
+`NavigationSplitView` with column 1 as its sidebar. Columns 2 and 3 and the thread stand side by side in its detail, with a drag handle (`PaneHandle`) in each gap. Not split view columns and no `.inspector`: SwiftUI draws a line beside those and has no switch for it.
 
 | Column | Width (min / ideal / max) | Content |
 |---|---|---|
 | 1. Areas | 140 / 160 / 200 | DMs, Threads, Notifications, Saved. Section "Workspaces": one row per workspace. At the bottom: me, with my presence |
 | 2. List | 220 / 252 / 340 | Title, search field, then the list of the selected area |
 | 3. Conversation | rest | Rounded card with header, transcript, composer |
-| Inspector | 280 / 318 / 480 | Rounded card with the thread |
+| Thread | 280 / 318 / 480 | Rounded card with the thread |
 
+- A dragged width of column 2 or the thread is kept for the next launch. The conversation keeps 320 pt where the window allows: the list gives way first, then the thread.
 - Columns 1 and 2 are Apple `List`s. Keep arrow keys, type select, VoiceOver and the system sidebar button.
 - A row picked by keyboard or VoiceOver leaves the focus in its list. A click, ⌘K, ⌥↑ and ⌥↓ put it in the composer. Typing goes to the composer only when no list or control has the focus.
 - When there is not enough width for a thread, hide column 1 first. Bring it back when there is room again, unless the user hid it.
@@ -20,7 +21,8 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 - Column 1 counts are plain gray numbers. DMs: unread messages. Threads: number of unread threads. Notifications: unread ones. Workspace: unread mentions in its channels.
 - Column 2 shows a red count only for DMs and mentions. An unread channel has a semibold name.
 - Every column 1 label fits in full at the ideal width with a two-digit count. Counts above 99 show "99+".
-- With exactly one workspace, column 1 has no "Workspaces" header and its row is called "Channels".
+- The "Workspaces" section is there with one workspace too, and each row has the workspace's name, its logo (or first letter) and a tooltip. Column 2 shows the same tile beside the name.
+- "More…" is the last row when there are public workspaces to join (not by invite only, as in the web app). It opens a popover with Join. A workspace that is not joined is never listed as joined.
 - Labels are "DMs" in column 1 and "Direct Messages" as the column 2 title.
 
 ## Areas
@@ -44,7 +46,7 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 
 - Surfaces come from `Theme`. Text uses system styles (`.primary`, `.secondary`, `.tertiary`) and the system font.
 - Cards: radius 12, 5 pt gap, hairline outline and a faint shadow, on the canvas color.
-- The selected row in column 2 is a raised card-colored pill with an outline. In column 1 it is a flat gray fill. Row text uses `NSColor.textColor`, not `.primary`: a focused list turns `.primary` white on a selected row.
+- The selected row in column 2 is a card-colored pill with an outline and no shadow: the list would cut it off. In column 1 it is a flat gray fill. Row text uses `NSColor.textColor`, not `.primary`: a focused list turns `.primary` white on a selected row.
 - Avatars are circles: one initial, pastel fill, ink from the same hue. Presence dot bottom right with a ring in the color behind it.
 - Color appears only in mentions, my reactions, unread marks, presence, avatars and file icons.
 - Composer: rounded outline, text area on top, tools and a dark "Send" button below. Show only tools that work today (emoji through the system palette). No dead buttons.
@@ -78,7 +80,8 @@ public struct NotificationItem: Identifiable, Sendable, Hashable {
 public struct SavedItem: Identifiable, Sendable, Hashable { public var id: String { message.id }; public var message: Message; public var parentChannelID: String? }
 
 extension RavenClient {
-    public func workspaces() async throws -> [Workspace]                 // only those I am in
+    public func workspaces() async throws -> (joined: [Workspace], joinable: [Workspace])
+    public func joinWorkspace(_ id: String) async throws
     public func pinnedChannelIDs() async throws -> Set<String>
     public func togglePinnedChannel(_ channelID: String) async throws -> Set<String>   // the pinned channels after it
     public func memberIDs(of channelID: String) async throws -> [String]
@@ -99,6 +102,9 @@ extension RavenClient {
 case threadReply(threadID: String, parentID: String?, replyCount: Int?, lastReplyAt: String?)
 case unreadThread(threadID: String, senderID: String?)
 case presenceChanged(userID: String, isActive: Bool)
+case unreachable(address: String)   // no socket server there: refused or 404 three times in a row
+// Credentials
+var liveURL: URL                   // socketURL, or for a local bench with a port: port + 1000 (then the site in turn), or the site
 
 // RavenMac
 struct AvatarView { init(user: User?, name: String, size: CGFloat, isOnline: Bool = false, ring: Color = Theme.card, load: @escaping (String) async throws -> Data) }

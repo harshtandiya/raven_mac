@@ -29,7 +29,7 @@ struct LoginView: View {
                 SecureField("API secret", text: $secret)
                 if isLocal {
                     DisclosureGroup("Local bench", isExpanded: $showsSocket) {
-                        TextField("Socket address", text: $socket, prompt: Text("http://localhost:9000"))
+                        TextField("Socket address", text: $socket, prompt: Text(socketGuess))
                     }
                 }
             }
@@ -69,6 +69,12 @@ struct LoginView: View {
     }
 
     private var isLocal: Bool { site.contains("localhost") || site.contains("127.0.0.1") }
+
+    /// Where the live server is looked for while the field is empty.
+    private var socketGuess: String {
+        guard let url = RavenClient.normalizedSiteURL(site) else { return "http://localhost:9000" }
+        return Credentials(siteURL: url, apiKey: "", apiSecret: "").liveURL.absoluteString
+    }
 
     private func submit() {
         guard !isBusy else { return }

@@ -41,12 +41,7 @@ final class PagedList<Item: Identifiable> where Item.ID == String {
     func retry() { if items.isEmpty { reload() } else { load(from: items.count, limit: Self.pageSize) } }
 
     #if DEBUG
-    /// Rows for the snapshots and checks, with no server behind them.
-    func seed(_ items: [Item], hasMore: Bool = false) {
-        generation += 1
-        self.items = items
-        (isLoaded, isLoading, self.hasMore, error) = (true, false, hasMore, nil)
-    }
+    func setForChecks(rows: [Item], hasMore: Bool) { generation += 1; (items, isLoaded, isLoading, self.hasMore, error) = (rows, true, false, hasMore, nil) }
     #endif
 
     private func load(from offset: Int, limit: Int) {

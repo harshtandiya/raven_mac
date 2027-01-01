@@ -194,7 +194,7 @@ extension SelfTest {
 
     /// The window as the window server draws it, glass and vibrancy included. Only the test's own window, and only
     /// when that needs no permission prompt.
-    private static func capture(_ window: NSWindow) -> NSBitmapImageRep? {
+    static func capture(_ window: NSWindow) -> NSBitmapImageRep? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         // Gone from the SDK, still in the system. The default handle searches every loaded library.
@@ -218,44 +218,30 @@ extension SelfTest {
         return all.isEmpty ? (0, 0, 0) : (all[0], all[all.count / 2], all[all.count - 1])
     }
 
-    private static func screen(
-        _ name: String, _ session: Session, width: CGFloat = 1180, height: CGFloat = 740,
-        focusedColumn: Int? = nil, prepare: () -> Void = {}
-    ) async {
-        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            prepare()
-            guard let (window, host) = realWindow(session, width: width, height: height, appearance: appearance) else { return }
-            try? await Task.sleep(for: .milliseconds(900))
-            if let focusedColumn { await focus(column: focusedColumn, of: window, host) }
-            if let bitmap = capture(window) {
-                let file = snapshotFolder.appending(path: "shell-\(name)-\(suffix).png")
-                try? FileManager.default.createDirectory(at: snapshotFolder, withIntermediateDirectories: true)
-                try? bitmap.representation(using: .png, properties: [:])?.write(to: file)
-                if let focusedColumn { checkPillText(bitmap, window, host, column: focusedColumn, "\(name) \(suffix)") }
-                if name == "channel-thread" {
-                    let (low, middle, high) = shades(bitmap, width: window.frame.width)
-                    print("      column 1 \(suffix): shades \(low) \(middle) \(high)")
-                    check("columns: column 1 text is \(suffix == "dark" ? "light on dark" : "dark on light")",
-                          suffix == "dark" ? middle < 0.3 && high > 0.5 : middle > 0.8 && low < 0.7)
-                }
-            } else if let frame = host.superview {
-                save(frame, as: "\(name)-\(suffix)")
-            }
-            check("screens: \(name) has the appearance asked for",
-                  host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == appearance)
-            window.orderOut(nil)
-            window.contentView = nil
-        }
+    private static func saveCrop(_ bitmap: NSBitmapImageRep, _ window: NSWindow, around x: CGFloat, as name: String) {
+        let scale = CGFloat(bitmap.pixelsWide) / window.frame.width
+        let part = CGRect(x: (x - 100) * scale, y: 40 * scale, width: 160 * scale, height: 260 * scale)
+        guard let image = bitmap.cgImage?.cropping(to: part) else { return check("snapshot \(name)", false) }
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+            .write(to: snapshotFolder.appending(path: "shell-\(name).png"))
     }
 
-    private static func table(_ column: Int, in host: NSView) -> NSTableView? {
+    static func table(_ column: Int, in host: NSView) -> NSTableView? {
         let tables = views(NSTableView.self, in: host).map { ($0, $0.convert($0.bounds, to: nil).minX) }
         return tables.sorted { $0.1 < $1.1 }.dropFirst(column - 1).first?.0
     }
 
-    /// The list as it looks while the keyboard is in it.
-    private static func focus(column: Int, of window: NSWindow, _ host: NSView) async {
+    /// Controls draw as in the key window. The app never takes the keyboard from anyone.
+    static func lookKey(_ window: NSWindow) {
         (window as? OffscreenWindow)?.looksKey = true
+        for name in [NSWindow.didBecomeMainNotification, NSWindow.didBecomeKeyNotification] {
+            NotificationCenter.default.post(name: name, object: window)
+        }
+    }
+
+    /// The list as it looks while the keyboard is in it.
+    static func focus(column: Int, of window: NSWindow, _ host: NSView) async {
+        lookKey(window)
         guard let table = table(column, in: host) else { return check("focused list: there is a table", false) }
         window.makeFirstResponder(table)
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
@@ -291,8 +277,19 @@ extension SelfTest {
         check("focused list: \(name) text stands out in the label's color", pill > 0.6 ? low < 0.35 : high > 0.7)
     }
 
+    /// A small picture for a workspace, made here.
+    static func logo() -> Data {
+        let image = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in
+            NSGradient(colors: [.systemOrange, .systemPink])?.draw(in: rect, angle: 45)
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 16, dy: 16)).fill()
+            return true
+        }
+        return image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:]) ?? Data()
+    }
+
     /// A session with something in every list, and no server.
-    private static func filledSession() -> (Session, root: Message, threads: [ThreadItem]) {
+    static func filledSession() -> (Session, root: Message, threads: [ThreadItem]) {
         let session = syntheticSession()
         func say(_ number: Int, in channel: String, by author: String, _ text: String) -> Message {
             Message(
@@ -322,7 +319,13 @@ extension SelfTest {
             session.channels[id]?.lastMessagePreview = preview
             session.channels[id]?.lastMessageSenderID = sender
         }
-        session.workspaces = [Workspace(id: "Acme", name: "Acme"), Workspace(id: "Side Project", name: "Side Project")]
+        session.workspaces = [
+            Workspace(id: "Acme", name: "Acme", logoPath: "/files/selftest-logo.png"),
+            Workspace(id: "Side Project", name: "Side Project"),
+            Workspace(id: "long", name: "The Very Long Name of the Research Department"),
+            Workspace(id: "design-hi", name: "डिज़ाइन टीम"),
+        ]
+        session.joinableWorkspaces = [Workspace(id: "Book Club", name: "Book Club")]
         session.pinnedIDs = ["general"]
         session.memberIDs["general"] = ["u1", "u2", "u3", "u4"]
         session.mentions = ["general": ["x"]]
@@ -339,34 +342,40 @@ extension SelfTest {
         return (session, root, threads)
     }
 
+    /// Every scene in both looks, with the checks that need a picture.
     static func takeScreens() async {
-        var (session, root, threads) = filledSession()
-        session.go(to: "general")
-        await screen("channel-thread", session) { session.openThread(root) }
-        await screen("narrow-thread", session, width: 880, height: 600) { session.openThread(root) }
-        session.closeThread()
-        await screen("channel", session)
+        for scene in UIScene.all {
+            for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                guard let stage = await scene.make(scene.size, appearance) else { check("snapshot \(scene.name)", false); continue }
+                defer { stage.end() }
+                guard let bitmap = UIScene.picture(stage) else { check("snapshot \(scene.name)", false); continue }
+                save(bitmap, as: "\(scene.name)-\(suffix)")
+                checkScreen(scene.name, suffix, appearance, stage, bitmap)
+            }
+        }
+    }
 
-        session.go(to: "dm1")
-        session.seed([message(1, by: "u1", "It is green now. Can you check?")].map {
-            var message = $0
-            message.channelID = "dm1"
-            return message
-        }, in: "dm1")
-        await screen("dms", session)
+    private static func checkScreen(
+        _ name: String, _ suffix: String, _ appearance: NSAppearance.Name, _ stage: UIScene.Stage, _ bitmap: NSBitmapImageRep
+    ) {
+        let (window, host) = (stage.window, stage.host)
+        // Close up: where column 2 meets the card.
+        if name == "channel" { saveCrop(bitmap, window, around: listEdge(host), as: "edge-\(suffix)") }
+        if let column = ["focused-areas": 1, "focused-list": 2][name] {
+            checkPillText(bitmap, window, host, column: column, "\(name) \(suffix)")
+        }
+        if name == "channel-thread" {
+            let (low, middle, high) = shades(bitmap, width: window.frame.width)
+            print("      column 1 \(suffix): shades \(low) \(middle) \(high)")
+            check("columns: column 1 text is \(suffix == "dark" ? "light on dark" : "dark on light")",
+                  suffix == "dark" ? middle < 0.3 && high > 0.5 : middle > 0.8 && low < 0.7)
+        }
+        check("screens: \(name) has the appearance asked for",
+              window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == appearance)
+    }
 
-        session.show(.threads)
-        session.threadList.seed(threads)
-        session.openFromList(threads[0])
-        await screen("threads", session) { session.threadList.seed(threads) }
-
-        session.go(to: "dm1")
-        await screen("focused-list", session, focusedColumn: 2)
-        await screen("focused-areas", session, focusedColumn: 1)
-
-        session.go(to: "general")
-        session.show(.notifications)
-        let notifications = [
+    static func sampleNotifications() -> [NotificationItem] {
+        [
             notification("n1", "general-4", in: "general"),
             NotificationItem(
                 id: "n2", kind: .reaction("🎉"), senderID: "u3", createdAt: "2026-12-30 18:00:00", isRead: true,
@@ -375,21 +384,6 @@ extension SelfTest {
                 id: "n3", kind: .reaction(""), senderID: "u2", createdAt: "2026-12-29 11:00:00", isRead: true,
                 messageID: "dm1-1", channelID: "dm1", preview: "It is green now."),
         ]
-        await screen("notifications", session) { session.notificationList.seed(notifications) }
-
-        session.show(.saved)
-        let saved = [SavedItem(message: root), SavedItem(message: threads[1].root)]
-        await screen("saved", session) { session.savedList.seed(saved) }
-
-        session.show(.notifications)
-        await screen("empty", session) { session.notificationList.seed([]) }
-        session.stop()
-
-        // Nothing answers, so the list fails to load and column 3 stays empty.
-        (session, root, threads) = filledSession()
-        session.show(.saved)
-        await screen("failed", session, width: 880, height: 600)
-        session.stop()
     }
 
     // MARK: Live server

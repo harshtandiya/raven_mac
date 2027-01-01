@@ -167,12 +167,14 @@ private final class Run {
     init(folder: URL) { self.folder = folder }
 
     func expect(_ name: String, _ value: CGFloat, near target: CGFloat = 0, within tolerance: CGFloat = 1) {
+        Watchdog.note("the step after the check \"\(name)\"")
         let passed = abs(value - target) <= tolerance
         if !passed { failures += 1 }
         print("\(passed ? "ok  " : "FAIL") \(name): \(String(format: "%.2f", value)) (want \(String(format: "%.0f", target)))")
     }
 
     func expect<Value: Equatable>(_ name: String, _ value: Value, is target: Value) {
+        Watchdog.note("the step after the check \"\(name)\"")
         if value != target { failures += 1 }
         print("\(value == target ? "ok  " : "FAIL") \(name): \(value) (want \(target))")
     }
@@ -753,7 +755,7 @@ private final class Run {
         let open = clock.measure { theater = Theater(items: Array(items.suffix(1000))) }
         print("time: open 1000 messages to first layout: \(open)")
         expect("1000 rows: gap", theater.bottomGap, near: 10)
-        let idle = await clock.measure { while theater.controller.isMeasuring { try? await Task.sleep(for: .milliseconds(5)) } }
+        let idle = await clock.measure { while theater.controller.isMeasuringForChecks { try? await Task.sleep(for: .milliseconds(5)) } }
         print("time: exact heights for all 1000 in the background: \(idle)")
         theater.scroll(by: -8000)
         await theater.rest()

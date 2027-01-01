@@ -105,6 +105,118 @@ struct RealtimeTests {
         await connection.stop()
     }
 
+    @Test func aMissingSocketServerIsSaidAndOneThatComesBackConnects() async throws {
+        let gone = try await FakeSocketServer(.init(httpStatus: 404))
+        let (connection, log) = connect(gone)
+        let port = gone.port
+        await connection.start()
+        try await eventually { log.all == ["unreachable 127.0.0.1:\(port)"] }
+        #expect(gone.frames.count == 3)
+        try await gone.close()
+        // Nobody asks for it: the slow tries in the background find it.
+        let back = try await FakeSocketServer(port: port)
+        try await eventually(within: 20) { log.all.last == "connected" }
+        #expect(log.all.count == 2 && back.frames.count >= 1)
+        await connection.stop()
+    }
+
+    @Test(arguments: [
+        ("http://localhost:8000", nil, "http://localhost:9000"),
+        ("http://raven-mac.localhost:8018", nil, "http://raven-mac.localhost:9018"),
+        ("http://127.0.0.1:8001", nil, "http://127.0.0.1:9001"),
+        ("http://localhost", nil, "http://localhost"),
+        ("https://chat.example.com:8443", nil, "https://chat.example.com:8443"),
+        ("http://localhost:8000", "http://localhost:8000", "http://localhost:8000"),
+        ("http://localhost:8000", "http://localhost:9999", "http://localhost:9999"),
+    ])
+    func theLiveAddress(siteURL: String, given: String?, expected: String) {
+        let credentials = Credentials(
+            siteURL: URL(string: siteURL)!, apiKey: "key", apiSecret: "secret", socketURL: given.flatMap(URL.init(string:)))
+        #expect(credentials.liveURL.absoluteString == expected)
+    }
+
+    @Test func aGuessedAddressIsReachedWithTheKeyAndNoOtherPortIs() async throws {
+        let server = try await FakeSocketServer()
+        var credentials = server.credentials
+        credentials.siteURL = URL(string: "http://127.0.0.1:\(server.port - 1000)")!
+        credentials.socketURL = nil
+        let connection = RealtimeConnection(credentials: credentials, siteName: site, session: StubProtocol.session)
+        let log = EventLog(connection)
+        await connection.start()
+        try await eventually { log.all == ["connected"] }
+        #expect(server.headers["authorization"] == "token key:secret")
+        await connection.stop()
+
+        let http = SiteHTTP(siteURL: credentials.siteURL, credentials: credentials, session: StubProtocol.session)
+        var other = URLRequest(url: URL(string: "http://127.0.0.1:\(server.port + 1)/")!)
+        http.authorize(&other)
+        #expect(other.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
+    /// A port that nothing listens on, and that a site 1000 below it would guess.
+    private func deadPort() async throws -> UInt16 {
+        let server = try await FakeSocketServer()
+        let port = server.port
+        try await server.close()
+        return port
+    }
+
+    /// As after a login with no socket address typed.
+    private func guessing(site port: UInt16) -> (RealtimeConnection, EventLog) {
+        let url = URL(string: "http://127.0.0.1:\(port)")!
+        let connection = RealtimeConnection(
+            credentials: Credentials(siteURL: url, apiKey: "key", apiSecret: "secret"), siteName: site, session: StubProtocol.session)
+        return (connection, EventLog(connection))
+    }
+
+    @Test(arguments: [nil, 404])
+    func aWrongGuessFallsBackToTheSitesOwnAddressAndStaysThere(guessStatus: Int?) async throws {
+        let guess = try await deadPort()
+        // nil: the guess is refused. 404: something is there, but no socket server.
+        let other = guessStatus.map { status in Task { try await FakeSocketServer(.init(httpStatus: status), port: guess) } }
+        let notSocket = try await other?.value
+        let own = try await FakeSocketServer(port: guess - 1000)
+        let (connection, log) = guessing(site: own.port)
+        await connection.start()
+        try await eventually { log.all == ["connected"] }
+        #expect(own.frames.count == 1 && (notSocket.map { $0.frames.count == 1 } ?? true))
+
+        // A socket server turns up at the guessed port. The one that joined is kept all the same.
+        try await notSocket?.close()
+        let late = try await FakeSocketServer(port: guess)
+        own.dropAll()
+        try await eventually { log.all.last == "reconnected" }
+        #expect(late.frames.isEmpty && own.frames.count == 2)
+        await connection.stop()
+    }
+
+    @Test(arguments: [(nil, nil), (404, 404), (nil, 404), (404, nil)] as [(Int?, Int?)])
+    func noServerAtEitherAddressIsSaid(atGuess: Int?, atSite: Int?) async throws {
+        let guess = try await deadPort()
+        var servers: [FakeSocketServer] = []
+        if let atGuess { servers.append(try await FakeSocketServer(.init(httpStatus: atGuess), port: guess)) }
+        if let atSite { servers.append(try await FakeSocketServer(.init(httpStatus: atSite), port: guess - 1000)) }
+        let (connection, log) = guessing(site: guess - 1000)
+        await connection.start()
+        try await eventually { log.all == ["unreachable 127.0.0.1:\(guess) or 127.0.0.1:\(guess - 1000)"] }
+        await connection.stop()
+        withExtendedLifetime(servers) {}
+    }
+
+    @Test func aTypedAddressIsTheOnlyOneTried() async throws {
+        let dead = try await deadPort()
+        let own = try await FakeSocketServer()
+        var credentials = own.credentials
+        credentials.socketURL = URL(string: "http://127.0.0.1:\(dead)")!
+        let connection = RealtimeConnection(credentials: credentials, siteName: site, session: StubProtocol.session)
+        let log = EventLog(connection)
+        await connection.start()
+        // Refused, not 404: that gets the same line.
+        try await eventually { log.all == ["unreachable 127.0.0.1:\(dead)"] }
+        #expect(own.frames.isEmpty)
+        await connection.stop()
+    }
+
     @Test(arguments: [502, 503])
     func badGatewayIsRetried(status: Int) async throws {
         let server = try await FakeSocketServer(.init(httpStatus: status))

@@ -7,8 +7,9 @@ import Security
 nonisolated enum CredentialStore {
     struct AccessDenied: Error {}
 
+    /// By bundle id, so the dev app has a login of its own and the two can run side by side.
     private static var query: [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: "local.raven-mac", kSecAttrAccount: "login"]
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: Bundle.main.bundleIdentifier ?? "local.raven-mac", kSecAttrAccount: "login"]
     }
 
     /// Returns nil when there is no saved login. Can wait for a long time: after a rebuild macOS asks the user.
@@ -27,7 +28,7 @@ nonisolated enum CredentialStore {
         try await offMain {
             // Not an update: an item of an earlier build refuses that when the user denied access to it.
             SecItemDelete(query as CFDictionary)
-            let status = SecItemAdd(query.merging([kSecValueData: data, kSecAttrLabel: "Raven"]) { $1 } as CFDictionary, nil)
+            let status = SecItemAdd(query.merging([kSecValueData: data, kSecAttrLabel: Bundle.main.object(forInfoDictionaryKey: "CFBundleName") ?? "Raven"]) { $1 } as CFDictionary, nil)
             guard status == errSecSuccess else { throw AccessDenied() }
         }
     }
@@ -47,30 +48,4 @@ nonisolated enum CredentialStore {
             queue.async { continuation.resume(with: Result { try work() }) }
         }
     }
-}
-
-/// Login from the environment, for debug builds only. Keeps test runs away from the Keychain and from system dialogs.
-nonisolated enum TestMode {
-    #if DEBUG
-    static let isOn = environment["RAVEN_TEST_SERVER"] != nil || environment["RAVEN_TEST_JSON"] != nil || environment["RAVEN_SELFTEST"] != nil
-    static let credentials = credentials(for: environment["RAVEN_TEST_USER"] ?? "alice")
-    private static var environment: [String: String] { ProcessInfo.processInfo.environment }
-
-    static func credentials(for user: String) -> Credentials? {
-        struct Server: Decodable {
-            struct Login: Decodable { var key, secret: String }
-            var url: URL
-            var socketURL: URL?
-            var alice, bob: Login
-        }
-        let data = environment["RAVEN_TEST_JSON"].map { Data($0.utf8) }
-            ?? environment["RAVEN_TEST_SERVER"].flatMap { try? Data(contentsOf: URL(filePath: $0)) }
-        guard let data, let server = try? JSONDecoder().decode(Server.self, from: data) else { return nil }
-        let login = user == "bob" ? server.bob : server.alice
-        return Credentials(siteURL: server.url, apiKey: login.key, apiSecret: login.secret, socketURL: server.socketURL)
-    }
-    #else
-    static let isOn = false
-    static let credentials: Credentials? = nil
-    #endif
 }

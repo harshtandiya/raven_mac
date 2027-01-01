@@ -99,7 +99,7 @@ extension SelfTest {
         await wait("presence: and goes out on reconnect") { FakeSite.count(report) == before + 1 }
 
         await session.leavePresenceBeforeQuit()
-        check("quit: no timer is left that would say active again", session.timerKeys.isDisjoint(with: ["active", "away"]))
+        check("quit: no timer is left that would say active again", session.timerKeysForChecks.isDisjoint(with: ["active", "away"]))
         session.stop()
     }
 
@@ -260,21 +260,17 @@ extension SelfTest {
         let load = session.load("general")
         session.later("soon", after: .seconds(60)) {}
         session.stop()
-        check("stop: cancels loads and timers", load.isCancelled && session.timerKeys.isEmpty)
+        check("stop: cancels loads and timers", load.isCancelled && session.timerKeysForChecks.isEmpty)
         session.later("late", after: .seconds(60)) {}
-        check("stop: nothing is timed after it", session.timerKeys.isEmpty)
+        check("stop: nothing is timed after it", session.timerKeysForChecks.isEmpty)
     }
 
     // MARK: Focus and columns
 
-    private static func splitItems(_ host: NSView) -> [NSSplitViewItem] {
-        views(NSSplitView.self, in: host).compactMap { $0.delegate as? NSSplitViewController }.flatMap(\.splitViewItems)
-    }
-
     static func checkFocusAndColumns() async {
-        var (session, root) = seededSession()
+        let (session, _) = seededSession()
         session.select("dm1")
-        guard var (window, host) = realWindow(session, width: 1400, height: 700) else { return }
+        guard let (window, host) = realWindow(session, width: 1400, height: 700) else { return }
         await pause(800)
         let tables = views(NSTableView.self, in: host)
         let areas = tables.first { $0.convert($0.bounds, to: nil).minX < 20 }
@@ -313,25 +309,6 @@ extension SelfTest {
         let room = areas.view(atColumn: 0, row: areas.selectedRow, makeIfNecessary: false)?.frame.width ?? 0
         print("      column 1: Notifications needs \(needed), has \(room), column \(areas.enclosingScrollView?.frame.width ?? 0)")
         check("column 1: every label fits with a two-digit count", needed <= room)
-        window.orderOut(nil)
-        session.stop()
-
-        // The system shuts the thread panel. It is presented anew once, not for ever.
-        (session, root) = seededSession()
-        session.select("dm1")
-        guard let made = realWindow(session, width: 1400, height: 700) else { return }
-        (window, host) = made
-        await pause(500)
-        session.openThread(root)
-        await pause(800)
-        let panel = splitItems(host).first { $0.behavior == .inspector }
-        panel?.isCollapsed = true
-        await pause(800)
-        check("panel: a first collapse is taken for a late one and undone", session.thread != nil && panel?.isCollapsed == false)
-        panel?.isCollapsed = true
-        await pause(800)
-        check("panel: a second one closes the thread", session.thread == nil)
-
         window.orderOut(nil)
         session.stop()
 

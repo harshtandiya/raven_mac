@@ -16,7 +16,6 @@ struct ListColumn: View {
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.large)
                 .padding(.horizontal, 10)
-                .padding(.bottom, 8)
             list
         }
         .padding(.top, Theme.gap)
@@ -31,14 +30,19 @@ struct ListColumn: View {
         }
     }
 
-    private var title: String {
+    /// The workspace whose channels are listed.
+    private var workspace: Workspace? {
+        guard case .workspace(let id) = session.area else { return nil }
+        return session.workspaceList.first { $0.id == id }
+    }
+
+    var title: String {
         switch session.area {
         case .directMessages: "Direct Messages"
         case .threads: "Threads"
         case .notifications: "Notifications"
         case .saved: "Saved"
-        case .workspace(let id):
-            session.workspaceList.count == 1 ? "Channels" : session.workspaceList.first { $0.id == id }?.name ?? "Channels"
+        case .workspace: workspace?.name ?? "Channels"
         }
     }
 
@@ -46,7 +50,8 @@ struct ListColumn: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text(title).font(.title3.weight(.semibold)).lineLimit(1).accessibilityAddTraits(.isHeader)
+            if let workspace { WorkspaceTile(workspace: workspace, size: 24, load: session.client.data(at:)) }
+            Text(title).font(.title3.weight(.semibold)).lineLimit(1).help(title).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             accessory.labelStyle(.iconOnly).buttonStyle(.borderless)
         }
@@ -103,8 +108,8 @@ extension View {
         return foregroundStyle(Color(nsColor: .textColor))
             .listRowBackground(
                 isSelected
-                    ? shape.fill(Theme.selected).shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
-                        .overlay { shape.strokeBorder(Theme.border) }.padding(.horizontal, 8)
+                    // No shadow: the list cuts it off at the edge of the row.
+                    ? shape.fill(Theme.selected).overlay { shape.strokeBorder(Theme.border) }.padding(.horizontal, 8)
                     : nil
             )
             .listRowSeparator(.hidden)
@@ -161,7 +166,8 @@ struct ChannelList: View {
                     .listRowSeparator(.hidden)
                     if showsNotJoined || !query.isEmpty { rows(section) }
                 } else {
-                    header(section.title).selectionDisabled().listRowSeparator(.hidden)
+                    header(section.title, isFirst: section.id == sections.first?.id)
+                        .selectionDisabled().listRowSeparator(.hidden)
                     rows(section)
                 }
             }
@@ -188,14 +194,15 @@ struct ChannelList: View {
         }
     }
 
-    private func header(_ title: String, icon: String? = nil) -> some View {
+    private func header(_ title: String, icon: String? = nil, isFirst: Bool = false) -> some View {
         HStack(spacing: 4) {
             if let icon { Image(systemName: icon) }
             Text(title)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
-        .padding(.top, 8)
+        // Under the search field there is room already.
+        .padding(.top, isFirst ? 0 : 8)
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -231,7 +238,7 @@ struct ChannelRow: View {
                 Image(systemName: "bell.slash.fill").foregroundStyle(.tertiary)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
         .opacity(channel.isMuted ? 0.55 : 1)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)

@@ -38,7 +38,7 @@ extension Session {
     /// The user's workspaces, and any other that one of their channels names.
     var workspaceList: [Workspace] {
         let named = Set(channels.values.filter { !$0.isDirectMessage && ($0.isMember || $0.kind == .open) }.map { $0.workspace ?? "" })
-        let missing = named.subtracting(workspaces.map(\.id)).sorted()
+        let missing = named.subtracting((workspaces + joinableWorkspaces).map(\.id)).sorted()
         return workspaces + missing.map { Workspace(id: $0, name: $0.isEmpty ? "Channels" : $0) }
     }
 
@@ -118,7 +118,7 @@ extension Session {
 
     /// At the start: the area and conversation of the last launch.
     func restoreSelection() {
-        let defaults = TestMode.isOn ? nil : UserDefaults.standard
+        let defaults = isTestRun ? nil : UserDefaults.standard
         let last = defaults?.string(forKey: Self.lastChannelKey).flatMap { channels[$0] }
         let stored = defaults?.string(forKey: Self.lastAreaKey).flatMap(Area.init(key:))
         if let last { lastSelected[areaOf(last)] = last.id }
@@ -138,13 +138,42 @@ extension Session {
     }
 
     func rememberArea() {
-        if !TestMode.isOn { UserDefaults.standard.set(area.key, forKey: Self.lastAreaKey) }
+        if !isTestRun { UserDefaults.standard.set(area.key, forKey: Self.lastAreaKey) }
+    }
+
+    func loadWorkspaces() async {
+        guard let found = try? await client.workspaces(), !isStopped else { return }
+        (workspaces, joinableWorkspaces) = found
+    }
+
+    /// Joins a public workspace and shows it.
+    func join(_ workspace: Workspace) {
+        guard busyIDs.insert(workspace.id).inserted else { return }
+        Task {
+            defer { busyIDs.remove(workspace.id) }
+            do {
+                try await client.joinWorkspace(workspace.id)
+            } catch {
+                guard !isStopped else { return }
+                show(notice: "Couldn't join \(workspace.name). \(error.userText)")
+                // It may be that the list was out of date.
+                return await loadWorkspaces()
+            }
+            guard !isStopped else { return }
+            // Said here too, so that it can be shown even if the reload fails.
+            joinableWorkspaces.removeAll { $0.id == workspace.id }
+            workspaces.append(workspace)
+            await loadWorkspaces()
+            await refreshChannels()
+            guard !isStopped else { return }
+            show(.workspace(workspace.id))
+        }
     }
 
     /// What the columns show besides channels and messages. Also after a reconnect.
     func refreshExtras() {
         Task {
-            if let found = try? await client.workspaces(), !isStopped { workspaces = found }
+            await loadWorkspaces()
             if let found = try? await client.pinnedChannelIDs(), !isStopped { pinnedIDs = found }
         }
         refetchUnreadThreads(after: .zero)

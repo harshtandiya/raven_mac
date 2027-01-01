@@ -46,7 +46,7 @@ struct SiteHTTP: Sendable {
     /// Adds the secret only for this site's own origin, over TLS or on this Mac.
     func authorize(_ request: inout URLRequest) {
         guard let credentials, let url = request.url, let origin = url.origin,
-              origin == siteURL.origin || origin == credentials.socketURL?.origin, url.isSafeForSecrets
+              origin == siteURL.origin || origin == credentials.liveURL.origin, url.isSafeForSecrets
         else { return }
         request.setValue("token \(credentials.apiKey):\(credentials.apiSecret)", forHTTPHeaderField: "Authorization")
     }

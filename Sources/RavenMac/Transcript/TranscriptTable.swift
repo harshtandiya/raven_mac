@@ -141,7 +141,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     #if DEBUG
     var modelForChecks: TranscriptModel { model }
-    var isMeasuring: Bool { idleTask != nil }
+    var isMeasuringForChecks: Bool { idleTask != nil }
     #endif
 
     func stop() {

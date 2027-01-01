@@ -3,29 +3,30 @@ import SwiftUI
 
 /// The surfaces and the few colors of the app, light and dark. Text uses the system styles.
 enum Theme {
-    static let canvas = color(0xF8F8F8, 0x1F1F1F)
-    static let card = color(0xFFFFFF, 0x171717)
-    static let selected = color(0xFFFFFF, 0x383838, contrast: (0xDCDCDB, 0x555555))
-    static let hover = color(0xEEEEED, 0x383838, contrast: (0xDADADA, 0x555555))
+    // `var`, not `let`: a debug run can try other values without a build (Debug/ThemeOverride.swift).
+    static var canvas = color(0xF8F8F8, 0x1F1F1F)
+    static var card = color(0xFFFFFF, 0x171717)
+    static var selected = color(0xFFFFFF, 0x383838, contrast: (0xDCDCDB, 0x555555))
+    static var hover = color(0xEEEEED, 0x383838, contrast: (0xDADADA, 0x555555))
     /// Column 1's selection, on the sidebar's own gray.
-    static let areaSelected = color(0xDCDCDB, 0x404040, contrast: (0xC4C4C4, 0x5C5C5C))
-    static let fill = color(0xF3F3F3, 0x292A29)
-    static let border = color(0xE2E2E2, 0x383838, contrast: (0x8A8A8A, 0x808080))
-    static let button = color(0x171717, 0xD9D9DA)
-    static let buttonInk = color(0xFFFFFF, 0x171717)
-    static let badge = color(0xE03434, 0xB03030)
-    static let online = color(0x43AC79, 0x1F9A5C)
-    static let mentionInk = color(0xB87408, 0xE39A3A)
-    static let mentionFill = color(0xFDF6E3, 0x331C06)
-    static let ownInk = color(0x0B6BCB, 0x7CBCF5)
-    static let ownFill = color(0xE6F2FE, 0x0D2A45)
-    static let unreadDot = color(0x1A86F0, 0x1A86F0)
-    static let codeFill = color(0xF8F8F8, 0x292A29)
+    static var areaSelected = color(0xDCDCDB, 0x404040, contrast: (0xC4C4C4, 0x5C5C5C))
+    static var fill = color(0xF3F3F3, 0x292A29)
+    static var border = color(0xE2E2E2, 0x383838, contrast: (0x8A8A8A, 0x808080))
+    static var button = color(0x171717, 0xD9D9DA)
+    static var buttonInk = color(0xFFFFFF, 0x171717)
+    static var badge = color(0xE03434, 0xB03030)
+    static var online = color(0x43AC79, 0x1F9A5C)
+    static var mentionInk = color(0xB87408, 0xE39A3A)
+    static var mentionFill = color(0xFDF6E3, 0x331C06)
+    static var ownInk = color(0x0B6BCB, 0x7CBCF5)
+    static var ownFill = color(0xE6F2FE, 0x0D2A45)
+    static var unreadDot = color(0x1A86F0, 0x1A86F0)
+    static var codeFill = color(0xF8F8F8, 0x292A29)
     /// The mark on a message that was just jumped to.
-    static let reveal = color(0xFFF4D3, 0x292A29)
+    static var reveal = color(0xFFF4D3, 0x292A29)
 
-    static let cardRadius: CGFloat = 12
-    static let gap: CGFloat = 5
+    static var cardRadius: CGFloat = 12
+    static var gap: CGFloat = 5
 
     /// The web app's colors for a person without a picture, in its order: green, amber, red, blue, violet, cyan, gray.
     private static let avatars: [(fill: Color, ink: Color)] = [
@@ -59,6 +60,23 @@ enum Theme {
                 srgbRed: CGFloat(value >> 16 & 0xFF) / 255, green: CGFloat(value >> 8 & 0xFF) / 255,
                 blue: CGFloat(value & 0xFF) / 255, alpha: 1)
         })
+    }
+}
+
+extension Animation {
+    /// Fast at first, so it answers at once. For what comes in or responds; keys never animate.
+    static func swift(_ duration: Double) -> Animation { .timingCurve(0.23, 1, 0.32, 1, duration: duration) }
+}
+
+/// For our own plain buttons. System buttons have a pressed look already.
+struct PressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed && reduceMotion ? 0.7 : 1)
+            .animation(.swift(0.12), value: configuration.isPressed)
     }
 }
 

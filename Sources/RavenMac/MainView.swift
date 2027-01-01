@@ -1,33 +1,33 @@
 import RavenKit
 import SwiftUI
 
-/// Areas, the list of the selected area, the conversation in a card, and a thread beside it.
+/// Column 1, and beside it the list of the selected area, the conversation in a card, and a thread in another.
 struct MainView: View {
     let session: Session
     @ViewState private var columns = NavigationSplitViewVisibility.all
     /// Column 1 was folded away here to make room, so it comes back here too.
     @ViewState private var isAutoHidden = false
-    @ViewState private var isSnappedShut = false
-    /// The thread that has been presented anew once already.
-    @ViewState private var snappedOpening = 0
     @ViewState private var width: CGFloat = 1180
+    /// The width right of column 1.
+    @ViewState private var paneWidth: CGFloat = 1020
+    /// As dragged. 0 until then, so the ideal width still counts.
+    @AppStorage("listWidth") private var listWidth = 0.0
+    @AppStorage("threadWidth") private var threadWidth = 0.0
 
     /// Below this the four columns do not fit side by side at their ideal widths.
     private static let widthForAll: CGFloat = 1150
 
-    private var isTight: Bool { session.thread != nil && session.selectedID != nil && width < Self.widthForAll }
-    private var hasColumnOne: Bool { columns != .doubleColumn && columns != .detailOnly }
+    private var isThreadBeside: Bool { session.thread != nil && session.selectedID != nil }
+    private var isTight: Bool { isThreadBeside && width < Self.widthForAll }
+    private var hasColumnOne: Bool { columns != .detailOnly }
 
     var body: some View {
         @Bindable var session = session
         NavigationSplitView(columnVisibility: $columns) {
             AreaList(session: session)
                 .navigationSplitViewColumnWidth(min: 140, ideal: 160, max: 200)
-        } content: {
-            ListColumn(session: session, isUnderTitleBar: hasColumnOne)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 252, max: 340)
         } detail: {
-            detail
+            panes
         }
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
@@ -39,57 +39,79 @@ struct MainView: View {
         .frame(minWidth: 0, maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onChange(of: isTight, initial: true) { fit() }
-        // Whoever shows column 1, or folds more away, decides about the columns from then on.
-        .onChange(of: columns) { if columns != .doubleColumn { isAutoHidden = false } }
+        // Whoever shows column 1 decides about the columns from then on.
+        .onChange(of: columns) { if columns != .detailOnly { isAutoHidden = false } }
     }
 
     private func fit() {
         if isTight, hasColumnOne {
             isAutoHidden = true
-            columns = .doubleColumn
+            columns = .detailOnly
         } else if !isTight, isAutoHidden {
             isAutoHidden = false
             columns = .all
         }
     }
 
-    private var detail: some View {
-        ConversationCard(session: session)
-            .card()
-            .padding(Theme.gap)
-            .background(Theme.canvas)
-            // With the whole detail alone, the window buttons sit over its left edge.
-            .ignoresSafeArea(.container, edges: columns == .detailOnly ? [] : .top)
-            .inspector(isPresented: isThreadShown) {
-                threadPanel
-                    .inspectorColumnWidth(min: 280, ideal: 318, max: 480)
-                    .interactiveDismissDisabled()
-            }
-    }
-
-    private var isThreadBeside: Bool { session.thread != nil && session.selectedID != nil }
-
-    /// A `false` from SwiftUI while a thread is open is an earlier close that ends late and has folded the panel up
-    /// again, so it is presented anew. Once: a second `false` means the system wants it shut, and asking again
-    /// would go round for ever.
-    private var isThreadShown: Binding<Bool> {
-        Binding { isThreadBeside && !isSnappedShut } set: {
-            guard !$0, isThreadBeside, !isSnappedShut else { return }
-            guard snappedOpening != session.threadOpenings else { return session.closeThread() }
-            snappedOpening = session.threadOpenings
-            isSnappedShut = true
-            Task { isSnappedShut = false }
-        }
-    }
-
-    @ViewBuilder private var threadPanel: some View {
-        if let thread = session.thread, isThreadBeside {
-            ThreadPane(session: session, thread: thread, isPage: false)
+    /// Not columns of the split view, and no `.inspector`: SwiftUI draws a line beside those and has no switch for it.
+    private var panes: some View {
+        let widths = PaneWidths(list: listWidth, thread: threadWidth, available: paneWidth, hasThread: isThreadBeside)
+        return HStack(spacing: 0) {
+            ListColumn(session: session, isUnderTitleBar: hasColumnOne)
+                .frame(width: widths.list)
+            handle(PaneHandle(name: "Width of the list", width: widths.list, range: widths.listRange) { listWidth = $0 })
+            ConversationCard(session: session)
                 .card()
-                .padding(Theme.gap)
-                .background(Theme.canvas)
+                .padding(.vertical, Theme.gap)
                 .ignoresSafeArea(.container, edges: .top)
+            if let thread = session.thread, isThreadBeside {
+                handle(PaneHandle(name: "Width of the thread", width: widths.thread, range: widths.threadRange, isOnRight: true) {
+                    threadWidth = $0
+                })
+                ThreadPane(session: session, thread: thread, isPage: false)
+                    .card()
+                    .frame(width: widths.thread)
+                    .padding(.vertical, Theme.gap)
+                    .ignoresSafeArea(.container, edges: .top)
+            }
         }
+        .padding(.trailing, Theme.gap)
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
+        .background(Theme.canvas)
+    }
+
+    /// As wide as the gap, but a little more to take hold of, over the edges of its neighbors.
+    private func handle(_ handle: PaneHandle) -> some View {
+        handle
+            .frame(width: Theme.gap + 4)
+            .padding(.horizontal, -2)
+            .ignoresSafeArea(.container, edges: .top)
+            .zIndex(1)
+    }
+}
+
+/// What the panes beside the conversation get, and how far each can be dragged. The conversation gets the rest.
+struct PaneWidths {
+    static let listLimits: ClosedRange<CGFloat> = 220...340
+    static let threadLimits: ClosedRange<CGFloat> = 280...480
+    static let conversationMinimum: CGFloat = 320
+
+    let list, thread: CGFloat
+    let listRange, threadRange: ClosedRange<CGFloat>
+
+    /// `list` and `thread` are the dragged widths, 0 for none.
+    init(list: Double, thread: Double, available: CGFloat, hasThread: Bool) {
+        let room = available - Theme.gap * (hasThread ? 3 : 2) - Self.conversationMinimum
+        func fitted(_ dragged: Double, ideal: CGFloat, _ limits: ClosedRange<CGFloat>, room: CGFloat)
+            -> (CGFloat, ClosedRange<CGFloat>)
+        {
+            let range = limits.lowerBound...max(limits.lowerBound, min(limits.upperBound, room))
+            return (min(max(dragged > 0 ? dragged : ideal, range.lowerBound), range.upperBound), range)
+        }
+        // The list gives way before the thread does.
+        (self.thread, threadRange) = fitted(thread, ideal: 318, Self.threadLimits, room: room - Self.listLimits.lowerBound)
+        (self.list, listRange) = fitted(list, ideal: 252, Self.listLimits, room: room - (hasThread ? self.thread : 0))
     }
 }
 
@@ -99,10 +121,7 @@ struct StatusBar: View {
 
     var body: some View {
         if let rejection = session.rejection {
-            bar {
-                Label("Live updates are off: \(rejection)", systemImage: "bolt.slash.fill").lineLimit(2)
-                Button("Try Again", action: session.retryConnection).controlSize(.small)
-            }
+            off(rejection)
         } else if let notice = session.notice {
             bar {
                 Label(notice, systemImage: "exclamationmark.triangle.fill").lineLimit(2)
@@ -110,11 +129,20 @@ struct StatusBar: View {
                     Button("Open in Browser") { session.openInBrowser(url: url) }.controlSize(.small)
                 }
             }
+        } else if let address = session.missingServer {
+            off("no live server at \(address)")
         } else if session.isOffline {
             bar {
                 ProgressView().controlSize(.mini)
                 Text("Reconnecting…")
             }
+        }
+    }
+
+    private func off(_ reason: String) -> some View {
+        bar {
+            Label("Live updates are off: \(reason)", systemImage: "bolt.slash.fill").lineLimit(2)
+            Button("Try Again", action: session.retryConnection).controlSize(.small)
         }
     }
 

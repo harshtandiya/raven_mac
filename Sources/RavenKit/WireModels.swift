@@ -144,9 +144,22 @@ extension MessagePage {
 }
 
 extension Workspace {
-    /// A public workspace the user has not joined is in the reply too, without a member name.
+    /// One the user is in: only those have a member name.
     init?(_ row: WireObject) {
-        guard let id = row.string("name"), row.string("workspace_member_name") != nil else { return nil }
+        guard row.string("workspace_member_name") != nil else { return nil }
+        self.init(named: row)
+    }
+
+    /// One the user can join, by the web app's rule: public, not by invite only, and not joined yet.
+    init?(joinable row: WireObject) {
+        guard row.string("workspace_member_name") == nil, row.string("type") == "Public",
+              row.flag("can_only_join_via_invite") != true
+        else { return nil }
+        self.init(named: row)
+    }
+
+    private init?(named row: WireObject) {
+        guard let id = row.string("name") else { return nil }
         self.init(id: id, name: row.string("workspace_name") ?? id, logoPath: row.string("logo"))
     }
 }

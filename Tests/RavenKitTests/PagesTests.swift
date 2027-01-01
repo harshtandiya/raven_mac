@@ -24,12 +24,23 @@ struct PagesTests {
         }
     }
 
-    @Test func workspacesAreOnlyThoseIAmIn() async throws {
+    @Test func workspacesIAmInAreKeptApartFromThoseICanJoin() async throws {
         let client = replying("workspaces.test", """
-            [{"name": "Acme", "workspace_name": "Acme Inc", "logo": "/files/a.png", "workspace_member_name": "m1"},
-             {"name": "Public one", "workspace_member_name": null}, {"workspace_member_name": "m2"}, 7]
+            [{"name": "Acme", "workspace_name": "Acme Inc", "logo": "/files/a.png", "type": "Public", "workspace_member_name": "m1"},
+             {"name": "Open", "type": "Public", "can_only_join_via_invite": 0, "workspace_member_name": null},
+             {"name": "Invite", "type": "Public", "can_only_join_via_invite": 1}, {"name": "Closed", "type": "Private"},
+             {"workspace_member_name": "m2"}, 7]
             """)
-        #expect(try await client.workspaces() == [Workspace(id: "Acme", name: "Acme Inc", logoPath: "/files/a.png")])
+        let list = try await client.workspaces()
+        #expect(list.joined == [Workspace(id: "Acme", name: "Acme Inc", logoPath: "/files/a.png")])
+        #expect(list.joinable == [Workspace(id: "Open", name: "Open")])
+    }
+
+    @Test func joiningAWorkspaceNamesIt() async throws {
+        let client = replying("joinspace.test", "{}")
+        try await client.joinWorkspace("Book Club")
+        let call = try #require(calls("joinspace.test").first)
+        #expect(call.method == "raven.api.workspaces.join_workspace" && call.body == ["workspace": "Book Club"])
     }
 
     @Test func pinnedChannelsAndMembers() async throws {

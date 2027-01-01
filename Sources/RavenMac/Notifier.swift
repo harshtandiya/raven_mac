@@ -10,7 +10,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     private let log = Logger(subsystem: "local.raven-mac", category: "notifications")
     /// The notification center crashes in a process without a bundle.
-    private let center = TestMode.isOn || Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
+    private let center = isTestRun || Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
     /// One notification per message, also when two events tell about it.
     private(set) var postedIDs: Set<String> = []
 

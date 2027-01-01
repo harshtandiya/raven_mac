@@ -14,6 +14,16 @@ public struct Credentials: Codable, Sendable, Equatable {
         self.apiSecret = apiSecret
         self.socketURL = socketURL
     }
+
+    /// Where the live server is. A bench on this Mac serves it on a port of its own, 1000 above the site's
+    /// (8000 and 9000, 8001 and 9001), so that is the guess when no socket address was given.
+    public var liveURL: URL {
+        if let socketURL { return socketURL }
+        guard URL.isLocal(host: siteURL.host(percentEncoded: false) ?? ""), let port = siteURL.port, port <= 64_535,
+              var parts = URLComponents(url: siteURL, resolvingAgainstBaseURL: false) else { return siteURL }
+        parts.port = port + 1000
+        return parts.url ?? siteURL
+    }
 }
 
 /// From `raven.api.raven_mobile.get_client_id`, which needs no login.

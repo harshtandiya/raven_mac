@@ -47,6 +47,42 @@ struct AvatarView: View {
     private var path: String? { user?.imagePath }
 }
 
+/// A workspace's logo on a small square, or the first letter of its name.
+struct WorkspaceTile: View {
+    let workspace: Workspace
+    var size: CGFloat = 20
+    let load: (String) async throws -> Data
+
+    @ViewState private var image: CGImage?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        ZStack {
+            if let image = path.flatMap(AvatarCache.cached) ?? image {
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
+            } else {
+                Rectangle().fill(Theme.fill)
+                // A whole character, in any script.
+                Text(workspace.name.prefix(1).uppercased())
+                    .font(.system(size: (size * 0.52).rounded(), weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Theme.border) }
+        .accessibilityHidden(true)
+        .task(id: path) {
+            guard path.flatMap(AvatarCache.cached) == nil else { return }
+            image = nil
+            guard let path else { return }
+            image = await AvatarCache.image(at: path, load: load)
+        }
+    }
+
+    private var path: String? { workspace.logoPath.flatMap { $0.isEmpty ? nil : $0 } }
+}
+
 /// Faces that overlap, for the replies of a thread or the members of a channel.
 struct AvatarStack: View {
     let users: [(user: User?, name: String)]

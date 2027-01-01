@@ -163,7 +163,7 @@ struct ClientLiveTests {
         let asBob = SiteHTTP(siteURL: server.url, credentials: server.credentials(server.bob))
         let me = server.alice.user
 
-        #expect(try await alice.workspaces().contains { $0.id == "Acme" })
+        #expect(try await alice.workspaces().joined.contains { $0.id == "Acme" })
         #expect(try await alice.memberIDs(of: random).contains(server.bob.user))
         #expect(try await alice.openDirectMessage(with: server.bob.user) == server.channels["dm_alice_bob"])
 
@@ -275,6 +275,16 @@ struct ClientLiveTests {
         for id in threads {
             await #expect(throws: (any Error).self) { try await alice.threadSummary(id) }
         }
+        await connection.stop()
+    }
+
+    @Test func aLocalBenchNeedsNoSocketAddress() async throws {
+        var credentials = server.credentials(server.alice)
+        credentials.socketURL = nil
+        let connection = RealtimeConnection(credentials: credentials, siteName: server.site)
+        let log = EventLog(connection)
+        await connection.start()
+        try await eventually { log.all.first == "connected" }
         await connection.stop()
     }
 

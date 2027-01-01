@@ -3,24 +3,28 @@ import AppKit
 import RavenKit
 import SwiftUI
 
-/// Checks that need the app target. `RAVEN_SELFTEST=1` runs them, plus snapshots of the views, and exits.
-/// `RAVEN_SELFTEST=live` runs two real sessions against the test server, `RAVEN_SELFTEST=transcript` checks the message list.
-/// No window ever appears.
+/// Checks that need the app target, run by `scripts/check.sh`. `RAVEN_SELFTEST=1` runs the checks, `=screens` draws
+/// every scene, `=live` runs two real sessions against the test server, `=transcript` checks the message list.
+/// Each run has a time limit (`Watchdog`). No window ever appears.
 enum SelfTest {
     private static var failures = 0
     static var snapshotFolder: URL {
-        let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let isSandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
         return isSandboxed ? .temporaryDirectory : repo.appending(path: ".local/snapshots")
     }
 
     static func runAndExit() -> Never {
         NSApplication.shared.setActivationPolicy(.prohibited)
+        Watchdog.start()
         let mode = ProcessInfo.processInfo.environment["RAVEN_SELFTEST"]
         Task {
             switch mode {
             case "live":
                 await checkLive()
+            case "screens":
+                // Its own run: every scene takes a second, and one run has a time limit.
+                await takeScreens()
             case "transcript":
                 failures = await TranscriptCheck.run(snapshots: snapshotFolder)
             default:
@@ -35,10 +39,10 @@ enum SelfTest {
                 await checkColumns()
                 await checkStateFixes()
                 await checkFocusAndColumns()
+                await checkSidebar()
                 await checkWrappedDraft()
                 await checkRealWindow()
-                await takeSnapshots()
-                await takeScreens()
+                await checkInput()
             }
             print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
             exit(failures == 0 ? 0 : 1)
@@ -49,6 +53,7 @@ enum SelfTest {
 
     static func check(_ name: String, _ isTrue: Bool) {
         print(isTrue ? "ok    \(name)" : "FAIL  \(name)")
+        Watchdog.note("the step after the check \"\(name)\"")
         if !isTrue { failures += 1 }
     }
 
@@ -536,28 +541,22 @@ enum SelfTest {
         await pause(600)
         session.openThread(root)
         await pause(600)
-        check("window: channel and thread are laid out", composers().count == 2 && splits().count == 2)
+        // One split view: column 1 and the rest.
+        check("window: channel and thread are laid out", composers().count == 2 && splits().count == 1)
         for width in widths + widths.reversed() { await resize(width) }
         await resize(minimum.width, minimum.height)
 
-        // A thread opened while the panel is still closing must stay, and be seen.
-        let panel = splits().flatMap(\.splitViewItems).first { $0.behavior == .inspector }
+        // A thread opened just after one closed must stay, and be seen.
         for gap in [0, 30, 60, 150, 250, 400] {
             session.closeThread()
             await pause(gap)
             session.openThread(root)
             await pause(900)
-            check("window: reopened \(gap) ms after closing, the thread stays open", session.thread?.id == thread && panel?.isCollapsed == false)
-        }
-        // As a drag of the divider as far as it goes.
-        if let split = splits().last(where: { $0.splitViewItems.contains { $0.behavior == .inspector } }) {
-            split.splitView.setPosition(window.frame.width, ofDividerAt: 0)
-            await pause(900)
-            check("window: the panel cannot be dragged shut", session.thread != nil && panel?.isCollapsed == false)
-            print("      inspector canCollapse \(panel?.canCollapse == true), width \(panel?.viewController.view.frame.width ?? 0)")
+            check("window: reopened \(gap) ms after closing, the thread stays open",
+                  session.thread?.id == thread && composers().count == 2)
         }
 
-        // The outer split holds the sidebar.
+        // The split view holds the sidebar.
         let sidebar = splits().first { $0.splitViewItems.first?.behavior == .sidebar }?.splitViewItems.first
         check("window: has a sidebar to collapse", sidebar != nil)
         for width in [1600, minimum.width] {
@@ -582,7 +581,9 @@ enum SelfTest {
         await pause(600)
         session.openThread(root)
         await pause(300)
-        check("window: a thread opens at the minimum width", composers().count == 2)
+        check("window: a thread opens at the minimum width",
+              composers().count == 2 && composers().allSatisfy { $0.visibleRect.width > 150 })
+        print("      window: composer widths at \(Int(minimum.width)) points: \(composers().map { Int($0.visibleRect.width) })")
         let long = Array(repeating: "A long line that wraps in a narrow composer, again and again.", count: 30).joined(separator: "\n")
         for text in [long, "", long] {
             session.drafts[main] = .init(text: text)
@@ -594,7 +595,6 @@ enum SelfTest {
         await pause(200)
         sidebar?.isCollapsed = false
         await pause(500)
-        // Off screen the panel's slide does not run. A change of the sidebar puts it in its place.
         session.drafts = [:]
         await resize(1000, 600)
         for isCollapsed in [true, false] {
@@ -632,27 +632,6 @@ enum SelfTest {
         )
     }
 
-    private static func takeSnapshots() async {
-        let session = syntheticSession()
-        let general = "general"
-        await snapshot("login", LoginView(message: nil) { _ in }, width: 640, height: 560)
-        await snapshot("login-error", LoginView(message: "The site no longer accepts your key. Please log in again.") { _ in }, width: 640, height: 560)
-        await snapshot("sidebar", ListColumn(session: session, isUnderTitleBar: true), width: 252, height: 480)
-        await snapshot("switcher", QuickSwitcher(session: session).padding(40), width: 540, height: 480)
-        await snapshot("switcher-query", QuickSwitcher(session: session, query: "des").padding(40), width: 540, height: 200)
-
-        let composer = ComposerView(session: session, channelID: general)
-        await snapshot("composer-empty", composer, width: 560, height: 70)
-        session.drafts[general] = .init(
-            text: "First line\nA second line that is long enough to wrap around when the window is not very wide at all, नमस्ते दुनिया",
-            replyTo: message(1, by: "u1", "Which database should we use for the search index?")
-        )
-        await snapshot("composer-reply", composer, width: 560, height: 160)
-        session.show(notice: "Couldn't react. Can't reach the site.")
-        await snapshot("status-bar", StatusBar(session: session), width: 560, height: 40)
-        await checkInput()
-    }
-
     static func offscreenWindow(_ view: some View, width: CGFloat, height: CGFloat, appearance: NSAppearance.Name = .aqua) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -664,26 +643,34 @@ enum SelfTest {
         return window
     }
 
-    private static func snapshot(_ name: String, _ view: some View, width: CGFloat, height: CGFloat, showsTitleBar: Bool = false) async {
+    /// The view drawn into a picture, without the window server.
+    static func bitmap(of view: NSView) -> NSBitmapImageRep? {
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width) * 2, pixelsHigh: Int(view.bounds.height) * 2, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        bitmap.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return bitmap
+    }
+
+    static func snapshot(_ name: String, _ view: some View, width: CGFloat, height: CGFloat) async {
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let window = offscreenWindow(view, width: width, height: height, appearance: appearance)
             // Lists fill their rows on the next turns of the run loop.
             try? await Task.sleep(for: .milliseconds(150))
             // The frame view, so the toolbar and title are in the picture as well.
-            guard let frame = window.contentView?.superview,
-                  let content = showsTitleBar ? frame : window.contentView
-            else { return check("snapshot \(name)", false) }
-            save(content, as: "\(name)-\(suffix)")
+            guard let frame = window.contentView?.superview else { return check("snapshot \(name)", false) }
+            save(frame, as: "\(name)-\(suffix)")
         }
     }
 
-    static func save(_ content: NSView, as name: String) {
-        guard let bitmap = NSBitmapImageRep(
-                  bitmapDataPlanes: nil, pixelsWide: Int(content.bounds.width) * 2, pixelsHigh: Int(content.bounds.height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
-                  hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-              ) else { return check("snapshot \(name)", false) }
-        bitmap.size = content.bounds.size
-        content.cacheDisplay(in: content.bounds, to: bitmap)
+    static func save(_ view: NSView, as name: String) {
+        guard let bitmap = bitmap(of: view) else { return check("snapshot \(name)", false) }
+        save(bitmap, as: name)
+    }
+
+    static func save(_ bitmap: NSBitmapImageRep, as name: String) {
         let file = snapshotFolder.appending(path: "shell-\(name).png")
         do {
             try FileManager.default.createDirectory(at: snapshotFolder, withIntermediateDirectories: true)
@@ -699,7 +686,7 @@ enum SelfTest {
     }
 
     /// Feeds commands to a real text view the way AppKit does after the input method had its turn.
-    private static func checkInput() async {
+    static func checkInput() async {
         var text = ""
         var commands: [Selector] = []
         let view = ChatTextView(text: Binding { text } set: { text = $0 }, placeholder: "") { commands.append($0); return true }
@@ -873,7 +860,7 @@ enum SelfTest {
         }
         check("the server knows the mention is read", left.isEmpty)
 
-        await snapshot("main", MainView(session: alice), width: 1000, height: 600, showsTitleBar: true)
+        await snapshot("main", MainView(session: alice), width: 1000, height: 600)
         await checkThread(alice, bob, room: room)
         alice.stop()
         bob.stop()
@@ -891,7 +878,7 @@ enum SelfTest {
         check("a thread has replies of its own", alice.windows[root.id]?.items.isEmpty == false)
         check("the channel stays beside it, divider and draft unchanged", alice.visibleIDs == [room, root.id]
             && alice.firstUnreadIDs[room] == divider && alice.drafts[room]?.text == draft)
-        await snapshot("main-thread", MainView(session: alice), width: 1000, height: 600, showsTitleBar: true)
+        await snapshot("main-thread", MainView(session: alice), width: 1000, height: 600)
         try? await Task.sleep(for: .seconds(2))
 
         let posted = alice.notifier.postedIDs

@@ -31,12 +31,18 @@ final class FakeSocketServer: Sendable {
     private let listener: NWListener
     private let state: Mutex<State>
     private let upgrade: Headers
+    private let listening = Listening()
 
-    init(_ behavior: Behavior = Behavior()) async throws {
+    private final class Listening: Sendable {
+        let state = Mutex<NWListener.State>(.setup)
+    }
+
+    init(_ behavior: Behavior = Behavior(), port: UInt16? = nil) async throws {
         state = Mutex(State(behavior: behavior))
         let parameters = NWParameters.tcp
         // Loopback only, so macOS has no reason to ask about incoming connections.
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port.flatMap(NWEndpoint.Port.init) ?? .any)
+        parameters.allowLocalEndpointReuse = port != nil
         let upgrade = Headers()
         self.upgrade = upgrade
         if behavior.httpStatus == nil {
@@ -50,8 +56,10 @@ final class FakeSocketServer: Sendable {
         }
         listener = try NWListener(using: parameters)
         listener.newConnectionHandler = { [weak self] in self?.accept($0) }
+        let listening = listening
+        listener.stateUpdateHandler = { new in listening.state.withLock { $0 = new } }
         listener.start(queue: queue)
-        try await eventually { self.listener.port.map { $0.rawValue > 0 } ?? false }
+        try await eventually { listening.state.withLock { $0 == .ready } }
     }
 
     deinit {
@@ -59,13 +67,22 @@ final class FakeSocketServer: Sendable {
         state.withLock { $0.connections.forEach { $0.forceCancel() } }
     }
 
+    /// The socket address is said outright: without it a local port means "the socket server is 1000 above".
     var credentials: Credentials {
-        Credentials(siteURL: URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!, apiKey: "key", apiSecret: "secret")
+        let url = URL(string: "http://127.0.0.1:\(port)")!
+        return Credentials(siteURL: url, apiKey: "key", apiSecret: "secret", socketURL: url)
     }
     /// Text frames per connection, oldest connection first.
     var frames: [[String]] { state.withLock { $0.frames } }
     var headers: [String: String] { upgrade.values.withLock { $0 } }
 
+    var port: UInt16 { listener.port!.rawValue }
+    /// Returns when the port is free again.
+    func close() async throws {
+        listener.cancel()
+        dropAll()
+        try await eventually { self.listening.state.withLock { $0 == .cancelled } }
+    }
     func change(_ edit: (inout Behavior) -> Void) { state.withLock { edit(&$0.behavior) } }
     func dropAll() { state.withLock { $0.connections }.forEach { $0.forceCancel() } }
 
@@ -160,6 +177,7 @@ final class EventLog: Sendable {
         case .threadReply(let id, _, let count, let at): "thread reply \(id): \(count ?? -1)\(at == nil ? " after delete" : "")"
         case .unreadThread(let id, _): "unread thread \(id)"
         case .presenceChanged(let id, let isActive): "presence \(id): \(isActive)"
+        case .unreachable(let address): "unreachable \(address)"
         }
     }
 }

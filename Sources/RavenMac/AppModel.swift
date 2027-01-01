@@ -30,7 +30,7 @@ final class AppModel {
         let started = nextGeneration()
         Task {
             do {
-                let credentials = TestMode.isOn ? TestMode.credentials : try await CredentialStore.load()
+                let credentials = isTestRun ? testLogin : try await CredentialStore.load()
                 guard started == generation else { return }
                 if let credentials { await connect(credentials) } else { phase = .loggedOut(message: nil) }
             } catch {
@@ -62,7 +62,7 @@ final class AppModel {
         let session = try await Session.open(credentials, notifier: notifier)
         guard started == generation else { return }
         begin(session)
-        guard !TestMode.isOn else { return }
+        guard !isTestRun else { return }
         do {
             try await CredentialStore.save(credentials)
         } catch {
@@ -81,7 +81,7 @@ final class AppModel {
         AvatarCache.clear()
         TranscriptCache.clear()
         phase = .loggedOut(message: nil)
-        guard !TestMode.isOn else { return }
+        guard !isTestRun else { return }
         Task {
             do { try await CredentialStore.delete() } catch {
                 guard started == generation else { return }

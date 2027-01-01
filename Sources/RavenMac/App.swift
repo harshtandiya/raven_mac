@@ -1,11 +1,15 @@
 import RavenKit
 import SwiftUI
 
+/// Set in a test run, which only a debug build has. It leaves the Keychain, preferences and notifications alone.
+var isTestRun = false
+var testLogin: Credentials?
+
 @main
 enum Main {
     static func main() {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["RAVEN_SELFTEST"] != nil { SelfTest.runAndExit() }
+        DebugRun.start()
         #endif
         RavenMacApp.main()
     }
@@ -82,7 +86,7 @@ struct AppCommands: Commands {
                 area(.saved, "Saved", "4")
                 let workspaces = model.session?.workspaceList ?? []
                 ForEach(Array(workspaces.prefix(5).enumerated()), id: \.element.id) { index, workspace in
-                    area(.workspace(workspace.id), workspaces.count == 1 ? "Channels" : workspace.name, Character("\(index + 5)"))
+                    area(.workspace(workspace.id), workspace.name, Character("\(index + 5)"))
                 }
                 Divider()
                 Button("Previous Conversation") { model.session?.selectNeighbor(-1) }

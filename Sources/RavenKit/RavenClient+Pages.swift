@@ -2,9 +2,14 @@ import Foundation
 
 /// The calls behind workspaces, threads, notifications, saved messages and presence.
 extension RavenClient {
-    /// Only the workspaces the user is in. In the user's own order.
-    public func workspaces() async throws -> [Workspace] {
-        try rows(await http.get("raven.api.workspaces.get_list")).compactMap(Workspace.init)
+    /// The workspaces the user is in, in the user's own order, and apart from them those the user can join.
+    public func workspaces() async throws -> (joined: [Workspace], joinable: [Workspace]) {
+        let list = try rows(await http.get("raven.api.workspaces.get_list"))
+        return (list.compactMap { Workspace($0) }, list.compactMap { Workspace(joinable: $0) })
+    }
+
+    public func joinWorkspace(_ id: String) async throws {
+        try await http.post("raven.api.workspaces.join_workspace", ["workspace": id])
     }
 
     /// The web app calls these Favorites. They live on the user's own `Raven User`.
