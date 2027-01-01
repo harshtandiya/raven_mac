@@ -151,6 +151,17 @@ struct ClientTests {
         #expect(body.flag("is_custom") == true && body.string("emoji_name") == "parrot" && body.string("reaction") == "/files/p.gif")
     }
 
+    /// What the system's emoji picker can give: a skin tone, a family, a flag, a keycap, a variation selector.
+    @Test(arguments: ["👍🏽", "👨‍👩‍👧‍👦", "🇮🇳", "1️⃣", "❤️"])
+    func emojiOfSeveralScalarsIsSentWhole(emoji: String) async throws {
+        let host = "react-\(emoji.unicodeScalars.map { String($0.value, radix: 16) }.joined(separator: "-")).test"
+        let client = client(host) { _ in .init(body: #"{"message": "Ok"}"#) }
+        try await client.toggleReaction(emoji, on: "m")
+        let body = try #require(WireObject(StubProtocol.seen(host).first?.body))
+        #expect(body.string("reaction").map { Array($0.unicodeScalars) } == Array(emoji.unicodeScalars))
+        #expect(body.string("message_id") == "m" && body.flag("is_custom") != true)
+    }
+
     @Test func readOnlySiteDoesNotCountAsRead() async {
         let client = client("readonly.test") { _ in .init(body: #"{"message": false}"#) }
         await #expect(throws: RavenError.self) { try await client.markRead("c", upTo: "2026-12-31 19:13:05") }

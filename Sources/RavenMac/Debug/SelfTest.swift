@@ -72,6 +72,7 @@ enum SelfTest {
         ("checkAvatarCache", checkAvatarCache),
         ("checkPolls", checkPolls),
         ("checkLinks", checkLinks),
+        ("checkReactionPicker", checkReactionPicker),
     ]}
 
     /// `RAVEN_ONLY=settings,unread` leaves only the groups whose name has one of those words in it.
@@ -781,6 +782,7 @@ enum SelfTest {
             ("checkSearchLive", { await checkSearchLive(aliceLogin, bobLogin) }),
             ("checkPollsLive", { await checkPollsLive(aliceLogin, bobLogin) }),
             ("checkLinksLive", { await checkLinksLive(aliceLogin, bobLogin, room: room) }),
+            ("checkReactionPickerLive", { await checkReactionPickerLive(aliceLogin, bobLogin, dm: dm) }),
         ])
         for channel in [dm, room] {
             await deleteTestMessages(of: alice, in: channel)

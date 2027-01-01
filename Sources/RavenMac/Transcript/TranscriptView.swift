@@ -184,6 +184,8 @@ final class TranscriptModel {
     /// The conversation as shown, for the files that go together in Quick Look.
     @ObservationIgnored var items: [TranscriptItem] = []
     @ObservationIgnored var jumpToNewest: () -> Void = {}
+    /// The button's frame is in the hover toolbar.
+    @ObservationIgnored var pickReaction: (Message, CGRect) -> Void = { _, _ in }
 
     static func chip(_ messageID: String, _ key: String) -> String { "\(messageID)\n\(key)" }
 

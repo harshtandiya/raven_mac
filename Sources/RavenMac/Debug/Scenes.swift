@@ -45,6 +45,18 @@ struct UIScene {
             session.go(to: "general")
             session.openThread(root)
         },
+        app("toolbar-theirs", "the hover toolbar over another's message", hovering: ["general-1"]) { session, _, _ in
+            session.go(to: "general")
+        },
+        app("toolbar-mine", "the hover toolbar over my message", hovering: ["general-3"]) { session, _, _ in
+            session.go(to: "general")
+        },
+        app("toolbar-narrow", "both toolbars in the narrowest window", size: CGSize(width: 880, height: 600),
+            hovering: ["general-3", "general-2-10"]
+        ) { session, root, _ in
+            session.go(to: "general")
+            session.openThread(root)
+        },
         app("dms", "direct messages") { session, _, _ in session.go(to: "dm1") },
         app("threads", "the threads area with one open") { session, _, threads in
             session.show(.threads)
@@ -457,7 +469,7 @@ struct UIScene {
     /// The whole window, over a session with something in every list.
     private static func app(
         _ name: String, _ note: String, size: CGSize = CGSize(width: 1180, height: 740), focus: Int? = nil,
-        _ prepare: @escaping (Session, Message, [ThreadItem]) -> Void
+        hovering: [String] = [], _ prepare: @escaping (Session, Message, [ThreadItem]) -> Void
     ) -> UIScene {
         UIScene(name: name, note: note, size: size) { size, appearance in
             let (session, root, threads) = SelfTest.filledSession()
@@ -473,6 +485,7 @@ struct UIScene {
             SelfTest.lookKey(window)
             try? await Task.sleep(for: .milliseconds(900))
             if let focus { await SelfTest.focus(column: focus, of: window, host) }
+            for id in hovering { await SelfTest.showToolbar(on: id, in: window, host) }
             return Stage(window: window, host: host, session: session) {
                 window.orderOut(nil)
                 window.contentView = nil
