@@ -206,7 +206,7 @@ struct ThreadPane: View {
             GlassEffectContainer {
                 HStack(spacing: 8) {
                     Menu {
-                        if !session.mustJoin(thread.id), session.unmadeThreads[thread.id] == nil { Button("Leave Thread") { session.leave(thread.id) } }
+                        if session.canLeaveThread { Button("Leave Thread") { session.leave(thread.id) } }
                         Button("Open in Browser", action: session.openThreadInBrowser)
                     } label: {
                         Image(nsImage: menuEllipsis)

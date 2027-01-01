@@ -89,8 +89,9 @@ extension Session {
     }
 
     /// ↑ in an empty composer edits my last message only if that message is editable (never falls back).
+    /// `asking` only says whether it would.
     @discardableResult
-    func editLastMessage(in id: String) -> Bool {
+    func editLastMessage(in id: String, asking: Bool = false) -> Bool {
         guard edits[id] == nil, canModifyMessages(in: id),
               (drafts[id]?.text ?? "").isEmpty, drafts[id]?.files.isEmpty != false, drafts[id]?.gif == nil,
               // A message still on its way is my newest one: never skip past it.
@@ -100,7 +101,7 @@ extension Session {
               let last = windows[id]?.items.last(where: { $0.message.authorID == me.id && $0.message.kind != .system }),
               canEditInline(last.message)
         else { return false }
-        beginEdit(last.message)
+        if !asking { beginEdit(last.message) }
         return true
     }
 

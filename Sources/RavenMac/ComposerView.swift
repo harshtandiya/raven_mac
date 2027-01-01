@@ -9,8 +9,6 @@ struct ComposerView: View {
     @ViewState private var focusedID: String?
     @ViewState private var insertAtCount = 0
     @ViewState private var mentionPopup = MentionPopupPresenter()
-    /// The conversation the GIF picker was opened in.
-    @ViewState private var gifPickerID: String?
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
     @Environment(\.colorScheme) private var colorScheme
 
@@ -58,7 +56,7 @@ struct ComposerView: View {
         .onDisappear { mentionPopup.close() }
         .onChange(of: channelID) { _, newID in
             mentionPopup.close()
-            gifPickerID = nil
+            session.gifs.pickerID = nil
             session.ensureMembersLoadedForMentions(in: newID)
         }
         .onChange(of: session.onlineIDs) { _, newIDs in
@@ -188,7 +186,7 @@ struct ComposerView: View {
     }
 
     /// Opens the system file picker (multiple files allowed).
-    private func pickFiles() {
+    func pickFiles() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
@@ -217,7 +215,7 @@ struct ComposerView: View {
     private func gifButton(_ klipy: KlipyClient) -> some View {
         Button {
             mentionPopup.close()
-            gifPickerID = channelID
+            session.gifs.pickerID = channelID
         } label: {
             Text("GIF").font(.system(size: 11, weight: .bold)).frame(width: 24, height: 24).contentShape(.rect)
         }
@@ -225,13 +223,13 @@ struct ComposerView: View {
         .help("GIF")
         .accessibilityLabel("GIF")
         // Hidden while a message is edited: the picker does not come back by itself after.
-        .onDisappear { gifPickerID = nil }
-        .popover(isPresented: Binding(get: { gifPickerID == channelID }, set: { if !$0 { gifPickerID = nil } })) {
+        .onDisappear { if session.gifs.pickerID == channelID { session.gifs.pickerID = nil } }
+        .popover(isPresented: Binding(get: { session.gifs.pickerID == channelID }, set: { if !$0 { session.gifs.pickerID = nil } })) {
             GifPicker(search: GifSearch(klipy: klipy, state: session.gifs)) { gif, query in
-                gifPickerID = nil
+                session.gifs.pickerID = nil
                 session.stageGif(gif, query: query, in: channelID)
             } onClose: {
-                gifPickerID = nil
+                session.gifs.pickerID = nil
                 session.focusComposer(channelID)
             }
         }

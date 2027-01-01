@@ -79,6 +79,7 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Who is typing
 - Notifications for direct messages, mentions and replies in your threads, with a sound
 - Go to a channel or person, or to a message, from the same field (⌘K or ⌘F)
+- The commands of the window in the menu bar too, with ⌘N for a new message and ⌃Tab and ⌃⇧Tab for the next and previous conversation
 
 ## What does not work
 

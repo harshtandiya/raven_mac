@@ -36,6 +36,9 @@ struct RavenMacApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
 
+    /// One window, so no tabs: AppKit's Show Next Tab would also be ⌃Tab.
+    func applicationWillFinishLaunching(_ notification: Notification) { NSWindow.allowsAutomaticWindowTabbing = false }
+
     func applicationDidFinishLaunching(_ notification: Notification) { model.start() }
 
     func application(_ application: NSApplication, open urls: [URL]) { urls.forEach(model.openURL) }
@@ -71,74 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
-    }
-}
-
-struct AppCommands: Commands {
-    let model: AppModel
-
-    var body: some Commands {
-        CommandGroup(after: .appInfo) {
-            Button("Check for Updates…") {
-                model.openMainWindow()
-                Task { await model.updates.check(isAsked: true) }
-            }
-        }
-        CommandGroup(replacing: .newItem) {}
-        CommandGroup(replacing: .help) {}
-        CommandGroup(after: .textEditing) {
-            Group {
-                Button("Find…") {
-                    model.openMainWindow()
-                    model.session?.focusSearchField()
-                }
-                .keyboardShortcut("f")
-                Button("Find in Conversation…") {
-                    model.openMainWindow()
-                    model.session?.searchInCurrentConversation()
-                }
-                .keyboardShortcut("f", modifiers: [.command, .shift])
-            }
-            .disabled(model.session == nil)
-        }
-        CommandMenu("Go") {
-            Group {
-                Button("Search or Go To…") {
-                    model.openMainWindow()
-                    model.session?.focusSearchField()
-                }
-                .keyboardShortcut("k")
-                Divider()
-                area(.directMessages, "DMs", "1")
-                area(.threads, "Threads", "2")
-                area(.notifications, "Notifications", "3")
-                area(.saved, "Saved", "4")
-                let workspaces = model.session?.workspaceList ?? []
-                ForEach(Array(workspaces.prefix(5).enumerated()), id: \.element.id) { index, workspace in
-                    area(.workspace(workspace.id), workspace.name, Character("\(index + 5)"))
-                }
-                Divider()
-                Button("Previous Conversation") { model.session?.selectNeighbor(-1) }
-                    .keyboardShortcut(.upArrow, modifiers: .option)
-                Button("Next Conversation") { model.session?.selectNeighbor(1) }
-                    .keyboardShortcut(.downArrow, modifiers: .option)
-                Divider()
-                Button("Open in Browser") { model.session?.openInBrowser() }
-                    .keyboardShortcut("o", modifiers: [.command, .shift])
-            }
-            .disabled(model.session == nil)
-            Button("Close Thread") { model.session?.closeThread() }
-                .keyboardShortcut("[")
-                .disabled(model.session?.thread == nil || model.session?.selectedID == nil)
-        }
-    }
-
-    private func area(_ area: Area, _ title: String, _ key: Character) -> some View {
-        Button(title) {
-            model.openMainWindow()
-            model.session?.show(area)
-        }
-        .keyboardShortcut(KeyEquivalent(key))
     }
 }
 

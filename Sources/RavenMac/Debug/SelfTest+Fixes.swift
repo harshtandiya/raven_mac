@@ -559,7 +559,7 @@ extension SelfTest {
         window.makeFirstResponder(list)
         session.selectNeighbor(1)
         await wait(until: { focused() == session.selectedID })
-        check("focus: ⌥↓ moves on to the composer", focused() == session.selectedID)
+        check("focus: ⌃Tab moves on to the composer", focused() == session.selectedID)
 
         // Labels of the rail, in the selected row with a count too.
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })

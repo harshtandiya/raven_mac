@@ -8,7 +8,6 @@ struct AreaList: View {
     static let width: CGFloat = 84
 
     let session: Session
-    @ViewState private var isPickingWorkspace = false
 
     var body: some View {
         let workspaces = session.workspaceList
@@ -57,16 +56,17 @@ struct AreaList: View {
     /// A button, not a row to select: it leads to no list.
     private var more: some View {
         Button {
-            isPickingWorkspace = true
+            session.openForm = .joinWorkspace
         } label: {
             AreaRow(title: "More", icon: "ellipsis", count: 0)
         }
         .buttonStyle(.plain)
         .selectionDisabled()
         .help("Workspaces you can join")
-        .popover(isPresented: $isPickingWorkspace, arrowEdge: .trailing) {
-            JoinableList(session: session) { isPickingWorkspace = false }
+        .popover(isPresented: session.isShowing(.joinWorkspace), arrowEdge: .trailing) {
+            JoinableList(session: session) { session.openForm = nil }
         }
+        .onDisappear { session.isShowing(.joinWorkspace).wrappedValue = false }
     }
 
     private var selection: Binding<Area?> {

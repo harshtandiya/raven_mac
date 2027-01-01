@@ -4,11 +4,10 @@ import SwiftUI
 /// The + above my avatar. Only there for who may make a workspace.
 struct NewWorkspaceButton: View {
     let session: Session
-    @ViewState private var isShown = false
     @ViewState private var isHovered = false
 
     var body: some View {
-        Button { isShown = true } label: {
+        Button { session.openForm = .newWorkspace } label: {
             Label("New workspace", systemImage: "plus")
                 .labelStyle(.iconOnly)
                 .font(.system(size: 17))
@@ -22,8 +21,8 @@ struct NewWorkspaceButton: View {
         // A list longer than its room ends right above.
         .padding(.top, 6)
         .help("New workspace")
-        .popover(isPresented: $isShown, arrowEdge: .trailing) {
-            NewWorkspaceView(session: session) { isShown = false }
+        .popover(isPresented: session.isShowing(.newWorkspace), arrowEdge: .trailing) {
+            NewWorkspaceView(session: session) { session.openForm = nil }
         }
     }
 }

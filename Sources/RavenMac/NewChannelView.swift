@@ -5,15 +5,15 @@ import SwiftUI
 struct NewChannelButton: View {
     let session: Session
     let workspace: String
-    @ViewState private var isShown = false
 
     var body: some View {
         // The server says only on a try whether I may, so the button is always there.
-        Button("New channel", systemImage: "plus") { isShown = true }
+        Button("New channel", systemImage: "plus") { session.openForm = .newChannel }
             .help("New channel")
-            .popover(isPresented: $isShown) {
-                NewChannelView(session: session, workspace: workspace) { isShown = false }
+            .popover(isPresented: session.isShowing(.newChannel)) {
+                NewChannelView(session: session, workspace: workspace) { session.openForm = nil }
             }
+            .onDisappear { session.isShowing(.newChannel).wrappedValue = false }
     }
 }
 

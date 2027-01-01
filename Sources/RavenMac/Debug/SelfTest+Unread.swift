@@ -79,7 +79,7 @@ extension SelfTest {
         check("unread group: an open channel with news stays in its group",
               listed(session)[0] == "Unread: golf delta" && listed(session)[2] == "Channels: alpha bravo charlie foxtrot hotel")
         session.selectNeighbor(1)
-        check("unread group: ⌥↓ goes on from where it is shown, and then it moves up",
+        check("unread group: ⌃Tab goes on from where it is shown, and then it moves up",
               session.selectedID == "charlie" && listed(session)[0] == "Unread: bravo golf delta")
 
         session.select("delta")
@@ -121,14 +121,14 @@ extension SelfTest {
             return visited
         }
         let down = walk(1)
-        check("unread group: ⌥↓ visits each channel once, in the order shown", down == order)
+        check("unread group: ⌃Tab visits each channel once, in the order shown", down == order)
         check("unread group: what was stepped past is in its group again", listed(session) == [
             "Favourites: delta echo", "Channels: alpha bravo charlie foxtrot golf hotel", "Not Joined: india",
         ])
-        check("unread group: ⌥↑ goes back the same way", walk(-1) == Array(order.reversed()))
+        check("unread group: ⌃⇧Tab goes back the same way", walk(-1) == Array(order.reversed()))
         session.select("bravo")
         session.selectNeighbor(1)
-        check("unread group: after a click, ⌥↓ follows the screen", session.selectedID == "charlie")
+        check("unread group: after a click, ⌃Tab follows the screen", session.selectedID == "charlie")
 
         // Faster than the transcript loads: nothing is read, nothing moves.
         let quick = unreadSession()
@@ -139,7 +139,7 @@ extension SelfTest {
             quick.selectNeighbor(1)
             seen.append(quick.selectedID ?? "")
         }
-        check("unread group: ⌥↓ through channels that stay unread", seen == order && listed(quick) == atFirst)
+        check("unread group: ⌃Tab through channels that stay unread", seen == order && listed(quick) == atFirst)
         session.stop()
         quick.stop()
     }

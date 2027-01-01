@@ -98,11 +98,11 @@ extension Session {
 
     var directMessages: [Channel] { ChatLogic.directMessages(Array(channels.values)) }
 
-    /// The rows of column 2 that ⌥↑ and ⌥↓ step through.
+    /// The rows of column 2 that ⌃Tab and ⌃⇧Tab step through.
     private var steppableIDs: [String] {
         switch area {
         case .directMessages: directMessages.map(\.id)
-        // What I stepped past counts as still in Unread here, or ⌥↓ would come to it again further down.
+        // What I stepped past counts as still in Unread here, or ⌃Tab would come to it again further down.
         // ponytail: it keeps that place until a click or another area, also through a long pause.
         case .workspace(let id):
             sections(of: id, held: unreadHolds).filter { $0.kind != .notJoined }.flatMap(\.channels).map(\.id)

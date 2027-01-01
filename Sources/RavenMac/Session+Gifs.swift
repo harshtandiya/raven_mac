@@ -12,6 +12,8 @@ struct StagedGif: Equatable {
 final class GifState {
     /// Nil until the site has named a key. Without one there is no GIF button.
     var klipy: KlipyClient?
+    /// The conversation whose composer shows the picker. The menu bar opens it too.
+    var pickerID: String?
     /// The site's page came, with a key or without.
     @ObservationIgnored var isAnswered = false
     @ObservationIgnored var fetch: Task<Void, Never>?
@@ -69,5 +71,6 @@ extension Session {
         gifs.fetch?.cancel()
         gifs.klipy = nil
         gifs.trending = nil
+        gifs.pickerID = nil
     }
 }

@@ -103,7 +103,7 @@ extension SelfTest {
             && high == ["mention-new", "mention-old", "unread-old", "unread-new"])
     }
 
-    /// The same through a session, as column 2 and ⌥↓ see it.
+    /// The same through a session, as column 2 and ⌃Tab see it.
     private static func checkSettingsListing() {
         let session = syntheticSession(client: FakeSite.client())
         // One moment for all: "open" and "shown" are equally old, and a millisecond between them would order them.
@@ -135,7 +135,7 @@ extension SelfTest {
         session.select("fresh")
         check("settings: after another is selected it takes its place by activity", ids().prefix(2) == ["open", "shown"])
 
-        // ⌥↓ through the sorted list, each channel read before the next step.
+        // ⌃Tab through the sorted list, each channel read before the next step.
         session.unread = ["unread-new": 1, "mention-new": 1]
         session.select("open")
         session.select("unread-new")
@@ -145,7 +145,7 @@ extension SelfTest {
             session.selectNeighbor(1)
             if session.selectedID != visited.last { visited.append(session.selectedID ?? "") }
         }
-        check("settings: sorted by activity, ⌥↓ visits each channel once", visited == ["unread-new", "mention-new", "open", "shown", "fresh", "unread-old"])
+        check("settings: sorted by activity, ⌃Tab visits each channel once", visited == ["unread-new", "mention-new", "open", "shown", "fresh", "unread-old"])
         session.stop()
     }
 

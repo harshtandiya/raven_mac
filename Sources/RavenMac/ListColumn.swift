@@ -5,7 +5,6 @@ import SwiftUI
 struct ListColumn: View {
     let session: Session
     @ViewState private var query = ""
-    @ViewState private var isPickingPerson = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,9 +70,12 @@ struct ListColumn: View {
         @Bindable var session = session
         switch session.area {
         case .directMessages:
-            Button("New Message", systemImage: "plus") { isPickingPerson = true }
-                .help("New message")
-                .popover(isPresented: $isPickingPerson) { PersonPicker(session: session) { isPickingPerson = false } }
+            Button("New Message", systemImage: "plus") { session.openForm = .newMessage }
+                .help("New message (⌘N)")
+                .popover(isPresented: session.isShowing(.newMessage)) {
+                    PersonPicker(session: session) { session.openForm = nil }
+                }
+                .onDisappear { session.isShowing(.newMessage).wrappedValue = false }
         case .threads:
             // Filled while it hides something. "Other" has no unread threads to pick from.
             let isFiltering = session.threadUnreadOnly && session.threadScope == .mine
@@ -446,16 +448,15 @@ struct ChannelActions: View {
 
     var body: some View {
         Button("Mark as Read") { session.markAsRead(channel.id) }
-            .disabled(session.unread[channel.id] == nil && session.mentions[channel.id] == nil)
-        // Favourites are a part of a workspace's channel list.
-        if !channel.isDirectMessage, channel.isMember || channel.kind == .open {
+            .disabled(!session.canMarkAsRead(channel.id))
+        if session.canBeFavourite(channel) {
             Button(session.pinnedIDs.contains(channel.id) ? "Remove from Favourites" : "Add to Favourites") {
                 session.toggleFavourite(channel.id)
             }
         }
         Button("Copy Link") { session.copyLink(to: channel) }
         Button("Open in Browser") { session.openInBrowser(channel: channel) }
-        if channel.isMember, !channel.isDirectMessage, channel.kind != .open {
+        if session.canLeave(channel) {
             Divider()
             Button("Leave Channel") { session.leave(channel.id) }
         }

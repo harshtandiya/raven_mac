@@ -13,7 +13,7 @@ extension SelfTest {
         session.show(.directMessages)
         check("areas: DMs open the newest conversation", session.selectedID == "dm4")
         session.selectNeighbor(1)
-        check("areas: ⌥↓ steps through the list", session.selectedID == "dm3")
+        check("areas: ⌃Tab steps through the list", session.selectedID == "dm3")
         session.show(.workspace("Acme"))
         check("areas: a workspace returns to where I was", session.selectedID == "general")
         session.show(.threads)

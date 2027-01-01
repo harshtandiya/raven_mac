@@ -444,7 +444,7 @@ final class InputTextView: NSTextView {
     var onPasteImage: (PastedImage) -> Void = { _ in }
     var pasteboardProvider: () -> NSPasteboard = { .general }
     var wantsFocus: () -> Bool = { false }
-    /// The session asked for this input by name: a click, a pick from the search field, ⌥↑ and ⌥↓ do.
+    /// The session asked for this input by name: a click, a pick from the search field, ⌃Tab and ⌃⇧Tab do.
     var isAskedFor = false
 
     enum PastedImage {
@@ -669,12 +669,14 @@ final class TypeAnywhereView: NSView {
               // Not space, Return, Tab, Esc or Delete, and not the private range of arrows and function keys.
               !first.properties.isWhitespace, first.properties.generalCategory != .control,
               !(0xF700...0xF8FF).contains(first.value) else { return }
-        var inputs: [InputTextView] = []
-        func collect(_ view: NSView) {
-            if let input = view as? InputTextView { inputs.append(input) }
-            view.subviews.forEach(collect)
-        }
-        window.contentView.map(collect)
-        if let input = inputs.first(where: { $0.channelID == session.activeComposerID }) { window.makeFirstResponder(input) }
+        if let id = session.activeComposerID, let input = window.contentView?.input(for: id) { window.makeFirstResponder(input) }
+    }
+}
+
+extension NSView {
+    /// The composer's input for a conversation, here or further in.
+    func input(for channelID: String) -> InputTextView? {
+        if let input = self as? InputTextView, input.channelID == channelID { return input }
+        return subviews.lazy.compactMap { $0.input(for: channelID) }.first
     }
 }
