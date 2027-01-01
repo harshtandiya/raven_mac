@@ -905,7 +905,8 @@ enum SelfTest {
     }
 
     private static func checkThread(_ alice: Session, _ bob: Session, room: String) async {
-        guard let root = alice.windows[room]?.items.last(where: { $0.message.isThread })?.message else {
+        // One that Bob started: he may not be in a thread another test left behind.
+        guard let root = alice.windows[room]?.items.last(where: { $0.message.isThread && $0.message.authorID == bob.me.id })?.message else {
             return check("the channel has a thread", false)
         }
         let draft = "selftest channel \(UUID().uuidString)", answer = "selftest thread \(UUID().uuidString)"
@@ -921,8 +922,14 @@ enum SelfTest {
 
         let posted = alice.notifier.postedIDs
         let mention = "<p><span class=\"mention\" data-type=\"userMention\" data-id=\"\(alice.me.id)\" data-label=\"Alice\">@Alice</span> selftest</p>"
-        guard let inRoom = try? await bob.client.send(html: mention, to: room),
-              let inThread = try? await bob.client.send(html: mention, to: root.id) else { return check("bob can write in both", false) }
+        let inRoom: Message, inThread: Message
+        do {
+            inRoom = try await bob.client.send(html: mention, to: room)
+            inThread = try await bob.client.send(html: mention, to: root.id)
+        } catch {
+            print("      thread \(root.id): \(error)")
+            return check("bob can write in both", false)
+        }
         for sent in [inRoom, inThread] {
             await wait("it reaches alice") { alice.items(in: sent.channelID).contains { $0.message.id == sent.id } }
             alice.didSee(sent)
