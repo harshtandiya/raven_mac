@@ -73,7 +73,9 @@ extension Message {
             imageHeight: row.number("image_height") ?? row.number("thumbnail_height"),
             reactions: Reaction.list(row.fields["message_reactions"]), quote: Quote(row),
             isEdited: row.flag("is_edited") ?? false, isForwarded: row.flag("is_forwarded") ?? false,
-            isThread: row.flag("is_thread") ?? false
+            isThread: row.flag("is_thread") ?? false,
+            links: row.string("links"),
+            hideLinkPreview: row.flag("hide_link_preview") ?? false
         )
     }
 
@@ -140,7 +142,7 @@ extension MessagePage {
         guard let page = WireObject(reply), page.fields["messages"] is [Any] else { return nil }
         let messages = WireObject.list(page.fields["messages"]).compactMap { Message($0, channelID: channelID) }
         self.init(messages: messages.reversed(), hasOlder: !messages.isEmpty && page.flag("has_old_messages") ?? false,
-            lastVisit: page.string("last_visit"))
+            lastVisit: page.string("last_visit"), previews: LinkPreview.map(page.fields["previews"]))
     }
 }
 
