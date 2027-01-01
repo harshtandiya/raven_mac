@@ -59,6 +59,14 @@ struct ChannelHeader: View {
                     .accessibilityElement()
                     .accessibilityLabel(members.count == 1 ? "1 member" : "\(members.count) members")
             }
+            Button {
+                session.openSearch(in: channel.id)
+            } label: {
+                Image(systemName: "magnifyingglass")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Search in \(session.title(of: channel))")
+            .help("Search in this conversation (⇧⌘F)")
         }
         .padding(.horizontal, 14)
         .frame(height: headerHeight)
@@ -102,14 +110,18 @@ struct ConversationBody: View {
             TranscriptView(
                 channelID: id, items: items, users: session.users, channelNames: session.channelNames,
                 currentUserID: session.me.id, timeZone: session.site.timeZone, hasOlder: window?.hasOlder ?? false,
-                isLoadingOlder: window?.isLoadingOlder ?? false, firstUnreadID: session.firstUnreadIDs[id],
+                isLoadingOlder: window?.isLoadingOlder ?? false, hasNewer: window?.hasNewer ?? false,
+                isLoadingNewer: window?.isLoadingNewer ?? false, firstUnreadID: session.firstUnreadIDs[id],
                 threads: session.threadSummaries, polls: session.polls, pollNotices: session.pollNotices,
                 busyPollIDs: session.busyPollIDs, canVoteOnPolls: session.canVoteOnPoll(in: id),
                 onlineIDs: session.onlineIDs,
                 canCreateThread: session.canCreateThread(in: id), openThreadID: session.thread?.id, reveal: session.reveal,
+                jumpToLatestCount: session.jumpToLatestCounts[id] ?? 0,
                 linkPreviews: session.linkPreviews, siteURL: session.credentials.siteURL,
                 actions: TranscriptActions(
                     loadOlder: { session.loadOlder(in: id) },
+                    loadNewer: { session.loadNewer(in: id) },
+                    jumpToLatest: { session.jumpToLatest(in: id) },
                     didSee: session.didSee,
                     retry: session.retry,
                     discard: session.discard,

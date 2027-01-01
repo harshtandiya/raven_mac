@@ -77,6 +77,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     private var lastSeenAt = ""
     /// The oldest message when `loadOlder` was last called. Nil allows another call.
     private var olderRequestedAt: String?
+    /// The newest message when `loadNewer` was last called. Nil allows another call.
+    private var newerRequestedAt: String?
 
     /// Space above the first row and below the last. The same on both sides: AppKit mixes them up while it lays out.
     private static let inset: CGFloat = 10
@@ -209,27 +211,43 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         }
 
         let isReset = old?.channelID != new.channelID
+        let shouldJump = !isReset && new.jumpToLatestCount != (old?.jumpToLatestCount ?? 0)
+        let reachedPresent = old?.hasNewer == true && !new.hasNewer
         if isReset {
             olderRequestedAt = nil
+            newerRequestedAt = nil
             lastSeenAt = ""
             hasUserScrolled = false
             setNewCount(0)
             setFar(false)
             hover(nil)
             card.close()
-        } else if old?.isLoadingOlder == true, !new.isLoadingOlder {
-            // It ended. If it brought nothing, the next scroll may try again.
-            olderRequestedAt = nil
+        } else {
+            if old?.isLoadingOlder == true, !new.isLoadingOlder {
+                // It ended. If it brought nothing, the next scroll may try again.
+                olderRequestedAt = nil
+            }
+            if old?.isLoadingNewer == true, !new.isLoadingNewer {
+                newerRequestedAt = nil
+            }
+            if reachedPresent {
+                // Rows visible while detached were skipped by `didSee`; let `reportSeen` report them now.
+                lastSeenAt = ""
+            }
         }
         if needsMeasuring { forgetHeights() }
         let hasNewRows = isReset || old?.items != new.items || old?.firstUnreadID != new.firstUnreadID || old?.timeZone != new.timeZone
         if hasNewRows {
             let rows = TranscriptRow.rows(for: new.items, in: new.timeZone, firstUnreadID: new.firstUnreadID)
-            if isReset { reset(to: rows) } else { apply(rows) }
+            if isReset { reset(to: rows) } else { apply(rows, wasDetached: old?.hasNewer == true || new.hasNewer, shouldJump: shouldJump) }
+        } else if shouldJump {
+            position = .bottom(slack: 0)
+            settle()
         } else if needsMeasuring {
             settle()
         }
         if pendingReveal != nil || (previewChanged && !hasNewRows) { settle() } else if !isReset, !hasNewRows { afterMove() }
+        else if reachedPresent { reportSeen() }
         if rows.isEmpty { hover(nil) }
     }
 
@@ -260,8 +278,10 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         }
     }
 
-    private func apply(_ new: [TranscriptRow]) {
+    private func apply(_ new: [TranscriptRow], wasDetached: Bool = false, shouldJump: Bool = false) {
         let old = rows, oldIndexes = indexes
+        // Capture current visible anchors before inserting newer history pages so the viewport does not jump down.
+        let visibleAnchors = wasDetached ? currentVisibleAnchors() : nil
         let changes = new.map(\.id).difference(from: old.map(\.id))
         var removed = IndexSet(), inserted = IndexSet()
         for change in changes {
@@ -295,8 +315,12 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         let isOwnSend = arrived.contains {
             $0.message.authorID == model.currentUserID && ($0.state != .sent || $0.id != $0.message.id)
         }
-        if isOwnSend {
+        if isOwnSend || shouldJump {
             position = .bottom(slack: 0)
+        } else if wasDetached {
+            if !arrived.isEmpty, let visibleAnchors, !visibleAnchors.isEmpty {
+                position = .rows(visibleAnchors)
+            }
         } else if case .bottom = position {
             if !arrived.isEmpty { position = .bottom(slack: 0) }
         } else {
@@ -305,6 +329,17 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         // The unread position can come a moment after the messages.
         if !hasUserScrolled, arrived.isEmpty, oldIndexes["unread"] == nil, indexes["unread"] != nil { openAtStart() }
         settle(prefersUnchangedRows: !inserted.isEmpty || !removed.isEmpty)
+    }
+
+    private func currentVisibleAnchors() -> [Anchor] {
+        let visible = scrollView.contentView.bounds
+        let range = table.rows(in: visible)
+        let anchors = (range.location..<min(NSMaxRange(range), rows.count)).map { index in
+            let rect = table.rect(ofRow: index)
+            return Anchor(id: rows[index].id, offset: rect.minY - visible.minY, height: rect.height)
+        }
+        let messages = anchors.filter { $0.id.hasPrefix("message") }
+        return messages.isEmpty ? anchors : messages
     }
 
     /// Only a row that is on screen gets here, so nothing moves on load or when a row scrolls into view.
@@ -589,6 +624,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         updateHover()
         reportSeen()
         loadOlderIfNeeded()
+        loadNewerIfNeeded()
     }
 
     private func loadOlderIfNeeded() {
@@ -598,6 +634,15 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         olderRequestedAt = oldest
         // Later, because this can run inside a SwiftUI update.
         DispatchQueue.main.async { view.actions.loadOlder() }
+    }
+
+    private func loadNewerIfNeeded() {
+        guard let view, view.hasNewer, !view.isLoadingNewer, let newest = view.items.last?.id, newerRequestedAt != newest,
+              lowestOrigin - scrollView.contentView.bounds.minY < max(400, viewportHeight * 0.75)
+        else { return }
+        newerRequestedAt = newest
+        // Later, because this can run inside a SwiftUI update.
+        DispatchQueue.main.async { view.actions.loadNewer() }
     }
 
     func reportSeen() {

@@ -20,9 +20,9 @@ extension SelfTest {
         session.workspaces = [Workspace(id: "Acme", name: "Acme")]
         session.go(to: "general")
         guard let (window, host) = realWindow(session, width: 1200, height: 600) else { return }
-        await wait(until: { table(1, in: host)?.numberOfRows == 6 })
-        // The four areas, the header and the workspace.
-        check("workspaces: one workspace still has its section", table(1, in: host)?.numberOfRows == 6)
+        await wait(until: { table(1, in: host)?.numberOfRows == 7 })
+        // Search, the four areas, the header and the workspace.
+        check("workspaces: one workspace still has its section", table(1, in: host)?.numberOfRows == 7)
         check("workspaces: and column 2 is called by its name",
               ListColumn(session: session, isUnderTitleBar: true).title == "Acme")
         window.orderOut(nil)

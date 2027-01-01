@@ -17,6 +17,8 @@ struct TranscriptItem: Identifiable, Hashable {
 
 struct TranscriptActions {
     var loadOlder: () -> Void
+    var loadNewer: () -> Void = {}
+    var jumpToLatest: () -> Void = {}
     /// The newest message that has been on screen while the window was active.
     var didSee: (Message) -> Void
     var retry: (TranscriptItem) -> Void
@@ -58,6 +60,8 @@ struct TranscriptView: View {
     let timeZone: TimeZone
     let hasOlder: Bool
     let isLoadingOlder: Bool
+    var hasNewer = false
+    var isLoadingNewer = false
     /// Show a "New" divider above this item.
     let firstUnreadID: String?
     /// By the id of the first message.
@@ -72,6 +76,8 @@ struct TranscriptView: View {
     var openThreadID: String?
     /// A new count scrolls to the message and marks it briefly.
     var reveal: (id: String, count: Int)?
+    /// A new count forces the transcript to jump all the way to the newest message.
+    var jumpToLatestCount: Int = 0
     var linkPreviews: [String: LinkPreview?] = [:]
     var siteURL: URL? = nil
     let actions: TranscriptActions
@@ -92,21 +98,30 @@ struct TranscriptView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if showsJump {
-                    jumpButton
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
+                VStack(spacing: 8) {
+                    if isLoadingNewer {
+                        ProgressView().controlSize(.small).padding(6)
+                            .background(.regularMaterial, in: .circle)
+                            .accessibilityLabel("Loading newer messages")
+                    }
+                    if showsJump {
+                        jumpButton
+                            .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
+                    }
                 }
             }
             .animation(.easeOut(duration: 0.16), value: showsJump)
             .sheet(item: $model.preview) { ImagePreview(item: $0, loadData: actions.loadData) }
     }
 
-    private var showsJump: Bool { model.newCount > 0 || model.isFarFromNewest }
+    private var showsJump: Bool { model.newCount > 0 || model.isFarFromNewest || hasNewer }
 
     /// Quiet when the reader is only far up, prominent with a count when messages came in.
     @ViewBuilder private var jumpButton: some View {
         let count = model.newCount
-        let button = Button { model.jumpToNewest() } label: {
+        let button = Button {
+            if hasNewer { actions.jumpToLatest() } else { model.jumpToNewest() }
+        } label: {
             Label(
                 count == 0 ? "Jump to latest" : count == 1 ? "1 new message" : "\(count) new messages",
                 systemImage: "arrow.down"

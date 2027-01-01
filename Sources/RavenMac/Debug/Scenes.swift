@@ -61,6 +61,64 @@ struct UIScene {
             session.show(.saved)
             session.savedList.seed([SavedItem(message: root), SavedItem(message: threads[1].root)])
         },
+        app("search-hint", "search with empty field hint") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+        },
+        app("search-results", "search results with marked hits") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "index"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "index"), rows: [
+                SearchResult(id: "sr1", messageID: "m1", channelID: "general", authorID: "u1", createdAt: "2026-12-31 10:15:00.000000", snippet: "Should we rebuild the search <mark>index</mark> after the migration runs tonight?", isHighlighted: true),
+                SearchResult(id: "sr2", messageID: "m2", channelID: "dm1", isDirectMessage: true, authorID: "u1", createdAt: "2026-12-31 09:40:00.000000", snippet: "The <mark>index</mark> latency looks great in testing, <b>x</b> &lt; <mark>fast</mark>.", isHighlighted: true),
+                SearchResult(id: "sr3", messageID: "m3", channelID: "t1", parentChannelID: "general", isThreadMessage: true, authorID: "u2", createdAt: "2026-12-30 18:20:00.000000", snippet: "Confirmed: <mark>index</mark> queue runs every 5 minutes on Frappe 17.", isHighlighted: true),
+            ])
+            session.openedRow = "sr1"
+        },
+        app("search-non-latin", "search with Hindi, Japanese, emoji and long text") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "डिज़ाइन"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "डिज़ाइन"), rows: [
+                SearchResult(id: "sn1", messageID: "m1", channelID: "general", authorID: "u4", createdAt: "2026-12-31 10:15:00.000000", snippet: "प्रिया: नया <mark>डिज़ाइन</mark> तैयार है, कृपया देखकर बताइए। 明日また話しましょう 👋", isHighlighted: true),
+                SearchResult(id: "sn2", messageID: "m2", channelID: "design", authorID: "u1", createdAt: "2026-12-30 14:00:00.000000", snippet: "Very long message about <mark>डिज़ाइन</mark> tokens and typography across narrow columns that wraps onto two lines neatly.", isHighlighted: true),
+            ])
+        },
+        app("search-narrow", "search in a narrow window", size: CGSize(width: 880, height: 600)) { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "index"
+            session.searchAuthorID = "u4"
+            session.searchChannelID = "general"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "index", authorID: "u4", channelID: "general"), rows: [
+                SearchResult(id: "snw1", messageID: "m1", channelID: "general", authorID: "u1", createdAt: "2026-12-31 10:15:00.000000", snippet: "The <mark>index</mark> is updated right away on edits and queued on new messages.", isHighlighted: true),
+            ])
+        },
+        app("search-filters", "search with active filter tokens") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "spec"
+            session.searchKind = .files
+            session.searchAuthorID = "u1"
+            session.searchChannelID = "general"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "spec", kind: .files, authorID: "u1", channelID: "general"), rows: [
+                SearchResult(id: "sf1", messageID: "f1", channelID: "general", authorID: "u1", createdAt: "2026-12-31 10:00:00.000000", kind: .files, messageType: .file, fileName: "search-spec-v2.pdf", fileType: "PDF", fileSize: 245_760),
+                SearchResult(id: "sf2", messageID: "f2", channelID: "general", authorID: "u1", createdAt: "2026-12-30 16:00:00.000000", kind: .files, messageType: .image, fileName: "mockup-dark.png", fileType: "PNG", fileSize: 812_000),
+            ])
+        },
+        app("search-empty", "search with no hits") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "zzzznonexistent"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "zzzznonexistent"), rows: [])
+        },
+        app("search-error", "search that failed") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "index"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "index"), rows: [], error: "Search is still being set up on this site. Try again in a few minutes.")
+        },
         app("empty", "an area with nothing in it") { session, _, _ in
             session.go(to: "general")
             session.show(.notifications)
@@ -132,6 +190,9 @@ struct UIScene {
         view("switcher", "⌘K", width: 540, height: 480) { AnyView(QuickSwitcher(session: SelfTest.syntheticSession()).padding(40)) },
         view("switcher-query", "⌘K with a search", width: 540, height: 200) {
             AnyView(QuickSwitcher(session: SelfTest.syntheticSession(), query: "des").padding(40))
+        },
+        view("switcher-no-match", "⌘K with nothing to go to", width: 540, height: 200) {
+            AnyView(QuickSwitcher(session: SelfTest.syntheticSession(), query: "zzzz quarterly budget numbers for the design team and everybody else").padding(40))
         },
         view("more-workspaces", "workspaces that can be joined", width: 280, height: 58) {
             JoinableList(session: SelfTest.filledSession().0) {}

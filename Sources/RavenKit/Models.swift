@@ -215,14 +215,20 @@ public struct MessagePage: Sendable {
     /// Oldest first (the server sends newest first; the client reverses it).
     public var messages: [Message]
     public var hasOlder: Bool
+    /// True when loaded around an older message or paging forward, and newer messages remain.
+    public var hasNewer: Bool
     /// How far the user has read, as a raw timestamp. Only the latest page has it.
     public var lastVisit: String?
     /// Stored link previews keyed by raw URL, sent beside the messages.
     public var previews: [String: LinkPreview?]
 
-    public init(messages: [Message], hasOlder: Bool, lastVisit: String? = nil, previews: [String: LinkPreview?] = [:]) {
+    public init(
+        messages: [Message], hasOlder: Bool, hasNewer: Bool = false, lastVisit: String? = nil,
+        previews: [String: LinkPreview?] = [:]
+    ) {
         self.messages = messages
         self.hasOlder = hasOlder
+        self.hasNewer = hasNewer
         self.lastVisit = lastVisit
         self.previews = previews
     }

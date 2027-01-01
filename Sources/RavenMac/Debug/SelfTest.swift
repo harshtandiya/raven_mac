@@ -67,6 +67,7 @@ enum SelfTest {
         ("checkNewChannel", checkNewChannel),
         ("checkSettings", checkSettings),
         ("checkBrowserLogin", checkBrowserLogin),
+        ("checkSearch", checkSearch),
         ("checkAvatarCache", checkAvatarCache),
         ("checkPolls", checkPolls),
         ("checkLinks", checkLinks),
@@ -775,6 +776,7 @@ enum SelfTest {
             ("checkSettingsLive", { await checkSettingsLive(aliceLogin) }),
             ("checkMentionsLive", { await checkMentionsLive(aliceLogin, bobLogin) }),
             ("checkBrowserLoginLive", { await checkBrowserLoginLive(aliceLogin, bobLogin) }),
+            ("checkSearchLive", { await checkSearchLive(aliceLogin, bobLogin) }),
             ("checkPollsLive", { await checkPollsLive(aliceLogin, bobLogin) }),
             ("checkLinksLive", { await checkLinksLive(aliceLogin, bobLogin, room: room) }),
         ])
