@@ -1,5 +1,7 @@
 # Raven for Mac (experimental)
 
+**Send a Raven.**
+
 > [!WARNING]
 > This is an experiment. It can be unstable, and it can break or change at any time.
 >
@@ -59,7 +61,7 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Link previews
 - Search in messages, files and links (⌘F, and ⇧⌘F in one conversation)
 - Unread messages, mentions, saved messages and presence
-- Notifications for direct messages and mentions
+- Notifications for direct messages and mentions, with a sound
 - Quick switcher (⌘K)
 
 ## What does not work
@@ -91,4 +93,6 @@ The app is signed ad hoc. After each rebuild, macOS can ask you again to allow a
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design.
 
-The Raven name and logo belong to their owners.
+## License
+
+[MIT](LICENSE) for the code in this repository. It does not cover the Raven name and logo, which belong to their owners.

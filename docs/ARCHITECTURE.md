@@ -1,6 +1,6 @@
 # Raven for Mac
 
-A small native macOS client for [Raven](https://github.com/frappe/raven). Personal use.
+A small native macOS client for [Raven](https://github.com/frappe/raven). Not the official one. MIT license.
 
 ## Rules
 
@@ -43,6 +43,8 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 - **Ad-hoc signing.** There is no certificate on this Mac. After a rebuild, macOS asks once before the app can read its Keychain item. Debug builds can take a login from the environment to avoid that.
 - **App id.** `github.harshtandiya.frappe-raven`. The Keychain item, the settings and the notification permission hang on it, so it does not change once people have the app. The dev app is still `local.raven-mac.dev`.
 - **Updates.** `Updates.swift` asks GitHub for the newest release once a day and only tells. It does not install: without a Developer ID each version is a stranger to Gatekeeper and the Keychain anyway. The dev app asks only from the menu.
+- **DMG window.** `scripts/dmg/DS_Store` is a ready-made Finder layout, so a build needs no Finder window. It finds `background.jpg` through an alias with the volume's name, so the volume stays `Raven`.
+- **Notification sound.** Morse, which macOS has, asked for by name. No sound file is in the app.
 - **`@ViewState` instead of `@State`.** In the macOS 27 SDK `@State` is a macro whose plugin ships only with Xcode. `ViewState` in `App.swift` is an alias for the old property wrapper.
 - **Columns.** Only column 1 is a `NavigationSplitView` column. The list, the conversation and a thread beside it are in the detail, side by side. A thread in the Threads area takes column 3 instead (`selectedID` is nil). Column 1 folds away when a thread does not fit and comes back when it does. The spec is `docs/two-tier.md`.
 - **Window.** Hidden title bar, so the cards reach the top. A background next to the top edge needs `ignoresSafeAreaEdges: []`, or it paints over the header above it.
