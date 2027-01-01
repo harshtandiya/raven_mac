@@ -182,11 +182,12 @@ extension SelfTest {
         await wait(until: { !areas.isCollapsed })
         check("columns: making it wider brings it back", !areas.isCollapsed)
         session.closeThread()
-        await wait(until: { session.thread == nil })
+        // True at once, so there is nothing to wait for: the views need the time to react.
+        await pause()
         areas.isCollapsed = true
-        await wait(until: { areas.isCollapsed })
+        await pause()
         session.openThread(root)
-        await wait(until: { session.thread?.id == root.id && areas.isCollapsed })
+        await pause()
         session.closeThread()
         // Negative check: closing the thread must not bring back a manually hidden sidebar.
         await pause()

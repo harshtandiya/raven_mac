@@ -591,7 +591,7 @@ enum SelfTest {
             await resize(width, minimum.height)
             for isCollapsed in [true, false, true, false] {
                 sidebar?.isCollapsed = isCollapsed
-                await wait(until: { sidebar?.isCollapsed == isCollapsed })
+                await pause(120)
             }
             for split in splits() {
                 for position in [0, width, 0, width / 2] {
@@ -620,14 +620,14 @@ enum SelfTest {
         }
         for width in widths.reversed() + widths { await resize(width, minimum.height) }
         sidebar?.isCollapsed = true
-        await wait(until: { sidebar?.isCollapsed == true })
+        await pause(200)
         sidebar?.isCollapsed = false
-        await wait(until: { sidebar?.isCollapsed == false })
+        await pause(500)
         session.drafts = [:]
         await resize(1000, 600)
         for isCollapsed in [true, false] {
             sidebar?.isCollapsed = isCollapsed
-            await wait(until: { sidebar?.isCollapsed == isCollapsed })
+            await pause(400)
         }
         for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             window.appearance = NSAppearance(named: appearance)

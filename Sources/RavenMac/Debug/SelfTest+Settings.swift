@@ -321,7 +321,8 @@ extension SelfTest {
         guard let (window, host) = realWindow(
             session, width: 1000, height: 600, store: UserDefaults(suiteName: "local.raven-mac.scenes")!)
         else { return }
-        await wait(until: { table(2, in: host) != nil && bitmap(of: host)?.tiffRepresentation != nil })
+        // At rest first: a late layout would look like the change that is checked below.
+        try? await Task.sleep(for: .milliseconds(900))
         let before = bitmap(of: host)?.tiffRepresentation
         session.account.profile.is24Hour = true
         check("settings: 24-hour times", Clock.shared.time(date).contains("13:05") && listDate(date, now: date) == Clock.shared.time(date))
