@@ -22,6 +22,7 @@ public enum RealtimeEvent: Sendable {
     case unreadThread(threadID: String, senderID: String?)
     case presenceChanged(userID: String, isActive: Bool)
     case pollUpdated(channelID: String, messageID: String, pollID: String)
+    case linkPreviewsUpdated(channelID: String, previews: [LinkPreview])
     /// There is no socket server at this address ("host:port", or two of them with "or"): a few tries in a row were
     /// refused or answered 404. The connection goes on trying, and `connected` follows when one turns up.
     case unreachable(address: String)
@@ -36,8 +37,15 @@ public struct MessageEdit: Sendable, Equatable {
     public var isEdited: Bool
     public var isThread: Bool
     public var reactions: [Reaction]
+    /// Nil when absent from the payload; empty string when an edit removed all links.
+    public var links: String?
+    /// Nil when absent from the payload.
+    public var hideLinkPreview: Bool?
 
-    public init(channelID: String, messageID: String, html: String, plainText: String, isEdited: Bool, isThread: Bool, reactions: [Reaction]) {
+    public init(
+        channelID: String, messageID: String, html: String, plainText: String, isEdited: Bool, isThread: Bool,
+        reactions: [Reaction], links: String? = nil, hideLinkPreview: Bool? = nil
+    ) {
         self.channelID = channelID
         self.messageID = messageID
         self.html = html
@@ -45,6 +53,8 @@ public struct MessageEdit: Sendable, Equatable {
         self.isEdited = isEdited
         self.isThread = isThread
         self.reactions = reactions
+        self.links = links
+        self.hideLinkPreview = hideLinkPreview
     }
 }
 

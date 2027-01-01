@@ -68,6 +68,10 @@ struct ChannelWindow {
     /// A thread I made myself. The server's event for it can take a while.
     mutating func markThread(_ messageID: String) { update(messageID) { $0.isThread = true } }
 
+    mutating func setLinkPreviewHidden(_ hidden: Bool, on messageID: String) {
+        update(messageID) { $0.hideLinkPreview = hidden }
+    }
+
     mutating func apply(_ event: RealtimeEvent) {
         if loadID != nil { eventsDuringLoad.append(event) }
         patch(event)
@@ -84,6 +88,8 @@ struct ChannelWindow {
                 $0.isEdited = edit.isEdited
                 $0.isThread = edit.isThread
                 $0.reactions = edit.reactions
+                if let links = edit.links { $0.links = links }
+                if let hide = edit.hideLinkPreview { $0.hideLinkPreview = hide }
             }
         case .messageDeleted(_, let messageID):
             items.removeAll { $0.message.id == messageID }
@@ -129,11 +135,13 @@ struct PendingSend {
     /// A server value, so a wrong clock on this Mac does not matter.
     var sentAfter: String
     var wasAttempted = false
+    /// Non-nil for attachment sends, which use `client_id` idempotency instead of matching by text.
+    var batchID: String?
 
     /// Finds this send among server messages, for when the answer to it got lost.
     /// `claimed` are messages that already belong to other sends.
     func match(in messages: [Message], claimed: Set<String>) -> Message? {
-        guard wasAttempted else { return nil }
+        guard wasAttempted, batchID == nil else { return nil }
         let text = Self.text(of: item.message)
         return messages.first {
             $0.authorID == item.message.authorID && $0.createdAt > sentAfter && !claimed.contains($0.id) && Self.text(of: $0) == text

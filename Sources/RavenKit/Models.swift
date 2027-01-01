@@ -162,6 +162,8 @@ public struct Message: Identifiable, Sendable, Hashable {
     /// Raw server timestamp ("2026-12-31 19:13:05.123456"). Compares correctly as a string.
     public var createdAt: String
     public var filePath: String?
+    public var fileSize: Int?
+    public var batchID: String?
     public var thumbnailPath: String?
     public var imageWidth: Double?
     public var imageHeight: Double?
@@ -173,12 +175,17 @@ public struct Message: Identifiable, Sendable, Hashable {
     public var isThread: Bool
     /// Set for `kind == .poll`.
     public var pollID: String?
+    /// Server-extracted raw URLs, one per line.
+    public var links: String?
+    /// True when the sender hid the link preview for everyone.
+    public var hideLinkPreview: Bool
 
     public init(
         id: String, channelID: String, authorID: String, kind: Kind = .text, html: String = "",
-        plainText: String = "", createdAt: String, filePath: String? = nil, thumbnailPath: String? = nil,
-        imageWidth: Double? = nil, imageHeight: Double? = nil, reactions: [Reaction] = [], quote: Quote? = nil,
-        isEdited: Bool = false, isForwarded: Bool = false, isThread: Bool = false, pollID: String? = nil
+        plainText: String = "", createdAt: String, filePath: String? = nil, fileSize: Int? = nil, batchID: String? = nil,
+        thumbnailPath: String? = nil, imageWidth: Double? = nil, imageHeight: Double? = nil, reactions: [Reaction] = [],
+        quote: Quote? = nil, isEdited: Bool = false, isForwarded: Bool = false, isThread: Bool = false,
+        links: String? = nil, hideLinkPreview: Bool = false, pollID: String? = nil
     ) {
         self.id = id
         self.channelID = channelID
@@ -188,6 +195,8 @@ public struct Message: Identifiable, Sendable, Hashable {
         self.plainText = plainText
         self.createdAt = createdAt
         self.filePath = filePath
+        self.fileSize = fileSize
+        self.batchID = batchID
         self.thumbnailPath = thumbnailPath
         self.imageWidth = imageWidth
         self.imageHeight = imageHeight
@@ -197,6 +206,8 @@ public struct Message: Identifiable, Sendable, Hashable {
         self.isForwarded = isForwarded
         self.isThread = isThread
         self.pollID = pollID
+        self.links = links
+        self.hideLinkPreview = hideLinkPreview
     }
 }
 
@@ -206,11 +217,14 @@ public struct MessagePage: Sendable {
     public var hasOlder: Bool
     /// How far the user has read, as a raw timestamp. Only the latest page has it.
     public var lastVisit: String?
+    /// Stored link previews keyed by raw URL, sent beside the messages.
+    public var previews: [String: LinkPreview?]
 
-    public init(messages: [Message], hasOlder: Bool, lastVisit: String? = nil) {
+    public init(messages: [Message], hasOlder: Bool, lastVisit: String? = nil, previews: [String: LinkPreview?] = [:]) {
         self.messages = messages
         self.hasOlder = hasOlder
         self.lastVisit = lastVisit
+        self.previews = previews
     }
 }
 

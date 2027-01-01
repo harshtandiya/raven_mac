@@ -71,9 +71,11 @@ struct ConversationBody: View {
     let id: String
 
     var body: some View {
-        VStack(spacing: 0) {
-            transcript.frame(maxWidth: .infinity, maxHeight: .infinity)
-            ComposerView(session: session, channelID: id)
+        FileDropZone(isDisabled: session.mustJoin(id), onDropFiles: { session.stageFiles($0, in: id) }) {
+            VStack(spacing: 0) {
+                transcript.frame(maxWidth: .infinity, maxHeight: .infinity)
+                ComposerView(session: session, channelID: id)
+            }
         }
     }
 
@@ -105,6 +107,7 @@ struct ConversationBody: View {
                 busyPollIDs: session.busyPollIDs, canVoteOnPolls: session.canVoteOnPoll(in: id),
                 onlineIDs: session.onlineIDs,
                 canCreateThread: session.canCreateThread(in: id), openThreadID: session.thread?.id, reveal: session.reveal,
+                linkPreviews: session.linkPreviews, siteURL: session.credentials.siteURL,
                 actions: TranscriptActions(
                     loadOlder: { session.loadOlder(in: id) },
                     didSee: session.didSee,
@@ -125,7 +128,9 @@ struct ConversationBody: View {
                     retractVote: { message in session.retractVote(onPoll: message.id) },
                     closePoll: session.confirmClosePoll,
                     canRetractVote: session.canRetractVote(on:),
-                    canClosePoll: session.canClosePoll
+                    canClosePoll: session.canClosePoll,
+                    loadPreviewImage: session.client.previewImageData(at:),
+                    setLinkPreviewHidden: { session.setLinkPreviewHidden($0, on: $1) }
                 )
             )
         }
@@ -236,25 +241,41 @@ struct ThreadRoot: View {
     private var isCut: Bool { message.kind != .poll && message.filePath == nil && Self.isCut(clipped: clippedHeight, full: fullHeight) }
 
     var body: some View {
-        Group {
+        let preview: (raw: String, data: LinkPreview)? = {
+            guard let raw = message.previewLink(siteURL: session.credentials.siteURL),
+                  let entry = session.linkPreviews[raw], let data = entry, data.isDisplayable
+            else { return nil }
+            return (raw, data)
+        }()
+        VStack(alignment: .leading, spacing: 0) {
+            // A poll's options are controls of their own: no button around them.
             if message.kind == .poll {
-                rowContent
+                rowContent(bottom: preview == nil ? 10 : 6)
                     .onAppear { session.pollAppeared(message.id) }
             } else {
                 Button {
                     isExpanded.toggle()
                 } label: {
-                    rowContent
+                    rowContent(bottom: preview == nil ? 10 : 6)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(
                     "First message, from \(session.name(of: message.authorID))\(session.isOnline(message.authorID) ? ", online" : ""): \(message.plainText)")
                 .accessibilityHint(isCut ? (isExpanded ? "Shows less" : "Shows all of it") : "")
             }
+
+            if let preview {
+                LinkPreviewCard(
+                    messageLink: preview.raw, preview: preview.data, siteURL: session.credentials.siteURL,
+                    showsImage: false, loadImage: nil)
+                    .padding(.leading, 60)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 10)
+            }
         }
     }
 
-    private var rowContent: some View {
+    private func rowContent(bottom: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 12) {
             AvatarView(
                 user: session.users[message.authorID], name: session.name(of: message.authorID), size: 32,
@@ -305,7 +326,8 @@ struct ThreadRoot: View {
         // The size of the messages below.
         .font(.system(size: 14))
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.top, 10)
+        .padding(.bottom, bottom)
         .contentShape(.rect)
     }
 

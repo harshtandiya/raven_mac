@@ -494,11 +494,14 @@ extension SelfTest {
         let (session, _) = seededSession()
         session.select("dm1")
         guard let (window, host) = realWindow(session, width: 1400, height: 700) else { return }
-        await pause(800)
-        let tables = views(NSTableView.self, in: host)
-        let areas = tables.first { $0.convert($0.bounds, to: nil).minX < 20 }
-        let list = tables.first { $0.numberOfRows == 4 && $0 !== areas }
-        guard let areas, let list else { return check("focus: the two lists are there", false) }
+        func findLists() -> (NSTableView, NSTableView)? {
+            let tables = views(NSTableView.self, in: host)
+            let areas = tables.first { $0.convert($0.bounds, to: nil).minX < 20 }
+            let list = tables.first { $0.numberOfRows == 4 && $0 !== areas }
+            return areas.flatMap { a in list.map { (a, $0) } }
+        }
+        await wait(until: { findLists() != nil })
+        guard let (areas, list) = findLists() else { return check("focus: the two lists are there", false) }
         func focused() -> String? { (window.firstResponder as? InputTextView)?.channelID }
 
         for table in [areas, list] {
@@ -519,16 +522,18 @@ extension SelfTest {
               session.selectedID != start && window.firstResponder === list)
         window.makeFirstResponder(list)
         session.selectNeighbor(1)
-        await pause(600)
+        await wait(until: { focused() == session.selectedID })
         check("focus: ⌥↓ moves on to the composer", focused() == session.selectedID)
 
         // Labels of column 1, with two digits, selected and so in the heavier type.
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })
         session.show(.notifications)
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })
-        await pause(600)
         let needed = NSHostingView(rootView: AreaRow(title: "Notifications", icon: "bell", count: 88).fontWeight(.semibold))
             .fittingSize.width
+        await wait(until: {
+            (areas.view(atColumn: 0, row: areas.selectedRow, makeIfNecessary: false)?.frame.width ?? 0) >= needed
+        })
         let room = areas.view(atColumn: 0, row: areas.selectedRow, makeIfNecessary: false)?.frame.width ?? 0
         print("      column 1: Notifications needs \(needed), has \(room), column \(areas.enclosingScrollView?.frame.width ?? 0)")
         check("column 1: every label fits with a two-digit count", needed <= room)
@@ -548,7 +553,12 @@ extension SelfTest {
             let window = offscreenWindow(NotificationList(session: session, query: query), width: 260, height: 500)
             window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
             window.orderFrontRegardless()
-            await pause(600)
+            if query.isEmpty {
+                await wait(until: { FakeSite.count("get_notifications") > 0 })
+            } else {
+                // Negative check: a search must not page through the history.
+                await pause(600)
+            }
             let asked = FakeSite.count("get_notifications")
             check(query.isEmpty ? "lists: the end of a list asks for more" : "lists: a search does not page through the history",
                   query.isEmpty ? asked > 0 : asked == 0)

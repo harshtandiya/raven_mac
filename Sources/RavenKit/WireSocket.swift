@@ -108,6 +108,12 @@ extension RealtimeEvent {
             self = .channelActivity(ChannelActivity(payload, channelID: channelID))
             return
         }
+        if name == "link_previews_updated" {
+            // The server event omits `status` and only sends fetched previews.
+            let previews = WireObject.list(payload.fields["previews"]).compactMap { LinkPreview($0, defaultStatus: .fetched) }
+            self = .linkPreviewsUpdated(channelID: channelID, previews: previews)
+            return
+        }
         guard let messageID = payload.string("message_id") else { return nil }
         let details = payload.object("message_details")
         switch name {
@@ -139,10 +145,12 @@ extension MessageEdit {
         // As a MessageEdit it would wipe the message's text, so it is left for the next refetch.
         guard row.fields.keys.contains("text") else { return nil }
         let content = Message.content(row)
+        let links: String? = row.fields.keys.contains("links") ? (row.string("links") ?? "") : nil
         self.init(
             channelID: channelID, messageID: id, html: content.html, plainText: content.plain,
             isEdited: row.flag("is_edited") ?? false, isThread: row.flag("is_thread") ?? false,
-            reactions: Reaction.list(row.fields["message_reactions"]))
+            reactions: Reaction.list(row.fields["message_reactions"]),
+            links: links, hideLinkPreview: row.flag("hide_link_preview"))
     }
 }
 

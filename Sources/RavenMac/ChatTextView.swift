@@ -1,39 +1,171 @@
+import RavenKit
 import SwiftUI
 
 /// Plain text input that grows with its content. AppKit, because an `NSTextView` lets the input method
 /// handle Return, arrows and Escape first while someone composes Hindi or Japanese.
 struct ChatTextView: NSViewRepresentable {
     @Binding var text: String
+    @Binding var mentions: [Mention]
     let placeholder: String
     /// Not nil when this input should have the keyboard focus. A new value moves it here again.
     var focus: Int?
+    /// Increment to insert `@` (or ` @` after a word character) and open the mention list.
+    var insertAt = 0
     var channelID = ""
+    var currentUserID = ""
+    var mentionIndex: MentionIndex?
+    var workspaceName: (String?) -> String? = { $0 }
+    var popup: MentionPopupPresenter?
     var onFocus: () -> Void = {}
     var onBlur: () -> Void = {}
+    var onPasteFiles: ([URL]) -> Void = { _ in }
+    var onPasteImage: (InputTextView.PastedImage) -> Void = { _ in }
     /// Whether a new or delayed input should still take the focus.
     var isActive: () -> Bool = { true }
     /// Gets commands such as `insertNewline:`. Returns true when it handled the command.
     let onCommand: (Selector) -> Bool
 
-    private let fontSize: CGFloat = 14
+    init(
+        text: Binding<String>,
+        mentions: Binding<[Mention]> = .constant([]),
+        placeholder: String,
+        focus: Int? = nil,
+        insertAt: Int = 0,
+        channelID: String = "",
+        currentUserID: String = "",
+        mentionIndex: MentionIndex? = nil,
+        workspaceName: @escaping (String?) -> String? = { $0 },
+        popup: MentionPopupPresenter? = nil,
+        onFocus: @escaping () -> Void = {},
+        onBlur: @escaping () -> Void = {},
+        onPasteFiles: @escaping ([URL]) -> Void = { _ in },
+        onPasteImage: @escaping (InputTextView.PastedImage) -> Void = { _ in },
+        isActive: @escaping () -> Bool = { true },
+        onCommand: @escaping (Selector) -> Bool
+    ) {
+        _text = text
+        _mentions = mentions
+        self.placeholder = placeholder
+        self.focus = focus
+        self.insertAt = insertAt
+        self.channelID = channelID
+        self.currentUserID = currentUserID
+        self.mentionIndex = mentionIndex
+        self.workspaceName = workspaceName
+        self.popup = popup
+        self.onFocus = onFocus
+        self.onBlur = onBlur
+        self.onPasteFiles = onPasteFiles
+        self.onPasteImage = onPasteImage
+        self.isActive = isActive
+        self.onCommand = onCommand
+    }
+
+    static let fontSize: CGFloat = 14
     private let maxHeight: CGFloat = 180
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ChatTextView
         /// The draft as the view and the session last agreed on it.
         var draft: String
+        var mentions: [Mention]
+        var lastInsertAt = 0
+        /// Trigger range dismissed with Esc, so the list stays closed until the token or caret changes.
+        var dismissedRange: NSRange?
+        var isInsertingMention = false
+        weak var textView: InputTextView?
+
         init(_ parent: ChatTextView) {
             self.parent = parent
             draft = parent.text
+            mentions = parent.mentions
+            lastInsertAt = parent.insertAt
+        }
+
+        func textView(_ view: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
+            guard let replacementString else { return true }
+            guard !isInsertingMention else { return true }
+            let undo = view.undoManager
+            if undo?.isUndoing != true, undo?.isRedoing != true {
+                let previous = mentions
+                let updated = Mention.adjusting(
+                    previous, editRange: affectedCharRange, replacementLength: (replacementString as NSString).length)
+                // Only touch undoManager / draft mentions when mentions actually change (including shifts).
+                if updated != previous {
+                    registerUndo(on: view, restoring: previous)
+                    mentions = updated
+                    parent.mentions = updated
+                }
+            }
+            return true
         }
 
         func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
+            guard let view = notification.object as? InputTextView else { return }
             draft = view.string
             parent.text = view.string
+            if parent.mentions != mentions {
+                parent.mentions = mentions
+            }
+            applyMentionStyling(in: view)
+            updateMentionTrigger(in: view)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let view = notification.object as? InputTextView else { return }
+            // Ignore selection callbacks fired before text updates flush.
+            guard view.string == draft || view.hasMarkedText() else { return }
+            updateMentionTrigger(in: view)
         }
 
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+            // While an input method composes text, every key belongs to it.
+            if view.hasMarkedText() { return false }
+
+            if let popup = parent.popup, popup.isOpen {
+                switch selector {
+                case #selector(NSResponder.moveUp(_:)):
+                    popup.moveSelection(-1)
+                    return true
+                case #selector(NSResponder.moveDown(_:)):
+                    popup.moveSelection(1)
+                    return true
+                case #selector(NSResponder.insertTab(_:)):
+                    if popup.pickSelected() { return true }
+                    return false
+                case #selector(NSResponder.insertNewline(_:)):
+                    if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                        popup.close()
+                        view.insertNewlineIgnoringFieldEditor(nil)
+                        return true
+                    }
+                    if popup.pickSelected() { return true }
+                    // With the list open and no match, Return sends directly.
+                    popup.close()
+                    return parent.onCommand(selector)
+                case #selector(NSResponder.cancelOperation(_:)):
+                    dismissedRange = popup.state?.triggerRange
+                    popup.close()
+                    return true
+                default:
+                    break
+                }
+            }
+
+            // One Backspace right behind a mention deletes the whole mention.
+            if selector == #selector(NSResponder.deleteBackward(_:)),
+               view.selectedRange().length == 0 {
+                let caret = view.selectedRange().location
+                if let mention = mentions.first(where: { NSMaxRange($0.range) == caret }) {
+                    view.breakUndoCoalescing()
+                    if view.shouldChangeText(in: mention.range, replacementString: "") {
+                        view.replaceCharacters(in: mention.range, with: "")
+                        view.didChangeText()
+                    }
+                    return true
+                }
+            }
+
             // Shift-Return adds a line, and Return does too when Settings says so. ⌘Return then sends.
             let addsLine = selector == #selector(NSResponder.insertNewline)
                 && (LocalSettings.returnAddsLine || NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
@@ -42,6 +174,140 @@ struct ChatTextView: NSViewRepresentable {
                 return true
             }
             return parent.onCommand(selector)
+        }
+
+        func insertPicked(_ candidate: MentionCandidate, replacing triggerRange: NSRange, in view: InputTextView) {
+            let currentText = view.string
+            let nsText = currentText as NSString
+            guard triggerRange.location >= 0, NSMaxRange(triggerRange) <= nsText.length else { return }
+
+            let token = (candidate.kind == .user ? "@" : "#") + candidate.label
+            let replacement = token + " "
+            let previous = mentions
+            let result = Mention.inserting(
+                kind: candidate.kind, id: candidate.entityID, label: candidate.label,
+                replacing: triggerRange, in: currentText, mentions: previous
+            )
+
+            view.breakUndoCoalescing()
+            isInsertingMention = true
+            defer { isInsertingMention = false }
+            if view.shouldChangeText(in: triggerRange, replacementString: replacement) {
+                registerUndo(on: view, restoring: previous)
+                view.replaceCharacters(in: triggerRange, with: replacement)
+                mentions = result.mentions
+                parent.mentions = result.mentions
+                view.setSelectedRange(NSRange(location: result.caret, length: 0))
+                view.didChangeText()
+            } else {
+                mentions = previous
+                parent.mentions = previous
+            }
+            dismissedRange = nil
+            parent.popup?.close()
+            applyMentionStyling(in: view)
+        }
+
+        func insertAtTrigger(in view: InputTextView) {
+            view.takeFocus()
+            let caret = view.selectedRange().location
+            let nsText = view.string as NSString
+            var insertion = "@"
+            if caret > 0, caret <= nsText.length,
+               let range = Range(NSRange(location: 0, length: caret), in: view.string),
+               let last = view.string[range].unicodeScalars.last,
+               last.properties.isAlphabetic || last.properties.numericType != nil || last == "_" {
+                insertion = " @"
+            }
+            dismissedRange = nil
+            view.insertText(insertion, replacementRange: view.selectedRange())
+            updateMentionTrigger(in: view)
+        }
+
+        func updateMentionTrigger(in view: InputTextView) {
+            guard let popup = parent.popup, let index = parent.mentionIndex else { return }
+            guard !view.hasMarkedText(), view.selectedRange().length == 0 else {
+                popup.close()
+                return
+            }
+            let caret = view.selectedRange().location
+            guard let trigger = MentionTrigger.detect(
+                in: view.string,
+                caret: caret,
+                existingMentions: mentions,
+                hasMatches: { index.hasMatches(kind: $0, query: $1) }
+            ) else {
+                dismissedRange = nil
+                popup.close()
+                return
+            }
+            if dismissedRange == trigger.range {
+                popup.close()
+                return
+            }
+            dismissedRange = nil
+
+            let candidates = Self.candidates(for: trigger, index: index, workspaceName: parent.workspaceName)
+            let popupState = MentionPopupState(
+                kind: trigger.kind,
+                triggerRange: trigger.range,
+                query: trigger.query,
+                items: candidates,
+                selectedIndex: 0
+            )
+            popup.update(state: popupState, anchor: view)
+        }
+
+        static func candidates(
+            for trigger: MentionTrigger,
+            index: MentionIndex,
+            workspaceName: (String?) -> String?
+        ) -> [MentionCandidate] {
+            switch trigger.kind {
+            case .user:
+                let users = index.searchUsers(trigger.query, limit: 20)
+                let names = users.map { ($0.fullName.isEmpty ? $0.id : $0.fullName).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+                let counts = Dictionary(names.map { ($0, 1) }, uniquingKeysWith: +)
+                return zip(users, names).map { user, key in
+                    MentionCandidate.user(user, showID: (counts[key] ?? 0) > 1)
+                }
+            case .channel:
+                return index.searchChannels(trigger.query, limit: 20).map { channel in
+                    MentionCandidate.channel(channel, workspaceName: workspaceName(channel.workspace))
+                }
+            }
+        }
+
+        func applyMentionStyling(in view: NSTextView) {
+            guard let layout = view.layoutManager else { return }
+            let total = (view.string as NSString).length
+            let whole = NSRange(location: 0, length: total)
+            if total > 0 {
+                layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
+            }
+            var pills: [(range: NSRange, color: NSColor)] = []
+            for mention in mentions {
+                guard mention.range.location >= 0, NSMaxRange(mention.range) <= total else { continue }
+                let isMe = mention.kind == .user && mention.id == parent.currentUserID
+                let fg: NSColor = isMe ? NSColor(Theme.mentionInk) : .labelColor
+                let bg: NSColor = isMe ? NSColor(Theme.mentionFill) : NSColor(Theme.fill)
+                layout.addTemporaryAttribute(.foregroundColor, value: fg, forCharacterRange: mention.range)
+                pills.append((mention.range, bg))
+            }
+            if let input = view as? InputTextView {
+                input.mentionPills = pills
+            }
+        }
+
+        private func registerUndo(on view: NSTextView, restoring previous: [Mention]) {
+            guard let undo = view.undoManager else { return }
+            undo.registerUndo(withTarget: self) { target in
+                let current = target.mentions
+                target.registerUndo(on: view, restoring: current)
+                target.mentions = previous
+                target.parent.mentions = previous
+                target.applyMentionStyling(in: view)
+            }
         }
     }
 
@@ -55,7 +321,7 @@ struct ChatTextView: NSViewRepresentable {
         view.allowsUndo = true
         view.isContinuousSpellCheckingEnabled = true
         view.drawsBackground = false
-        view.font = .systemFont(ofSize: fontSize)
+        view.font = .systemFont(ofSize: Self.fontSize)
         view.textColor = .labelColor
         view.textContainerInset = .zero
         view.textContainer?.lineFragmentPadding = 0
@@ -67,9 +333,20 @@ struct ChatTextView: NSViewRepresentable {
         view.string = text
         view.channelID = channelID
         view.onFocus = onFocus
-        view.onBlur = onBlur
+        view.onBlur = {
+            popup?.close()
+            onBlur()
+        }
+        view.onPasteFiles = onPasteFiles
+        view.onPasteImage = onPasteImage
         view.wantsFocus = isActive
         view.isAskedFor = focus != nil
+        context.coordinator.textView = view
+        popup?.onPick = { [weak coordinator = context.coordinator, weak view] candidate, range in
+            guard let coordinator, let view else { return }
+            coordinator.insertPicked(candidate, replacing: range, in: view)
+        }
+        context.coordinator.applyMentionStyling(in: view)
 
         let scroll = NSScrollView()
         scroll.documentView = view
@@ -83,51 +360,184 @@ struct ChatTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         guard let view = scroll.documentView as? InputTextView else { return }
         let hasNewFocus = focus != nil && context.coordinator.parent.focus != focus
+        let wantsInsertAt = insertAt != context.coordinator.lastInsertAt
+        let channelChanged = view.channelID != channelID
         context.coordinator.parent = self
+        context.coordinator.lastInsertAt = insertAt
+        context.coordinator.textView = view
         view.channelID = channelID
         view.onFocus = onFocus
-        view.onBlur = onBlur
+        view.onBlur = {
+            popup?.close()
+            onBlur()
+        }
+        view.onPasteFiles = onPasteFiles
+        view.onPasteImage = onPasteImage
         view.wantsFocus = isActive
         view.isAskedFor = focus != nil
         view.placeholder = placeholder
         view.setAccessibilityLabel(placeholder)
+        popup?.onPick = { [weak coordinator = context.coordinator, weak view] candidate, range in
+            guard let coordinator, let view else { return }
+            coordinator.insertPicked(candidate, replacing: range, in: view)
+        }
+        if channelChanged {
+            context.coordinator.dismissedRange = nil
+            popup?.close()
+        }
         // Text being composed is in the view and not yet in the draft. Only a change from outside replaces it.
         if view.string != text, !view.hasMarkedText() || text != context.coordinator.draft {
             view.inputContext?.discardMarkedText()
+            view.undoManager?.removeAllActions(withTarget: context.coordinator)
+            view.undoManager?.removeAllActions()
             view.string = text
+            context.coordinator.dismissedRange = nil
+            popup?.close()
         }
+        if context.coordinator.mentions != mentions || channelChanged {
+            context.coordinator.mentions = mentions
+        }
+        context.coordinator.applyMentionStyling(in: view)
         context.coordinator.draft = text
         // Later, because the view that gives up the focus may still be going away.
         if hasNewFocus { Task { if view.wantsFocus() { view.takeFocus() } } }
+        if wantsInsertAt { Task { context.coordinator.insertAtTrigger(in: view) } }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         guard let view = nsView.documentView as? NSTextView,
               let width = proposal.width, width > 0, width.isFinite else { return nil }
         // Measured aside: SwiftUI also asks for widths it does not use, and the view's own text must not wrap at those.
-        let storage = NSTextStorage(string: view.string, attributes: [.font: NSFont.systemFont(ofSize: fontSize)])
+        let storage = NSTextStorage(string: view.string, attributes: [.font: NSFont.systemFont(ofSize: Self.fontSize)])
         let layout = NSLayoutManager()
         let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
         layout.ensureLayout(for: container)
-        let lineHeight = layout.defaultLineHeight(for: .systemFont(ofSize: fontSize))
+        let lineHeight = layout.defaultLineHeight(for: .systemFont(ofSize: Self.fontSize))
         return CGSize(width: width, height: min(max(layout.usedRect(for: container).height, lineHeight), maxHeight).rounded(.up))
     }
 }
 
 final class InputTextView: NSTextView {
     var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
+    var mentionPills: [(range: NSRange, color: NSColor)] = [] { didSet { needsDisplay = true } }
 
     override var string: String { didSet { needsDisplay = true } }
 
     var channelID = ""
     var onFocus: () -> Void = {}
     var onBlur: () -> Void = {}
+    var onPasteFiles: ([URL]) -> Void = { _ in }
+    var onPasteImage: (PastedImage) -> Void = { _ in }
+    var pasteboardProvider: () -> NSPasteboard = { .general }
     var wantsFocus: () -> Bool = { false }
     /// The session asked for this input by name: a click, ⌘K, ⌥↑ and ⌥↓ do.
     var isAskedFor = false
+
+    enum PastedImage {
+        /// Raw PNG bytes from the pasteboard, written without decode/re-encode.
+        case png(Data)
+        case image(NSImage)
+    }
+
+    enum PasteAction {
+        case files([URL])
+        case text
+        case image(PastedImage)
+        case none
+
+        var isAvailable: Bool {
+            if case .none = self { false } else { true }
+        }
+    }
+
+    static func pasteAction(for pasteboard: NSPasteboard) -> PasteAction {
+        // Finder puts file URLs alongside text (file name) and TIFF (icon), so check file URLs first.
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
+            return .files(urls)
+        }
+        // Browsers put HTML/RTF/string alongside snapshot images, so prefer text over image.
+        if let types = pasteboard.types,
+           types.contains(.string) || types.contains(.rtf) || types.contains(.rtfd) || types.contains(.html) {
+            return .text
+        }
+        if let png = pasteboard.data(forType: .png), !png.isEmpty {
+            return .image(.png(png))
+        }
+        if let tiff = pasteboard.data(forType: .tiff), let image = NSImage(data: tiff) {
+            return .image(.image(image))
+        }
+        if let images = pasteboard.readObjects(forClasses: [NSImage.self]) as? [NSImage], let first = images.first {
+            return .image(.image(first))
+        }
+        return .none
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.paste(_:)) || item.action == #selector(NSTextView.pasteAsPlainText(_:)) {
+            return isEditable && Self.pasteAction(for: pasteboardProvider()).isAvailable
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        // Keep only text drags so file and image drops fall through to FileDropZone instead of typing file paths.
+        let allowed: Set<NSPasteboard.PasteboardType> = [.string, .rtf, .rtfd, .html, .init("NSStringPboardType")]
+        var kept = super.acceptableDragTypes.filter { allowed.contains($0) }
+        if !kept.contains(.string) { kept.insert(.string, at: 0) }
+        return kept
+    }
+
+    private static func hasFileURLs(in draggingInfo: any NSDraggingInfo) -> Bool {
+        let pb = draggingInfo.draggingPasteboard
+        let types = Set(pb.types ?? [])
+        if types.contains(.fileURL) || types.contains(.init("NSFilenamesPboardType")) { return true }
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        return (pb.readObjects(forClasses: [NSURL.self], options: options) as? [URL])?.isEmpty == false
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if Self.hasFileURLs(in: sender) { return [] }
+        return super.draggingEntered(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if Self.hasFileURLs(in: sender) { return false }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if Self.hasFileURLs(in: sender) { return false }
+        return super.performDragOperation(sender)
+    }
+
+    override func paste(_ sender: Any?) { paste(from: pasteboardProvider()) }
+
+    func paste(from pasteboard: NSPasteboard) {
+        switch Self.pasteAction(for: pasteboard) {
+        case .files(let urls):
+            onPasteFiles(urls)
+        case .image(let image):
+            onPasteImage(image)
+        case .text:
+            if pasteboard === NSPasteboard.general {
+                super.pasteAsPlainText(nil)
+            } else if let text = pasteboard.string(forType: .string) {
+                insertText(text, replacementRange: selectedRange())
+            } else if let rtf = pasteboard.data(forType: .rtf),
+                      let attr = NSAttributedString(rtf: rtf, documentAttributes: nil) {
+                insertText(attr.string, replacementRange: selectedRange())
+            } else if let html = pasteboard.data(forType: .html),
+                      let raw = String(data: html, encoding: .utf8) {
+                insertText(MessageHTML.plainText(MessageHTML.parse(raw)), replacementRange: selectedRange())
+            }
+        case .none:
+            break
+        }
+    }
 
     /// ⌘Return sends, whatever Return does.
     override func keyDown(with event: NSEvent) {
@@ -164,6 +574,39 @@ final class InputTextView: NSTextView {
     override func didChangeText() {
         super.didChangeText()
         needsDisplay = true
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard !mentionPills.isEmpty, let layout = layoutManager, let container = textContainer else { return }
+        let nsText = string as NSString
+        let origin = textContainerOrigin
+        for pill in mentionPills {
+            guard pill.range.location >= 0, NSMaxRange(pill.range) <= nsText.length else { continue }
+            let glyphs = layout.glyphRange(forCharacterRange: pill.range, actualCharacterRange: nil)
+            layout.enumerateLineFragments(forGlyphRange: glyphs) { _, usedRect, _, lineGlyphs, _ in
+                var clipped = NSIntersectionRange(glyphs, lineGlyphs)
+                guard clipped.length > 0 else { return }
+                // Trim trailing whitespace at a wrapped line boundary so pills never overhang into empty space.
+                while clipped.length > 0 {
+                    let lastGlyph = NSMaxRange(clipped) - 1
+                    let charIndex = layout.characterIndexForGlyph(at: lastGlyph)
+                    if charIndex < nsText.length, nsText.character(at: charIndex) == 0x20 {
+                        clipped.length -= 1
+                    } else {
+                        break
+                    }
+                }
+                guard clipped.length > 0 else { return }
+                var box = layout.boundingRect(forGlyphRange: clipped, in: container)
+                box.origin.x += origin.x
+                box.origin.y += origin.y
+                box = box.intersection(NSRect(x: box.minX, y: usedRect.minY + origin.y, width: usedRect.maxX - (box.minX - origin.x), height: usedRect.height))
+                guard !box.isEmpty else { return }
+                pill.color.setFill()
+                NSBezierPath(roundedRect: box.insetBy(dx: -1.5, dy: 0), xRadius: 4, yRadius: 4).fill()
+            }
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {

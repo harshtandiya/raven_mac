@@ -9,6 +9,9 @@ final class Session {
     struct Draft {
         var text = ""
         var replyTo: Message?
+        var files: [StagedFile] = []
+        var mentions: [Mention] = []
+        var isEmpty: Bool { text.allSatisfy(\.isWhitespace) && files.isEmpty }
     }
 
     /// A thread shown beside the selected channel. Its id is a channel id and also the id of its first message.
@@ -23,14 +26,18 @@ final class Session {
     let site: SiteInfo
     /// Settings can change my name and photo.
     var me: User
-    var users: [String: User]
+    var users: [String: User] {
+        didSet { cachedMentionIndex = nil }
+    }
     var channels: [String: Channel] = [:] {
         didSet {
             let names = channels.mapValues { title(of: $0) }
             if names != channelNames { channelNames = names }
+            cachedMentionIndex = nil
             updateBadge()
         }
     }
+    @ObservationIgnored var cachedMentionIndex: MentionIndex?
     private(set) var channelNames: [String: String] = [:]
     var unread: [String: Int] { didSet { updateBadge(); holdUnread() } }
     /// Unread mentions by channel or thread id.
@@ -50,7 +57,7 @@ final class Session {
     /// The row the open channel had when it was opened.
     var openPlace: SidebarPlace?
     /// A thread: beside `selectedID`, or in column 3 when that is nil.
-    private(set) var thread: OpenThread? {
+    var thread: OpenThread? {
         didSet {
             if oldValue?.id != thread?.id { syncInactiveDraftText() }
         }
@@ -91,6 +98,15 @@ final class Session {
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
     var threadUnreadOnly = false { didSet { if oldValue != threadUnreadOnly { threadList.restart() } } }
     var onlineIDs: Set<String> = []
+    /// Stored link previews keyed by raw URL. Explicit `nil` means server answered "no preview" for this session.
+    var linkPreviews: [String: LinkPreview?] = [:]
+    @ObservationIgnored var previewByNormalized: [String: Set<String>] = [:]
+    @ObservationIgnored var pendingPreviewURLs: Set<String> = []
+    @ObservationIgnored var inFlightPreviewURLs: Set<String> = []
+    /// In-flight URLs for which `link_previews_updated` arrived while the request was running.
+    @ObservationIgnored var staleInFlightPreviewURLs: Set<String> = []
+    @ObservationIgnored var failedPreviewURLs: Set<String> = []
+    @ObservationIgnored var pendingPreviewHide: [String: Bool] = [:]
     /// A message to scroll to. A new count asks again.
     var reveal: (id: String, count: Int)?
     @ObservationIgnored var wantedReveal: String?
@@ -115,13 +131,13 @@ final class Session {
     /// The "New" divider by conversation. Stays in place while the conversation is open.
     private(set) var firstUnreadIDs: [String: String] = [:]
     private(set) var windows: [String: ChannelWindow] = [:]
-    private(set) var outbox: [String: [PendingSend]] = [:]
+    var outbox: [String: [PendingSend]] = [:]
     var drafts: [String: Draft] = [:] {
         didSet { syncDrafts() }
     }
-    /// Channels and threads with non-whitespace drafts, so sidebar rows only re-evaluate when emptiness flips.
+    /// Channels and threads with text or staged files, so sidebar rows only re-evaluate when emptiness flips.
     private(set) var draftIDs: Set<String> = []
-    /// Draft text for conversations not open in a composer, so typing in the active one never rebuilds other DM rows.
+    /// Draft previews for conversations not open in a composer, so typing or upload progress never rebuilds other DM rows.
     private(set) var inactiveDraftText: [String: String] = [:]
 
     /// Offline for long enough to tell the user.
@@ -198,6 +214,11 @@ final class Session {
     @ObservationIgnored private var sendingIDs: Set<String> = []
     /// My own live messages that came in while a send was running. One of them may be that send.
     @ObservationIgnored private var heldEchoes: [String: [Message]] = [:]
+    @ObservationIgnored var maxFileSize: Int64?
+    @ObservationIgnored var uploadTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var scopedFiles: [UUID: URL] = [:]
+    @ObservationIgnored var tempFiles: [UUID: URL] = [:]
+    @ObservationIgnored var pendingBatches: [String: PendingBatch] = [:]
     /// Server messages that already belong to a local send.
     @ObservationIgnored private var claimedIDs: Set<String> = []
     /// Ids that a refetch did not explain. Asking again for each event would flood the server.
@@ -261,12 +282,14 @@ final class Session {
         connect()
         restoreSelection()
         refreshExtras(includeAccount: false)
+        Task { await fetchMaxFileSize() }
     }
 
     /// Ends the login for good.
     func stop() {
         leavePresence()
         isStopped = true
+        cleanUpFilesOnStop()
         eventsTask?.cancel()
         timers.values.forEach { $0.cancel() }
         timers = [:]
@@ -364,6 +387,7 @@ final class Session {
             for id in warmIDs where !visibleIDs.contains(id) { evict(id) }
             visibleIDs.forEach { load($0) }
             if case .connected(true) = event {
+                failedPreviewURLs = []
                 refreshExtras(includeAccount: true)
                 refreshVisiblePolls()
             }
@@ -388,6 +412,16 @@ final class Session {
             receive(message)
         case .messageEdited(let edit):
             windows[edit.channelID]?.apply(event)
+            if let message = windows[edit.channelID]?.items.last(where: { $0.message.id == edit.messageID })?.message {
+                requestPreviews(for: [message])
+            }
+            if thread?.root?.id == edit.messageID {
+                thread?.root?.html = edit.html
+                thread?.root?.plainText = edit.plainText
+                if let links = edit.links { thread?.root?.links = links }
+                if let hide = edit.hideLinkPreview { thread?.root?.hideLinkPreview = hide }
+                if let root = thread?.root { requestPreviews(for: [root]) }
+            }
         case .reactionsChanged(let channelID, let messageID, _):
             windows[channelID]?.apply(event)
             // The server has no event for the reaction notification this may have made.
@@ -418,6 +452,8 @@ final class Session {
             setOnline(userID, isActive)
         case .pollUpdated(let channelID, let messageID, _):
             receivePollUpdate(channelID: channelID, messageID: messageID)
+        case .linkPreviewsUpdated(let channelID, let previews):
+            applyPreviewsUpdated(channelID: channelID, previews: previews)
         }
     }
 
@@ -696,6 +732,10 @@ final class Session {
 
     func markThread(_ messageID: String, in id: String) { windows[id]?.markThread(messageID) }
 
+    func setWindowLinkPreviewHidden(_ hidden: Bool, on messageID: String, in id: String) {
+        windows[id]?.setLinkPreviewHidden(hidden, on: messageID)
+    }
+
     /// Moves the read position without the transcript.
     func advanceReadPosition(_ id: String, to createdAt: String) {
         readUpTo[id] = createdAt
@@ -733,6 +773,7 @@ final class Session {
         self.thread = thread
         // Says whether I am in it, so the composer or the Join bar shows.
         loadSummary(thread.id)
+        if let root = rootMessage(of: thread) { requestPreviews(for: [root]) }
         show(thread.id, focus: focus)
     }
 
@@ -791,9 +832,11 @@ final class Session {
                     return window.overlaps(messages)
                 }
                 guard windows[id]?.loadID == loadID else { return }
+                seedPreviews(page.previews)
                 windows[id]?.finishLoad(page.messages, hasOlder: page.hasOlder)
                 settleSends(in: id, with: page.messages)
                 noteAuthors(page.messages)
+                requestPreviews(for: page.messages)
                 if isFirstLoad { placeDivider(id) }
             } catch {
                 guard windows[id]?.loadID == loadID else { return }
@@ -812,11 +855,13 @@ final class Session {
 
     private func latestPages(in id: String, limit: Int, until isEnough: ([Message]) -> Bool) async throws -> MessagePage {
         var page = try await client.messages(in: id, limit: limit)
+        var previews = page.previews
         for _ in 1..<Self.pageLimit {
             guard page.hasOlder, let oldest = page.messages.first, !isEnough(page.messages) else { break }
             let older = try await client.messages(in: id, before: oldest.id, limit: limit)
             guard !older.messages.isEmpty else { break }
-            page = MessagePage(messages: older.messages + page.messages, hasOlder: older.hasOlder)
+            previews.merge(older.previews) { current, incoming in current ?? incoming }
+            page = MessagePage(messages: older.messages + page.messages, hasOlder: older.hasOlder, previews: previews)
         }
         return page
     }
@@ -840,8 +885,10 @@ final class Session {
                     windows[id]?.apply(.messageDeleted(channelID: id, messageID: anchor))
                     anchor = next
                 }
+                seedPreviews(page.previews)
                 windows[id]?.prepend(page, before: anchor)
                 noteAuthors(page.messages)
+                requestPreviews(for: page.messages)
             } catch {
                 // Still near the top, the transcript would ask again at once.
                 try? await Task.sleep(for: .seconds(3))
@@ -877,6 +924,7 @@ final class Session {
         }
         guard windows[id] != nil else { return }
         windows[id]?.apply(.messageCreated(message))
+        requestPreviews(for: [message])
         if message.authorID == me.id {
             settleSends(in: id, with: [message])
         } else if visibleIDs.contains(id), !isWindowActive, dividerCanMove.remove(id) != nil {
@@ -940,7 +988,7 @@ final class Session {
 
     private func syncDrafts() {
         let nextIDs = Set(drafts.compactMap { id, draft in
-            draft.text.allSatisfy(\.isWhitespace) ? nil : id
+            draft.isEmpty ? nil : id
         })
         if nextIDs != draftIDs { draftIDs = nextIDs }
         syncInactiveDraftText()
@@ -949,8 +997,14 @@ final class Session {
     private func syncInactiveDraftText() {
         let nextText = drafts.reduce(into: [String: String]()) { result, entry in
             let (id, draft) = entry
-            guard id != selectedID, id != thread?.id, !draft.text.allSatisfy(\.isWhitespace) else { return }
-            result[id] = draft.text
+            guard id != selectedID, id != thread?.id, !draft.isEmpty else { return }
+            if !draft.text.allSatisfy(\.isWhitespace) {
+                result[id] = draft.text
+            } else if draft.files.count == 1 {
+                result[id] = draft.files[0].name
+            } else {
+                result[id] = "\(draft.files.count) files"
+            }
         }
         if nextText != inactiveDraftText { inactiveDraftText = nextText }
     }
@@ -958,15 +1012,20 @@ final class Session {
     // MARK: Sending
 
     func canSend(in id: String) -> Bool {
-        guard windows[id]?.isLoaded == true, !mustJoin(id) else { return false }
-        return !(drafts[id]?.text ?? "").allSatisfy(\.isWhitespace)
+        guard windows[id]?.isLoaded == true, !mustJoin(id), let draft = drafts[id] else { return false }
+        return !draft.isEmpty && !draft.files.contains(where: \.isFailed)
     }
 
     func send(in id: String) {
         guard canSend(in: id), let draft = drafts[id], let window = windows[id] else { return }
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !draft.files.isEmpty {
+            sendBatch(draft: draft, in: id, window: window)
+            return
+        }
+        let (text, mentions) = Mention.trimming(draft.text, mentions: draft.mentions)
         let message = Message(
-            id: "local \(UUID().uuidString)", channelID: id, authorID: me.id, html: MessageHTML.escape(text),
+            id: "local \(UUID().uuidString)", channelID: id, authorID: me.id,
+            html: MessageHTML.compose(text, mentions: mentions),
             plainText: text, createdAt: ServerTime.string(from: .now, in: site.timeZone),
             quote: draft.replyTo.map { .init(messageID: $0.id, authorID: $0.authorID, preview: $0.plainText) }
         )
@@ -978,11 +1037,22 @@ final class Session {
 
     func retry(_ item: TranscriptItem) {
         let id = item.message.channelID
+        if let batchID = outbox[id]?.first(where: { $0.item.id == item.id })?.batchID {
+            retryBatch(batchID, in: id)
+            return
+        }
         setState(.sending, of: item.id, in: id)
         sendNext(in: id)
     }
 
-    func discard(_ item: TranscriptItem) { outbox[item.message.channelID]?.removeAll { $0.item.id == item.id } }
+    func discard(_ item: TranscriptItem) {
+        let id = item.message.channelID
+        if let batchID = outbox[id]?.first(where: { $0.item.id == item.id })?.batchID {
+            discardBatch(batchID, in: id)
+            return
+        }
+        outbox[id]?.removeAll { $0.item.id == item.id }
+    }
 
     var unsentCount: Int { outbox.values.reduce(0) { $0 + $1.count } }
 
@@ -992,13 +1062,17 @@ final class Session {
     }
 
     /// Sends the waiting messages of a channel one at a time, so they arrive in the order they were typed.
-    private func sendNext(in id: String) {
+    func sendNext(in id: String) {
         guard !sendingIDs.contains(id) else { return }
         sendingIDs.insert(id)
         Task {
             while !isStopped, let index = outbox[id]?.firstIndex(where: { $0.item.state == .sending }), let pending = outbox[id]?[index] {
-                outbox[id]?[index].wasAttempted = true
-                await attempt(pending, in: id)
+                if let batchID = pending.batchID {
+                    await attemptBatch(batchID, in: id)
+                } else {
+                    outbox[id]?[index].wasAttempted = true
+                    await attempt(pending, in: id)
+                }
                 for echo in heldEchoes.removeValue(forKey: id) ?? [] {
                     windows[id]?.apply(.messageCreated(echo))
                     settleSends(in: id, with: [echo])
@@ -1025,7 +1099,7 @@ final class Session {
     }
 
     /// Turns a local send into its server message. The row keeps its id, so it does not flicker.
-    private func confirm(_ itemID: String, as message: Message, in id: String) {
+    func confirm(_ itemID: String, as message: Message, in id: String) {
         claimedIDs.insert(message.id)
         let isPending = outbox[id]?.contains { $0.item.id == itemID } == true
         outbox[id]?.removeAll { $0.item.id == itemID }
@@ -1037,7 +1111,10 @@ final class Session {
     }
 
     private func settleSends(in id: String, with messages: [Message]) {
-        for pending in outbox[id] ?? [] {
+        for message in messages {
+            if recordBatchEcho(message, in: id) { continue }
+        }
+        for pending in outbox[id] ?? [] where pending.batchID == nil {
             if let message = pending.match(in: messages, claimed: claimedIDs) {
                 confirm(pending.item.id, as: message, in: id)
             }
@@ -1108,6 +1185,7 @@ final class Session {
     }
 
     func cancelTimer(_ key: String) { timers.removeValue(forKey: key)?.cancel() }
+    func hasTimer(_ key: String) -> Bool { timers[key] != nil }
 
     #if DEBUG
     var timerKeysForChecks: Set<String> { Set(timers.keys) }

@@ -1,3 +1,4 @@
+import AppKit
 import RavenKit
 import SwiftUI
 
@@ -8,22 +9,62 @@ struct ComposerView: View {
     @ViewState private var focusedID: String?
     /// Non-nil while the Create Poll popover is open, pinned to the conversation that opened it.
     @ViewState private var pollChannelID: String?
+    @ViewState private var insertAtCount = 0
+    @ViewState private var mentionPopup = MentionPopupPresenter()
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
 
     var body: some View {
-        Group {
-            if session.mustJoin(channelID) {
-                joinBar
-            } else {
-                input
+        VStack(alignment: .leading, spacing: 6) {
+            if !session.mustJoin(channelID), let warning = session.nonMemberWarning(in: channelID) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text(warning)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
+            Group {
+                if session.mustJoin(channelID) {
+                    joinBar
+                } else {
+                    input
+                }
+            }
+            .padding(10)
+            .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(focusedID == channelID ? Theme.focusBorder : Theme.border) }
         }
-        .padding(10)
-        .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(focusedID == channelID ? Theme.focusBorder : Theme.border) }
         .padding(.horizontal, 10)
         .padding(.top, 6)
         .padding(.bottom, 10)
-        .onChange(of: channelID) { pollChannelID = nil }
+        .onChange(of: session.mentionedUserIDs(in: channelID)) { _, _ in
+            session.ensureMembersLoadedForMentions(in: channelID)
+        }
+        .onAppear {
+            configurePopup()
+            session.ensureMembersLoadedForMentions(in: channelID)
+        }
+        .onDisappear { mentionPopup.close() }
+        .onChange(of: channelID) { _, newID in
+            pollChannelID = nil
+            mentionPopup.close()
+            session.ensureMembersLoadedForMentions(in: newID)
+        }
+        .onChange(of: session.onlineIDs) { _, newIDs in
+            mentionPopup.onlineIDs = newIDs
+        }
+    }
+
+    private func configurePopup() {
+        mentionPopup.onlineIDs = session.onlineIDs
+        mentionPopup.loadData = session.client.data(at:)
     }
 
     private var input: some View {
@@ -32,28 +73,64 @@ struct ComposerView: View {
                 replyBanner(message)
                 Divider()
             }
+            if let files = session.drafts[channelID]?.files, !files.isEmpty {
+                StagedFilesStrip(
+                    files: files,
+                    onRetry: { session.retryUpload($0, in: channelID) },
+                    onRemove: { session.removeStagedFile($0, in: channelID) }
+                )
+            }
             ChatTextView(
-                text: text, placeholder: placeholder,
+                text: text,
+                mentions: mentions,
+                placeholder: placeholder,
                 focus: session.composerFocus.id == channelID ? session.composerFocus.count : nil,
+                insertAt: insertAtCount,
                 channelID: channelID,
+                currentUserID: session.me.id,
+                mentionIndex: session.mentionIndex,
+                workspaceName: session.workspaceDisplayName(for:),
+                popup: mentionPopup,
                 // Later: AppKit can say so in the middle of a view update.
                 onFocus: {
                     session.lastComposerID = channelID
                     Task { focusedID = channelID }
                 },
                 onBlur: { Task { if focusedID == channelID { focusedID = nil } } },
+                onPasteFiles: { session.stageFiles($0, in: channelID) },
+                onPasteImage: { pasted in
+                    switch pasted {
+                    case .png(let data):
+                        session.stageImageData(data, name: Session.screenshotFileName(), in: channelID)
+                    case .image(let image):
+                        session.stageImage(image, in: channelID)
+                    }
+                },
                 isActive: { session.activeComposerID == channelID }, onCommand: handle
             )
             .id(channelID)
             .frame(minHeight: 22, alignment: .top)
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Button("Attach files", systemImage: "paperclip", action: pickFiles)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
+                    .help("Attach files")
+                    .accessibilityLabel("Attach files")
+                Button("Mention someone", systemImage: "at", action: startMention)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
+                    .help("Mention someone (@)")
                 Button("Emoji & Symbols", systemImage: "face.smiling", action: pickEmoji)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
                     .help("Emoji & Symbols")
                 Button("Create Poll", systemImage: "chart.bar.xaxis") { pollChannelID = channelID }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
                     .help("Create Poll")
                     .popover(isPresented: Binding(get: { pollChannelID != nil }, set: { if !$0 { pollChannelID = nil } })) {
                         if let target = pollChannelID {
@@ -62,6 +139,7 @@ struct ComposerView: View {
                     }
                 Spacer(minLength: 0)
                 Button {
+                    mentionPopup.close()
                     session.send(in: channelID)
                 } label: {
                     Label("Send", systemImage: "arrow.up")
@@ -76,6 +154,27 @@ struct ComposerView: View {
         }
     }
 
+    /// Opens the system file picker (multiple files allowed).
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.resolvesAliases = true
+        Task {
+            let window = NSApp.keyWindow
+            let answer = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+            guard answer == .OK, !panel.urls.isEmpty else { return }
+            session.stageFiles(panel.urls, in: channelID)
+            session.focusComposer(channelID)
+        }
+    }
+
+    private func startMention() {
+        configurePopup()
+        insertAtCount += 1
+    }
+
     /// The system's palette types into the view that has the focus.
     private func pickEmoji() {
         session.focusComposer(channelID)
@@ -84,6 +183,15 @@ struct ComposerView: View {
 
     private var text: Binding<String> {
         Binding { session.drafts[channelID]?.text ?? "" } set: { session.drafts[channelID, default: .init()].text = $0 }
+    }
+
+    private var mentions: Binding<[Mention]> {
+        Binding {
+            session.drafts[channelID]?.mentions ?? []
+        } set: { newValue in
+            guard (session.drafts[channelID]?.mentions ?? []) != newValue else { return }
+            session.drafts[channelID, default: .init()].mentions = newValue
+        }
     }
 
     private var placeholder: String {
