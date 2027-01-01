@@ -73,6 +73,64 @@ struct UIScene {
             session.show(.saved)
             session.savedList.seed([SavedItem(message: root), SavedItem(message: threads[1].root)])
         },
+        app("search-hint", "search with empty field hint") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+        },
+        app("search-results", "search results with marked hits") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "index"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "index"), rows: [
+                SearchResult(id: "sr1", messageID: "m1", channelID: "general", authorID: "u1", createdAt: "2026-12-31 10:15:00.000000", snippet: "Should we rebuild the search <mark>index</mark> after the migration runs tonight?", isHighlighted: true),
+                SearchResult(id: "sr2", messageID: "m2", channelID: "dm1", isDirectMessage: true, authorID: "u1", createdAt: "2026-12-31 09:40:00.000000", snippet: "The <mark>index</mark> latency looks great in testing, <b>x</b> &lt; <mark>fast</mark>.", isHighlighted: true),
+                SearchResult(id: "sr3", messageID: "m3", channelID: "t1", parentChannelID: "general", isThreadMessage: true, authorID: "u2", createdAt: "2026-12-30 18:20:00.000000", snippet: "Confirmed: <mark>index</mark> queue runs every 5 minutes on Frappe 17.", isHighlighted: true),
+            ])
+            session.openedRow = "sr1"
+        },
+        app("search-non-latin", "search with Hindi, Japanese, emoji and long text") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "डिज़ाइन"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "डिज़ाइन"), rows: [
+                SearchResult(id: "sn1", messageID: "m1", channelID: "general", authorID: "u4", createdAt: "2026-12-31 10:15:00.000000", snippet: "प्रिया: नया <mark>डिज़ाइन</mark> तैयार है, कृपया देखकर बताइए। 明日また話しましょう 👋", isHighlighted: true),
+                SearchResult(id: "sn2", messageID: "m2", channelID: "design", authorID: "u1", createdAt: "2026-12-30 14:00:00.000000", snippet: "Very long message about <mark>डिज़ाइन</mark> tokens and typography across narrow columns that wraps onto two lines neatly.", isHighlighted: true),
+            ])
+        },
+        app("search-narrow", "search in a narrow window", size: CGSize(width: 880, height: 600)) { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "index"
+            session.searchAuthorID = "u4"
+            session.searchChannelID = "general"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "index", authorID: "u4", channelID: "general"), rows: [
+                SearchResult(id: "snw1", messageID: "m1", channelID: "general", authorID: "u1", createdAt: "2026-12-31 10:15:00.000000", snippet: "The <mark>index</mark> is updated right away on edits and queued on new messages.", isHighlighted: true),
+            ])
+        },
+        app("search-filters", "search with active filter tokens") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "spec"
+            session.searchKind = .files
+            session.searchAuthorID = "u1"
+            session.searchChannelID = "general"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "spec", kind: .files, authorID: "u1", channelID: "general"), rows: [
+                SearchResult(id: "sf1", messageID: "f1", channelID: "general", authorID: "u1", createdAt: "2026-12-31 10:00:00.000000", kind: .files, messageType: .file, fileName: "search-spec-v2.pdf", fileType: "PDF", fileSize: 245_760),
+                SearchResult(id: "sf2", messageID: "f2", channelID: "general", authorID: "u1", createdAt: "2026-12-30 16:00:00.000000", kind: .files, messageType: .image, fileName: "mockup-dark.png", fileType: "PNG", fileSize: 812_000),
+            ])
+        },
+        app("search-empty", "search with no hits") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "zzzznonexistent"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "zzzznonexistent"), rows: [])
+        },
+        app("search-error", "search that failed") { session, _, _ in
+            session.go(to: "general")
+            session.show(.search)
+            session.searchText = "index"
+            session.searchLoader.setForChecks(query: SearchQuery(text: "index"), rows: [], error: "Search is still being set up on this site. Try again in a few minutes.")
+        },
         app("empty", "an area with nothing in it") { session, _, _ in
             session.go(to: "general")
             session.show(.notifications)
@@ -145,6 +203,9 @@ struct UIScene {
         view("switcher-query", "⌘K with a search", width: 540, height: 200) {
             AnyView(QuickSwitcher(session: SelfTest.syntheticSession(), query: "des").padding(40))
         },
+        view("switcher-no-match", "⌘K with nothing to go to", width: 540, height: 200) {
+            AnyView(QuickSwitcher(session: SelfTest.syntheticSession(), query: "zzzz quarterly budget numbers for the design team and everybody else").padding(40))
+        },
         view("more-workspaces", "workspaces that can be joined", width: 280, height: 58) {
             JoinableList(session: SelfTest.filledSession().0) {}
         },
@@ -175,6 +236,10 @@ struct UIScene {
         view("files-narrow", "staged files in a narrow thread column", width: 320, height: 240) { SelfTest.filesComposerScene(.ten) },
         view("files-drop", "drop target over a conversation", width: 560, height: 300) { SelfTest.filesDropScene() },
         view("files-cards", "transcript file cards with sizes", width: 560, height: 430) { SelfTest.filesCardsScene() },
+        view("attachments-cards", "sent files with Finder's icons", width: 420, height: 720) { SelfTest.attachmentCardsScene() },
+        view("attachments-states", "downloading and failed, on cards and pictures", width: 420, height: 600) { SelfTest.attachmentStatesScene() },
+        view("attachments-narrow", "files in a narrow thread", width: 280, height: 560) { SelfTest.attachmentNarrowScene() },
+        stagedAttachments(),
         view("files-mention", "composer with two files and a mention", width: 560, height: 170) { SelfTest.filesComposerScene(.mention) },
         view("mention-people", "mention list for people", width: 320, height: 220) {
             SelfTest.mentionPopupView(kind: .user, selectedIndex: 1)
@@ -236,6 +301,101 @@ struct UIScene {
         },
         view("settings-account-logged-out", "Settings, Account, not logged in", width: 500, height: 90) {
             SelfTest.settingsPane(.account, isLoggedOut: true)
+        },
+
+        view("poll-single", "unvoted single-choice poll", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(totalVotes: 0, myVoteIDs: [], votesByOption: [:])))
+        },
+        view("poll-multi", "unvoted multi-choice poll with max_choices", width: 440, height: 240) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(
+                options: [
+                    PollOption(id: "o1", text: "Goa", votes: 0, index: 1),
+                    PollOption(id: "o2", text: "Coorg", votes: 0, index: 2),
+                    PollOption(id: "o3", text: "Stay in office", votes: 0, index: 3),
+                ],
+                isMultiChoice: true, maxChoices: 2, totalVotes: 0, myVoteIDs: [], votesByOption: [:]
+            )))
+        },
+        view("poll-voted", "voted poll with results and avatars", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll()))
+        },
+        view("poll-closed", "closed poll", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(isClosed: true, myVoteIDs: [])))
+        },
+        view("poll-anonymous", "voted anonymous poll", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(isAnonymous: true, votesByOption: [:])))
+        },
+        view("poll-long", "long question, Hindi, emoji, 1000 votes", width: 440, height: 320) {
+            SelfTest.pollSceneView(
+                message: SelfTest.samplePollMessage(
+                    question: "अगली टीम आउटिंग कहाँ रखी जाए? Please pick the destination that works best for everyone across offices 🌍",
+                    options: ["गोवा समुद्र तट और होटल बुकिंग 🏖️", "कूर्ग कॉफ़ी एस्टेट यात्रा और ट्रेकिंग ☕️", "Stay in office with biryani lunch"]
+                ),
+                state: .loaded(SelfTest.samplePoll(
+                    question: "अगली टीम आउटिंग कहाँ रखी जाए? Please pick the destination that works best for everyone across offices 🌍",
+                    options: [
+                        PollOption(id: "o1", text: "गोवा समुद्र तट और होटल बुकिंग 🏖️", votes: 670, index: 1),
+                        PollOption(id: "o2", text: "कूर्ग कॉफ़ी एस्टेट यात्रा और ट्रेकिंग ☕️", votes: 330, index: 2),
+                        PollOption(id: "o3", text: "Stay in office with biryani lunch", votes: 420, index: 3),
+                    ],
+                    isMultiChoice: true, totalVotes: 1000, myVoteIDs: ["o1"],
+                    votesByOption: ["o1": ["u0", "u1", "u2", "u3", "u4"], "o2": ["u1"], "o3": ["u2"]]
+                ))
+            )
+        },
+        view("poll-narrow", "poll inside a narrow thread column", width: 280, height: 250) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(
+                options: [
+                    PollOption(id: "o1", text: "Goa beach retreat", votes: 1, index: 1),
+                    PollOption(id: "o2", text: "Coorg hills", votes: 1, index: 2),
+                    PollOption(id: "o3", text: "Stay in office", votes: 0, index: 3),
+                ],
+                isMultiChoice: true, endDate: "2027-02-01 18:00:00", totalVotes: 2
+            )))
+        },
+        view("poll-loading", "poll loading skeleton", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loading)
+        },
+        view("poll-failed", "poll fetch failed", width: 440, height: 170) {
+            SelfTest.pollSceneView(state: .failed("Can't reach the site. Check the address and your connection."))
+        },
+        view("poll-refused", "voted poll with refused-vote notice", width: 440, height: 250) {
+            SelfTest.pollSceneView(
+                state: .loaded(SelfTest.samplePoll()),
+                notice: "You have already voted in this poll."
+            )
+        },
+        view("poll-form-empty", "Create Poll form empty", width: 340, height: 340) {
+            SelfTest.createPollSceneView()
+        },
+        view("poll-form-filled", "Create Poll form filled", width: 340, height: 380) {
+            SelfTest.createPollSceneView(
+                question: "Where should we have lunch?",
+                options: ["Pizza", "Tacos", "Sushi"],
+                isMultiChoice: true, isAnonymous: true
+            )
+        },
+        view("poll-form-refused", "Create Poll form refused", width: 340, height: 400) {
+            SelfTest.createPollSceneView(
+                question: "Lunch?",
+                options: ["Pizza", "Tacos"],
+                failure: "You do not have permission to access this channel"
+            )
+        },
+        view("poll-form-12", "Create Poll form with 12 options", width: 340, height: 500) {
+            SelfTest.createPollSceneView(
+                question: "Pick a sprint retro topic",
+                options: (1...12).map { "Option \($0)" },
+                isMultiChoice: true
+            )
+        },
+        app("poll-window", "a poll in the transcript and at the head of a narrow thread", size: CGSize(width: 880, height: 640)) { session, _, _ in
+            let msg = SelfTest.samplePollMessage(isThread: true)
+            session.polls[msg.id] = .loaded(SelfTest.samplePoll())
+            session.seed([msg], in: "general")
+            session.seed([SelfTest.reply(1, in: msg.id, by: "u2")], in: msg.id)
+            session.go(to: "general")
+            session.openThread(msg)
         },
         view("link-preview-picture", "link preview card with banner picture", width: 540, height: 390) {
             AnyView(LinkPreviewCard(
@@ -347,6 +507,17 @@ struct UIScene {
     }
 
     /// One view on a plain background.
+    private static func stagedAttachments() -> UIScene {
+        UIScene(name: "attachments-staged", note: "staged files with first pages and icons", size: CGSize(width: 560, height: 190)) {
+            size, appearance in
+            let content = await SelfTest.attachmentStagedScene()
+            let window = SelfTest.offscreenWindow(content, width: size.width, height: size.height, appearance: appearance)
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let host = window.contentView else { return nil }
+            return UIScene.Stage(window: window, host: host, session: nil) { @MainActor in window.contentView = nil }
+        }
+    }
+
     private static func view<Content: View>(
         _ name: String, _ note: String, width: CGFloat, height: CGFloat, _ content: @escaping @MainActor () -> Content
     ) -> UIScene {

@@ -9,6 +9,7 @@ struct AreaList: View {
     var body: some View {
         let workspaces = session.workspaceList
         List(selection: selection) {
+            AreaRow(title: "Search", icon: "magnifyingglass", count: 0).tag(Area.search)
             AreaRow(title: "DMs", icon: "bubble.left.and.bubble.right", count: session.directMessageCount).tag(Area.directMessages)
             AreaRow(title: "Threads", icon: "text.bubble", count: session.unreadThreadCount).tag(Area.threads)
             AreaRow(title: "Notifications", icon: "bell", count: session.unreadNotificationCount).tag(Area.notifications)

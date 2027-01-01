@@ -204,7 +204,7 @@ private final class Run {
         }
         expect("rows in Kolkata", shape("Asia/Kolkata"), is: "day A b new C day D")
         expect("rows in UTC", shape("UTC"), is: "day A b new C d")
-        expect("file name", Message.safeFileName("../..\u{202E}/etc:x\u{7}.pdf"), is: "etcx.pdf")
+        expect("file name", AttachmentRules.safeName("../..\u{202E}/etc:x\u{7}.pdf"), is: "etcx.pdf")
     }
 
     func groupingRule() {

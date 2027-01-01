@@ -173,6 +173,8 @@ public struct Message: Identifiable, Sendable, Hashable {
     public var isForwarded: Bool
     /// True when a thread hangs off this message. The thread's channel id equals the message id.
     public var isThread: Bool
+    /// Set for `kind == .poll`.
+    public var pollID: String?
     /// Server-extracted raw URLs, one per line.
     public var links: String?
     /// True when the sender hid the link preview for everyone.
@@ -183,7 +185,7 @@ public struct Message: Identifiable, Sendable, Hashable {
         plainText: String = "", createdAt: String, filePath: String? = nil, fileSize: Int? = nil, batchID: String? = nil,
         thumbnailPath: String? = nil, imageWidth: Double? = nil, imageHeight: Double? = nil, reactions: [Reaction] = [],
         quote: Quote? = nil, isEdited: Bool = false, isForwarded: Bool = false, isThread: Bool = false,
-        links: String? = nil, hideLinkPreview: Bool = false
+        links: String? = nil, hideLinkPreview: Bool = false, pollID: String? = nil
     ) {
         self.id = id
         self.channelID = channelID
@@ -203,6 +205,7 @@ public struct Message: Identifiable, Sendable, Hashable {
         self.isEdited = isEdited
         self.isForwarded = isForwarded
         self.isThread = isThread
+        self.pollID = pollID
         self.links = links
         self.hideLinkPreview = hideLinkPreview
     }
@@ -212,14 +215,20 @@ public struct MessagePage: Sendable {
     /// Oldest first (the server sends newest first; the client reverses it).
     public var messages: [Message]
     public var hasOlder: Bool
+    /// True when loaded around an older message or paging forward, and newer messages remain.
+    public var hasNewer: Bool
     /// How far the user has read, as a raw timestamp. Only the latest page has it.
     public var lastVisit: String?
     /// Stored link previews keyed by raw URL, sent beside the messages.
     public var previews: [String: LinkPreview?]
 
-    public init(messages: [Message], hasOlder: Bool, lastVisit: String? = nil, previews: [String: LinkPreview?] = [:]) {
+    public init(
+        messages: [Message], hasOlder: Bool, hasNewer: Bool = false, lastVisit: String? = nil,
+        previews: [String: LinkPreview?] = [:]
+    ) {
         self.messages = messages
         self.hasOlder = hasOlder
+        self.hasNewer = hasNewer
         self.lastVisit = lastVisit
         self.previews = previews
     }
@@ -325,5 +334,119 @@ public struct SavedItem: Identifiable, Sendable, Hashable {
     public init(message: Message, parentChannelID: String? = nil) {
         self.message = message
         self.parentChannelID = parentChannelID
+    }
+}
+
+public struct PollOption: Identifiable, Sendable, Hashable {
+    public var id: String
+    public var text: String
+    public var votes: Int
+    public var index: Int
+
+    public init(id: String, text: String, votes: Int = 0, index: Int = 0) {
+        self.id = id
+        self.text = text
+        self.votes = max(0, votes)
+        self.index = index
+    }
+}
+
+public struct Poll: Identifiable, Sendable, Hashable {
+    public enum FormIssue: Sendable, Equatable {
+        case emptyQuestion
+        case tooFewOptions
+        case duplicateOptions
+    }
+
+    public var id: String
+    public var ownerID: String
+    public var question: String
+    public var isAnonymous: Bool
+    public var isMultiChoice: Bool
+    /// Nil when unlimited (server sends 0 or null).
+    public var maxChoices: Int?
+    public var isClosed: Bool
+    /// Raw server timestamp, if set.
+    public var endDate: String?
+    /// Unique voters, not the sum of option votes.
+    public var totalVotes: Int
+    public var options: [PollOption]
+    public var myVoteIDs: Set<String>
+    /// Option id -> voter user ids. Always empty for anonymous polls.
+    public var votesByOption: [String: [String]]
+
+    public init(
+        id: String, ownerID: String, question: String, isAnonymous: Bool = false, isMultiChoice: Bool = false,
+        maxChoices: Int? = nil, isClosed: Bool = false, endDate: String? = nil, totalVotes: Int = 0,
+        options: [PollOption], myVoteIDs: Set<String> = [], votesByOption: [String: [String]] = [:]
+    ) {
+        self.id = id
+        self.ownerID = ownerID
+        self.question = question
+        self.isAnonymous = isAnonymous
+        self.isMultiChoice = isMultiChoice
+        self.maxChoices = isMultiChoice ? maxChoices.flatMap { $0 > 0 ? $0 : nil } : nil
+        self.isClosed = isClosed
+        self.endDate = endDate
+        self.totalVotes = max(0, totalVotes)
+        self.options = options
+        self.myVoteIDs = myVoteIDs
+        self.votesByOption = isAnonymous ? [:] : votesByOption
+    }
+
+    public var hasVoted: Bool { !myVoteIDs.isEmpty }
+
+    /// Fraction in `0...1` of unique voters who chose this option. In multi-choice polls, options can sum over 1.
+    public func share(of option: PollOption) -> Double {
+        guard totalVotes > 0, option.votes > 0 else { return 0 }
+        return min(1, max(0, Double(option.votes) / Double(totalVotes)))
+    }
+
+    public func percent(of option: PollOption) -> Int {
+        Int((share(of: option) * 100).rounded())
+    }
+
+    /// Always empty for anonymous polls, even if initialized with leaked data.
+    public func voters(for optionID: String) -> [String] {
+        isAnonymous ? [] : (votesByOption[optionID] ?? [])
+    }
+
+    /// Parses `create_poll`'s message content (`question\n1. Option\n2. Option`).
+    public static func parseContent(_ content: String) -> (question: String, options: [String]) {
+        let lines = content.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let question = lines.first else { return ("", []) }
+        let options = lines.dropFirst().map { line -> String in
+            var rest = line[...]
+            while let first = rest.first, first.isASCII, first.isNumber { rest = rest.dropFirst() }
+            guard rest.count < line.count, rest.first == "." else { return line }
+            rest = rest.dropFirst()
+            if rest.first?.isWhitespace == true { return rest.trimmingCharacters(in: .whitespaces) }
+            return line
+        }
+        return (question, options)
+    }
+
+    /// Short single-line summary for quotes, lists and notifications: `"Poll: Lunch?"` or `"Poll"`.
+    public static func preview(from content: String?) -> String {
+        guard let content else { return "Poll" }
+        let question = parseContent(content).question
+        return question.isEmpty ? "Poll" : "Poll: \(question)"
+    }
+
+    public static func normalizedOptions(_ options: [String]) -> [String] {
+        options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    public static func formIssue(question: String, options: [String]) -> FormIssue? {
+        if question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .emptyQuestion }
+        let valid = normalizedOptions(options)
+        if valid.count < 2 { return .tooFewOptions }
+        var seen: Set<String> = []
+        for option in valid where !seen.insert(option.lowercased()).inserted {
+            return .duplicateOptions
+        }
+        return nil
     }
 }

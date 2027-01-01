@@ -33,6 +33,7 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 - **Threads:** segmented Participating / Other (neutral, as wide as the search field), search, "Unread only" in a menu. Row: channel and time, unread dot, two lines of the first message, faces and reply count. Loads more at the end. Selecting a row shows the thread in column 3.
 - **Notifications:** mentions and reactions, newest first, unread marked. Row: sender and time; what and where ("mentioned you in #general"); preview. Unread dot under the time. "Mark All as Read". Selecting a row opens the conversation at that message.
 - **Saved:** saved messages, newest first. Row: sender and time, place, preview. Selecting a row opens the conversation at that message.
+- **Search:** `Search` row at the top of column 1 (`⌘F` / `Edit > Find…`), `⇧⌘F` or the conversation header button limits to the active conversation or thread. `SearchLoader` debounces typing, keeps at most one request running, pages by cursor, shows `From`/`In`/`Kind` filters in a menu with wrapping removable tokens, and marks only `<mark>` spans on text queries. Opening a result reveals far-back messages via `base_message` with bidirectional paging (`loadOlder`/`loadNewer`) while keeping the Search list open. `Esc` clears the query first, then returns to the previous area. Empty `⌘K` matches offer `Search messages for "…"`.
 - Dates in lists: the time today, "Yesterday", the weekday up to 6 days back, then day and month, with the year for another year.
 - Private channels show a lock in place of "#".
 - A list loads more at its end only while its search field is empty, when the search is local.
@@ -152,7 +153,7 @@ Plus `Theme.avatar(for name: String) -> (fill: Color, ink: Color)` with the pale
 | Transcript | `Theme.swift`, `AvatarView.swift`, `Sources/RavenMac/Transcript/` |
 | Shell | every other file in `Sources/RavenMac/`, `scripts/`, `docs/ARCHITECTURE.md` |
 
-Out of scope now: polls, voice, edit, delete, pin, search page.
+Out of scope now: voice, edit, delete, pin, search page.
 
 ## Link previews
 
@@ -166,3 +167,18 @@ Out of scope now: polls, voice, edit, delete, pin, search page.
 - Staged files wait as cards above the text with a downsampled oriented thumbnail or type badge, size, upload progress ring, error/limit text, Try Again (for retryable failures) and Remove. Height is capped (`126 pt`, which shows half of the third row) and scrollable for many files.
 - Uploads start immediately on staging; Send waits for running uploads. Removing while uploading cancels; removing after upload sends `DELETE /api/resource/File/<name>` (server answers 202).
 - Transcript file cards show extension and size (`PDF · 1.2 MB`). Local outbox image rows reserve the thumbnail's oriented size and seed `ImageStore` so rows do not jump when confirmed.
+
+## Attachments
+
+- Files carry the Finder icon of their extension (`FileIcon`, one lookup each) in the composer, in messages and in the thread head. Staged PDFs, videos and documents show their first page (`QLThumbnailGenerator`) once there is one. Sent files keep the icon: drawing a row downloads nothing.
+- A click on a sent or staged file or picture opens the system's Quick Look panel; the arrow keys go through the files sent together (or staged together). Space and Esc close it. It replaced the app's own image sheet: Save As… is now in the menu and not in the preview.
+- Drag a sent file or picture to Finder or Mail: a file promise, downloaded on drop, under its own name.
+- Menu: Quick Look, Open, Save As…, Share…. Apps, scripts, installers, disk images, internet locations and unknown types have Save As… only, and a click on them saves. Web pages and SVGs have no Open.
+- A download shows progress on the card after 0.4 s and can be cancelled; a failure says why on the card.
+
+## Polls
+
+- Poll cards render inline in channels, DMs and threads (and in `ThreadRoot` when a thread hangs on a poll), with Create Poll in the composer popover, Retract Vote (when I voted and open) and Close Poll… (when mine and open, with confirmation alert) in the context menu and More menu.
+- Non-members see read-only results. Multiple-choice polls respect `max_choices`; `end_date` displays when set. Previews in quotes, lists and notifications format as `"Poll: <question>"`.
+- `RealtimeEvent` adds `pollUpdated(channelID:messageID:pollID:)` for `poll_update`.
+- `Message` adds optional `pollID: String?`; `Poll` and `PollOption` live in `RavenKit/Models.swift`.
