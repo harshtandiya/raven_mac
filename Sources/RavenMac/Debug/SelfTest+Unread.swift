@@ -153,7 +153,12 @@ extension SelfTest {
         func rows(_ query: String, _ then: (NSTableView) async -> Void = { _ in }) async -> Int {
             let window = offscreenWindow(ChannelList(session: session, workspace: "W", query: query), width: 260, height: 600)
             defer { window.contentView = nil }
-            await pause()
+            if query == "nothing like this" {
+                // Negative check: confirm no matching rows appear.
+                await pause()
+            } else {
+                await wait(until: { (window.contentView.flatMap { views(NSTableView.self, in: $0).first }?.numberOfRows ?? 0) > 0 })
+            }
             guard let table = window.contentView.flatMap({ views(NSTableView.self, in: $0).first }) else { return -1 }
             await then(table)
             return table.numberOfRows

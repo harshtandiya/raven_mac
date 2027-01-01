@@ -65,7 +65,12 @@ extension SelfTest {
             window.appearance = NSAppearance(named: .aqua)
             window.contentView = host
             window.layoutIfNeeded()
-            try? await Task.sleep(for: .milliseconds(300))
+            if name == "cut" {
+                await wait(until: { host.fittingSize.height > (heights.first ?? 0) + 10 })
+            } else {
+                // Negative check: confirm "Show more" does not appear after geometry settles.
+                try? await Task.sleep(for: .milliseconds(300))
+            }
             heights.append(host.fittingSize.height)
             savePane(host, "thread-root-\(name)-light")
             window.contentView = nil
@@ -81,8 +86,8 @@ extension SelfTest {
             let look = appearance == .aqua ? "light" : "dark"
             let window = offscreenWindow(
                 ComposerView(session: session, channelID: "general"), width: 420, height: 90, appearance: appearance)
-            try? await Task.sleep(for: .milliseconds(200))
             let host = window.contentView!
+            await wait(until: { views(InputTextView.self, in: host).first != nil })
             guard let input = views(InputTextView.self, in: host).first else { return check("composer outline: input", false) }
             /// How far the top edge of the outline is from the background.
             func strength() -> CGFloat {
@@ -94,14 +99,14 @@ extension SelfTest {
                 return (0..<30).map { abs(level($0) - level(0)) }.max() ?? 0
             }
             window.makeFirstResponder(nil)
-            try? await Task.sleep(for: .milliseconds(100))
+            await wait(until: { strength() > 0 })
             let idle = strength()
             window.makeFirstResponder(input)
-            try? await Task.sleep(for: .milliseconds(100))
+            await wait(until: { strength() > idle * 2 })
             let focused = strength()
             savePane(host, "composer-focused-\(look)")
             window.makeFirstResponder(nil)
-            try? await Task.sleep(for: .milliseconds(100))
+            await wait(until: { abs(strength() - idle) < 0.01 })
             print("      composer outline \(look): \(idle) idle, \(focused) focused, \(strength()) after")
             check("composer outline \(look): stronger with the focus, and back", focused > idle * 2 && abs(strength() - idle) < 0.01)
             window.contentView = nil
@@ -131,11 +136,20 @@ extension SelfTest {
                     return check("login: the window stays off screen", false)
                 }
                 lookKey(window)
-                try? await Task.sleep(for: .milliseconds(500))
                 // From the top: site, key, secret, and the socket address where there is one.
-                let fields = views(NSTextField.self, in: host).filter(\.isEditable)
-                    .sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
-                let focused = (window.firstResponder as? NSTextView)?.delegate as? NSTextField ?? window.firstResponder as? NSTextField
+                func orderedFields() -> [NSTextField] {
+                    views(NSTextField.self, in: host).filter(\.isEditable)
+                        .sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
+                }
+                func focusedField() -> NSTextField? {
+                    (window.firstResponder as? NSTextView)?.delegate as? NSTextField ?? window.firstResponder as? NSTextField
+                }
+                await wait(until: {
+                    let current = orderedFields()
+                    return current.count > empty && focusedField() === current[empty]
+                })
+                let fields = orderedFields()
+                let focused = focusedField()
                 let name = login == nil ? "empty" : "after a rejected key"
                 if appearance == .aqua {
                     if login != nil {
@@ -174,7 +188,10 @@ extension SelfTest {
             session.go(to: "general")
             guard let (window, _) = realWindow(session, width: 1180, height: 740) else { return check("thread panel: window", false) }
             lookKey(window)
-            try? await Task.sleep(for: .milliseconds(900))
+            await wait(until: {
+                guard let host = window.contentView else { return false }
+                return table(1, in: host) != nil && table(2, in: host) != nil && !inputs(in: host).isEmpty
+            })
             // How long the main thread is busy each time it wakes, which is what a frame waits for.
             var busy: [Double] = []
             var woke = ContinuousClock.now
@@ -208,7 +225,7 @@ extension SelfTest {
             session.go(to: "general")
             guard let (window, host) = realWindow(session, width: 1180, height: 740, appearance: appearance) else { return }
             lookKey(window)
-            try? await Task.sleep(for: .milliseconds(900))
+            await wait(until: { table(1, in: host) != nil && table(2, in: host) != nil && !inputs(in: host).isEmpty })
             func shot(_ name: String) {
                 if let png = capture(window)?.representation(using: .png, properties: [:]) {
                     try? png.write(to: paneFolder.appending(path: "\(name)-\(look).png"))
@@ -254,16 +271,29 @@ extension SelfTest {
                 window.contentView = host
                 window.orderFrontRegardless()
                 lookKey(window)
-                try? await Task.sleep(for: .milliseconds(500))
-                if let bitmap = capture(window) {
-                    save(bitmap, as: "panes-\(name)-\(look)")
-                    try? bitmap.representation(using: .png, properties: [:])?
-                        .write(to: paneFolder.appending(path: "active-\(name)-\(look).png"))
+                func buttonLevel() -> (NSBitmapImageRep, CGFloat)? {
+                    guard let bitmap = capture(window) else { return nil }
                     // Inside the button, above its label.
                     let inside = name == "join" ? CGPoint(x: size.width - 45, y: size.height / 2 - 9) : CGPoint(x: size.width - 92, y: size.height - 38)
                     let scale = CGFloat(bitmap.pixelsWide) / size.width
                     let color = bitmap.colorAt(x: Int(inside.x * scale), y: Int(inside.y * scale))?.usingColorSpace(.sRGB)
-                    levels[name] = color.map { ($0.redComponent + $0.greenComponent + $0.blueComponent) / 3 }
+                    return color.map { (bitmap, ($0.redComponent + $0.greenComponent + $0.blueComponent) / 3) }
+                }
+                let wantsQuiet = name == "send-empty"
+                var result: (NSBitmapImageRep, CGFloat)?
+                if CGPreflightScreenCaptureAccess() {
+                    await wait(until: {
+                        result = buttonLevel()
+                        guard let level = result?.1 else { return false }
+                        return wantsQuiet ? (look == "light" ? level > 0.85 : level < 0.25)
+                            : (look == "light" ? level < 0.25 : level > 0.7)
+                    })
+                }
+                if let (bitmap, level) = result {
+                    save(bitmap, as: "panes-\(name)-\(look)")
+                    try? bitmap.representation(using: .png, properties: [:])?
+                        .write(to: paneFolder.appending(path: "active-\(name)-\(look).png"))
+                    levels[name] = level
                 }
                 window.orderOut(nil)
                 window.contentView = nil
@@ -281,7 +311,8 @@ extension SelfTest {
             // Behind, the button is pale, so its label must not be the light ink.
             session.drafts["general"] = nil
             let window = offscreenWindow(ComposerView(session: session, channelID: "news"), width: 420, height: 70, appearance: appearance)
-            try? await Task.sleep(for: .milliseconds(200))
+            window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(50))
             savePane(window.contentView!, "join-inactive-\(look)")
             window.contentView = nil
             session.stop()
@@ -310,16 +341,27 @@ extension SelfTest {
                 window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
                 window.orderFrontRegardless()
                 lookKey(window)
-                try? await Task.sleep(for: .milliseconds(900))
-                if let bitmap = capture(window) {
-                    try? bitmap.representation(using: .png, properties: [:])?
-                        .write(to: paneFolder.appending(path: "glass-\(name)-\(look).png"))
+                await wait(until: { inputs(in: host).count == 2 })
+                func holeCount() -> (NSBitmapImageRep, Int)? {
+                    guard let bitmap = capture(window) else { return nil }
                     // Inside the window's round corners. In the wide window the sidebar is left of this.
                     let left = name == "wide" ? 420 : 24
                     let holes = stride(from: left, to: bitmap.pixelsWide - 24, by: 7).reduce(0) { count, x in
                         count + stride(from: 24, to: bitmap.pixelsHigh - 24, by: 7)
                             .filter { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) < 0.99 }.count
                     }
+                    return (bitmap, holes)
+                }
+                var reading: (NSBitmapImageRep, Int)?
+                if CGPreflightScreenCaptureAccess() {
+                    await wait(until: {
+                        reading = holeCount()
+                        return reading?.1 == 0
+                    })
+                }
+                if let (bitmap, holes) = reading {
+                    try? bitmap.representation(using: .png, properties: [:])?
+                        .write(to: paneFolder.appending(path: "glass-\(name)-\(look).png"))
                     check("glass \(name) \(look): nothing see-through right of the sidebar", holes == 0)
                 } else {
                     print("skip glass \(name) \(look), no screen capture")
@@ -339,7 +381,7 @@ extension SelfTest {
             window.contentView = host
             window.orderFrontRegardless()
             lookKey(window)
-            try? await Task.sleep(for: .milliseconds(500))
+            await wait(until: { !views(NSControl.self, in: host).isEmpty })
             try? capture(window)?.representation(using: .png, properties: [:])?
                 .write(to: paneFolder.appending(path: "glass-header-\(look).png"))
             print("      header controls: \(views(NSControl.self, in: host).map { "\(type(of: $0)) \($0.frame.size)" })")

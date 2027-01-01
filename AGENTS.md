@@ -95,6 +95,7 @@ The owner may have `build/Raven.app` open. Do not rebuild it unless asked, and t
 ## Git
 
 - The lead commits finished work and pushes it to `two-tier` as it goes. Builders commit only in their own lane. Never force a push.
-- Commit in between, in small steps. Push only what `scripts/check-commit.sh` passed: it builds and tests a clean copy of exactly what is staged,
+- Commit in between, in small steps. Push only what `scripts/check-commit.sh` passed: it builds and tests a clean copy of what is
+  committed and staged,
   and looks for keys and passwords in it.
 - Never commit `.local/`, `.build/`, `build/` or `build-dev/`.

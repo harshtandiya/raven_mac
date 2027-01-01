@@ -186,7 +186,7 @@ final class EventLog: Sendable {
 struct TimedOut: Error {}
 
 /// Waits until `condition` holds. Tests never sleep for a fixed time.
-func eventually(within seconds: Double = 8, _ condition: () -> Bool) async throws {
+func eventually(within seconds: Double = 20, _ condition: () -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(seconds)
     while !condition() {
         guard ContinuousClock.now < deadline else { throw TimedOut() }

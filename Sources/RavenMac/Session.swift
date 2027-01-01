@@ -9,6 +9,7 @@ final class Session {
     struct Draft {
         var text = ""
         var replyTo: Message?
+        var mentions: [Mention] = []
     }
 
     /// A thread shown beside the selected channel. Its id is a channel id and also the id of its first message.
@@ -23,14 +24,18 @@ final class Session {
     let site: SiteInfo
     /// Settings can change my name and photo.
     var me: User
-    var users: [String: User]
+    var users: [String: User] {
+        didSet { cachedMentionIndex = nil }
+    }
     var channels: [String: Channel] = [:] {
         didSet {
             let names = channels.mapValues { title(of: $0) }
             if names != channelNames { channelNames = names }
+            cachedMentionIndex = nil
             updateBadge()
         }
     }
+    @ObservationIgnored var cachedMentionIndex: MentionIndex?
     private(set) var channelNames: [String: String] = [:]
     var unread: [String: Int] { didSet { updateBadge(); holdUnread() } }
     /// Unread mentions by channel or thread id.
@@ -979,9 +984,10 @@ final class Session {
 
     func send(in id: String) {
         guard canSend(in: id), let draft = drafts[id], let window = windows[id] else { return }
-        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let (text, mentions) = Mention.trimming(draft.text, mentions: draft.mentions)
         let message = Message(
-            id: "local \(UUID().uuidString)", channelID: id, authorID: me.id, html: MessageHTML.escape(text),
+            id: "local \(UUID().uuidString)", channelID: id, authorID: me.id,
+            html: MessageHTML.compose(text, mentions: mentions),
             plainText: text, createdAt: ServerTime.string(from: .now, in: site.timeZone),
             quote: draft.replyTo.map { .init(messageID: $0.id, authorID: $0.authorID, preview: $0.plainText) }
         )
