@@ -191,6 +191,9 @@ struct UIScene {
         view("switcher-query", "⌘K with a search", width: 540, height: 200) {
             AnyView(QuickSwitcher(session: SelfTest.syntheticSession(), query: "des").padding(40))
         },
+        view("switcher-no-match", "⌘K with nothing to go to", width: 540, height: 200) {
+            AnyView(QuickSwitcher(session: SelfTest.syntheticSession(), query: "zzzz quarterly budget numbers for the design team and everybody else").padding(40))
+        },
         view("more-workspaces", "workspaces that can be joined", width: 280, height: 58) {
             JoinableList(session: SelfTest.filledSession().0) {}
         },
