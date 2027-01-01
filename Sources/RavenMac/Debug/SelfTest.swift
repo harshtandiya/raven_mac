@@ -61,6 +61,7 @@ enum SelfTest {
         ("checkRealWindow", checkRealWindow),
         ("checkInput", checkInput),
         ("checkFiles", checkFiles),
+        ("checkAttachments", checkAttachments),
         ("checkMentions", checkMentions),
         ("checkEdit", checkEdit),
         ("checkMessages", checkMessages),
@@ -72,6 +73,7 @@ enum SelfTest {
         ("checkAvatarCache", checkAvatarCache),
         ("checkPolls", checkPolls),
         ("checkLinks", checkLinks),
+        ("checkReactionPicker", checkReactionPicker),
     ]}
 
     /// `RAVEN_ONLY=settings,unread` leaves only the groups whose name has one of those words in it.
@@ -773,6 +775,7 @@ enum SelfTest {
             ("checkFirstMessageLive", { await checkFirstMessage(alice, bob, dm: dm) }),
             ("checkLoginLive", { await checkLogin(aliceLogin) }),
             ("checkNewChannelLive", { await checkNewChannelLive(aliceLogin, bobLogin) }),
+            ("checkAttachmentsLive", { await checkAttachmentsLive(aliceLogin, bobLogin, dm: dm) }),
             ("checkFilesLive", { await checkFilesLive(aliceLogin, bobLogin, dm: dm, room: room) }),
             ("checkSettingsLive", { await checkSettingsLive(aliceLogin) }),
             ("checkMentionsLive", { await checkMentionsLive(aliceLogin, bobLogin) }),
@@ -781,6 +784,7 @@ enum SelfTest {
             ("checkSearchLive", { await checkSearchLive(aliceLogin, bobLogin) }),
             ("checkPollsLive", { await checkPollsLive(aliceLogin, bobLogin) }),
             ("checkLinksLive", { await checkLinksLive(aliceLogin, bobLogin, room: room) }),
+            ("checkReactionPickerLive", { await checkReactionPickerLive(aliceLogin, bobLogin, dm: dm) }),
         ])
         for channel in [dm, room] {
             await deleteTestMessages(of: alice, in: channel)

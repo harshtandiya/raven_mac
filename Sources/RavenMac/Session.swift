@@ -248,6 +248,8 @@ final class Session {
     @ObservationIgnored var uploadTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var scopedFiles: [UUID: URL] = [:]
     @ObservationIgnored var tempFiles: [UUID: URL] = [:]
+    /// Sent files on disk. A check puts in one with its own folder.
+    @ObservationIgnored lazy var attachments = AttachmentStore(client: client)
     @ObservationIgnored var pendingBatches: [String: PendingBatch] = [:]
     /// Server messages that already belong to a local send.
     @ObservationIgnored private var claimedIDs: Set<String> = []

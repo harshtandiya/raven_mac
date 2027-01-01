@@ -122,7 +122,7 @@ struct MessageContent: View {
     }
 }
 
-private extension Character {
+extension Character {
     var isEmoji: Bool {
         guard let first = unicodeScalars.first else { return false }
         return first.properties.isEmojiPresentation || (first.properties.isEmoji && unicodeScalars.count > 1)

@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import Observation
+import QuickLookThumbnailing
 import RavenKit
 
 /// A file chosen, dropped or pasted into the composer, waiting to be sent with the draft.
@@ -153,6 +154,8 @@ extension Session {
         drafts[channelID, default: Draft()].files.append(staged)
         if isImage {
             Task { await loadThumbnail(for: id, url: url, in: channelID) }
+        } else if case .uploading = status {
+            Task { await loadDocumentThumbnail(for: id, url: url, name: displayName, in: channelID) }
         }
         if case .uploading = status {
             startUpload(fileID: id, in: channelID)
@@ -166,6 +169,19 @@ extension Session {
             file.thumbnail = decoded.image
             file.orientedSize = decoded.size
         }
+    }
+
+    /// The first page or frame, as Finder shows it. The card has the file's icon until then, and for good when
+    /// there is none.
+    private func loadDocumentThumbnail(for fileID: UUID, url: URL, name: String, in channelID: String) async {
+        // Not for a type whose preview would go to the web.
+        guard AttachmentRules.canQuickLook(name) else { return }
+        let request = QLThumbnailGenerator.Request(
+            fileAt: url, size: CGSize(width: 28, height: 28), scale: 2, representationTypes: .thumbnail)
+        guard let made = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request), !isStopped
+        else { return }
+        // Nothing happens when the file was removed in the meantime.
+        mutateFile(fileID, in: channelID) { $0.thumbnail = made.cgImage }
     }
 
     func startUpload(fileID: UUID, in channelID: String, batchID: String? = nil) {
@@ -227,9 +243,6 @@ extension Session {
                 $0.status = .failed(error ?? "Upload failed.")
             }
         }
-        if uploaded != nil {
-            releaseScopedFile(fileID)
-        }
     }
 
     func retryUpload(_ fileID: UUID, in channelID: String) {
@@ -262,6 +275,8 @@ extension Session {
         for url in tempFiles.values { try? FileManager.default.removeItem(at: url) }
         tempFiles = [:]
         pendingBatches = [:]
+        attachments.clear()
+        QuickLook.shared.close()
     }
 
     private func releaseScopedFile(_ fileID: UUID) {
@@ -440,7 +455,7 @@ extension Session {
         for (index, itemID) in batch.itemIDs.enumerated() {
             if index < ordered.count {
                 let serverMsg = ordered[index]
-                if index < batch.files.count, let thumb = batch.files[index].thumbnail,
+                if index < batch.files.count, batch.files[index].isImage, let thumb = batch.files[index].thumbnail,
                    let path = serverMsg.thumbnailPath ?? serverMsg.filePath {
                     let size = batch.files[index].orientedSize ?? CGSize(width: thumb.width, height: thumb.height)
                     ImageStore.seed(thumb, size: size, forPath: path, maxPixels: RemoteImage.pixels)

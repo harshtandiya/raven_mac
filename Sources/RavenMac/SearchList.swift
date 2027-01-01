@@ -431,8 +431,7 @@ struct SearchResultRow: View {
                 .lineLimit(2)
         case .files:
             HStack(spacing: 6) {
-                Image(systemName: result.messageType == .image ? "photo" : "doc")
-                    .foregroundStyle(.secondary)
+                Image(nsImage: FileIcon.image(for: result.fileName ?? "")).resizable().frame(width: 16, height: 16).accessibilityHidden(true)
                 Text(verbatim: result.fileName ?? "File")
                     .font(.callout)
                     .lineLimit(1)

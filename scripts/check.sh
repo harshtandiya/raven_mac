@@ -1,6 +1,6 @@
 #!/bin/bash
 # One command, one answer: builds, then runs the self-test's parts and the RavenKit tests side by side.
-# The release gate runs with the builds. --live adds the checks against the local test server.
+# The release gate runs beside them. --live adds the checks against the local test server.
 # One line per suite, details only for failures. Full logs in .local/logs. Exit code 0 only if all passed.
 # Usage: scripts/check.sh [--live]
 #        scripts/check.sh --only <word>[,<word>] [--repeat <n>] [--live]
@@ -142,29 +142,35 @@ if [ -n "$only" ]; then
   finish
 fi
 
-run build 600 env SCRATCH=check scripts/swift.sh build --product RavenMac &
-run build-kit 600 env SCRATCH=check-test scripts/swift.sh test --filter nothing-just-build &
-run gate 600 env SCRATCH=check-release scripts/build-app.sh --check &
-wait
-for name in build build-kit gate; do report "$name"; done
-[ "$failed" = 0 ] || exit 1
+# The release gate takes the longest and no test needs it, so nothing waits for it until the end. It gives way to them.
+run gate 600 nice -n 10 env SCRATCH=check-release scripts/build-app.sh --check &
+gate=$!
+trap wait EXIT # an early end must not leave it building in a folder that goes away
+run build 600 env SCRATCH=check scripts/swift.sh build --product RavenMac & builds=($!)
+run build-kit 600 env SCRATCH=check-test scripts/swift.sh test --filter nothing-just-build & builds+=($!)
+wait "${builds[@]}"
+for name in build build-kit; do report "$name"; done
+[ "$failed" = 0 ] || { wait "$gate"; report gate; finish; }
 
 [ -z "$live" ] || need_server
 
 parts="checks screens transcript kit"
-run checks 200 env RAVEN_SELFTEST=1 "$app" &
-run screens 200 env RAVEN_SELFTEST=screens "$app" &
-run transcript 200 env RAVEN_SELFTEST=transcript "$app" &
-run kit 300 env SCRATCH=check-test scripts/swift.sh test --skip ClientLiveTests &
+run checks 200 env RAVEN_SELFTEST=1 "$app" & tests=($!)
+run screens 200 env RAVEN_SELFTEST=screens "$app" & tests+=($!)
+run transcript 200 env RAVEN_SELFTEST=transcript "$app" & tests+=($!)
+run kit 300 env SCRATCH=check-test scripts/swift.sh test --skip ClientLiveTests & tests+=($!)
 if [ -n "$live" ]; then
   parts="$parts live"
-  run live 200 env RAVEN_SELFTEST=live RAVEN_TEST_SERVER="$server" "$app" &
+  run live 200 env RAVEN_SELFTEST=live RAVEN_TEST_SERVER="$server" "$app" & tests+=($!)
 fi
-wait
+wait "${tests[@]}"
 # After the others: it uses the same two users as the app's live checks, and they would see each other.
 if [ -n "$live" ]; then
   parts="$parts kit-live"
   run kit-live 300 env SCRATCH=check-test scripts/swift.sh test --filter ClientLiveTests
+  exec 9<&- # the next live run can start while the gate ends
 fi
 for name in $parts; do report "$name"; done
+wait "$gate"
+report gate
 finish

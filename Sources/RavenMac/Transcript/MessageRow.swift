@@ -198,8 +198,10 @@ struct MessageRow: View {
         case .image:
             if let path = message.thumbnailPath ?? message.filePath {
                 RemoteImage(
-                    path: path, fullPath: message.filePath, label: message.safeFileName,
-                    declaredSize: message.imageSize, model: model)
+                    path: path, label: message.safeFileName,
+                    declaredSize: message.imageSize, model: model,
+                    target: item.state == .sent ? AttachmentTarget(message, in: model) : nil,
+                    fileSize: message.fileSize)
             }
             text
         case .file:
@@ -344,9 +346,8 @@ struct HoverToolbar: View {
     let model: TranscriptModel
 
     @AppStorage(LocalSettings.reactionsKey, store: LocalSettings.store) private var quickReactions = LocalSettings.defaultReactions
-    private static let moreReactions = [
-        "❤️", "😂", "🙏", "🙌", "👏", "🔥", "💯", "🚀", "😄", "😊", "😍", "🤔", "😅", "😢", "😮", "👎", "💪", "➕", "⭐️",
-    ]
+    /// Where "Add Reaction" is in the toolbar: the picker opens there.
+    @ViewState private var addFrame = CGRect.zero
 
     var body: some View {
         if let message {
@@ -360,6 +361,8 @@ struct HoverToolbar: View {
                 ForEach(LocalSettings.reactions(quickReactions), id: \.self) { emoji in
                     ToolbarButton(title: "React with \(emoji)", action: { model.react(message, emoji) }) { Text(emoji) }
                 }
+                ToolbarButton(title: "Add Reaction", action: { model.pickReaction(message, addFrame) }) { Image(systemName: "face.smiling") }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("toolbar")) } action: { addFrame = $0 }
                 ToolbarButton(title: "Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }
                 if canCreateThread {
                     ToolbarButton(title: "Create Thread", action: { model.actions?.createThread(message) }) { Image(systemName: "text.bubble") }
@@ -375,17 +378,12 @@ struct HoverToolbar: View {
             .background(Theme.card, in: shape)
             .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
             .fixedSize()
+            .coordinateSpace(.named("toolbar"))
         }
     }
 
     private func more(_ message: Message, isOwnModifiable: Bool) -> some View {
         Menu {
-            // A submenu, not a palette: a menu always draws text items.
-            Menu("Add Reaction", systemImage: "face.smiling") {
-                ForEach(Self.moreReactions, id: \.self) { emoji in
-                    Button(emoji) { model.react(message, emoji) }
-                }
-            }
             if canCreateThread {
                 Button("Create Thread", systemImage: "text.bubble") { model.actions?.createThread(message) }
             }
@@ -444,8 +442,8 @@ private struct ToolbarButton<Content: View>: View {
         Button(action: action) {
             label
                 .foregroundStyle(.secondary)
-                // The size of an accessory bar button, which the menu beside these still is.
-                .frame(width: 38, height: 24)
+                // As high as the menu beside these. Narrow, so that all of them fit the narrowest column.
+                .frame(width: 31, height: 24)
                 .background(.quaternary.opacity(isHovered ? 1 : 0), in: .rect(cornerRadius: 6, style: .continuous))
                 .contentShape(.rect)
         }
@@ -498,73 +496,6 @@ private struct ReplyQuote: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Replying to \(name ?? quote.authorID): \(quote.preview)")
         .accessibilityHint("Jumps to the quoted message")
-    }
-}
-
-struct FileCard: View {
-    let message: Message
-    var isSent = true
-    let model: TranscriptModel
-
-    var body: some View {
-        let name = message.safeFileName
-        let type = (name as NSString).pathExtension
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        HStack(spacing: 10) {
-            Self.badge(type.lowercased())
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(name)
-                Text(Self.subtitle(type: type, fileSize: message.fileSize))
-                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if isSent, let path = message.filePath, !path.hasPrefix(Session.localThumbnailPrefix), let load = model.actions?.loadData {
-                SaveButton(path: path, name: name, loadData: load, hitPadding: 5)
-                    .labelStyle(.iconOnly).buttonStyle(PressStyle()).foregroundStyle(.secondary)
-                    // The room for the click takes none from the name.
-                    .padding(-5)
-            }
-        }
-        .padding(8).padding(.trailing, 4)
-        .frame(maxWidth: 300)
-        .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(name), \(Self.subtitle(type: type, fileSize: message.fileSize))")
-    }
-
-    static func subtitle(type: String, fileSize: Int?) -> String {
-        let label = type.isEmpty || type.count > 8 ? nil : type.uppercased()
-        let size = fileSize.flatMap { $0 > 0 ? Session.formatFileSize(Int64($0)) : nil }
-        switch (label, size) {
-        case (let label?, let size?): return "\(label) · \(size)"
-        case (let label?, nil): return "\(label) file"
-        case (nil, let size?): return size
-        case (nil, nil): return "File"
-        }
-    }
-
-    static func badge(
-        _ type: String, isImage: Bool = false, size: CGFloat = 32, cornerRadius: CGFloat = 7, fontSize: CGFloat = 9
-    ) -> some View {
-        let color = switch type {
-        case "pdf": Theme.badge
-        case "xls", "xlsx", "csv", "ods", "numbers": Theme.online
-        case "doc", "docx", "odt", "rtf", "txt", "md", "pages": Theme.unreadDot
-        default: Color.gray
-        }
-        return Group {
-            if isImage {
-                Image(systemName: "photo")
-            } else if type.isEmpty || type.count > 4 && !["numbers", "pages"].contains(type) {
-                Image(systemName: "doc.fill")
-            } else {
-                Text(type.prefix(3).uppercased()).font(.system(size: fontSize, weight: .bold))
-            }
-        }
-        .foregroundStyle(.white)
-        .frame(width: size, height: size)
-        .background(color, in: .rect(cornerRadius: cornerRadius, style: .continuous))
-        .accessibilityHidden(true)
     }
 }
 

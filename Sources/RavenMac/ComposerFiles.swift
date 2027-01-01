@@ -16,6 +16,7 @@ struct StagedFilesStrip: View {
                 ForEach(files) { file in
                     StagedFileCard(
                         file: file,
+                        onPreview: { Self.preview(file.id, of: files, in: NSApp.keyWindow) },
                         onRetry: { onRetry(file.id) },
                         onRemove: { onRemove(file.id) }
                     )
@@ -28,10 +29,19 @@ struct StagedFilesStrip: View {
         .frame(maxHeight: 126)
         .fixedSize(horizontal: false, vertical: true)
     }
+
+    /// Quick Look on the chosen file, and the arrow keys go through the others in the composer.
+    static func preview(_ id: UUID, of files: [StagedFile], in window: NSWindow?) {
+        let shown = files.filter { AttachmentRules.canQuickLook($0.name) }
+        guard let index = shown.firstIndex(where: { $0.id == id }) else { return }
+        _ = QuickLook.shared.newRequest()
+        QuickLook.shared.show(shown.map { QuickLook.Item(title: $0.name, url: $0.url) }, at: index, in: window)
+    }
 }
 
 struct StagedFileCard: View {
     let file: StagedFile
+    var onPreview: () -> Void = {}
     let onRetry: () -> Void
     let onRemove: () -> Void
 
@@ -64,21 +74,14 @@ struct StagedFileCard: View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         CappedWidth(limit: 248) {
             HStack(spacing: 8) {
-                preview
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(file.name)
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .help(file.name)
-                    Text(statusText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(file.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                        .lineLimit(file.isFailed ? 2 : 1)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .help(file.errorText ?? Session.formatFileSize(file.size))
+                // Not a button for a file that has no preview, and not a dimmed one.
+                if AttachmentRules.canQuickLook(file.name) {
+                    Button(action: onPreview) { summary.contentShape(.rect) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Quick Look \(file.name)")
+                } else {
+                    summary
                 }
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 controls
             }
             .padding(8)
@@ -89,17 +92,42 @@ struct StagedFileCard: View {
         .accessibilityLabel(accessibilityText)
     }
 
+    private var summary: some View {
+        HStack(spacing: 8) {
+            preview
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(file.name)
+                Text(statusText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(file.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .lineLimit(file.isFailed ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(file.errorText ?? Session.formatFileSize(file.size))
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     @ViewBuilder private var preview: some View {
         if let thumb = file.thumbnail {
             Image(decorative: thumb, scale: 1)
                 .resizable()
-                .scaledToFill()
+                // A picture fills the square; a page shows whole.
+                .aspectRatio(contentMode: file.isImage ? .fill : .fit)
+                // White paper on a pale card has no edge of its own.
+                .overlay { if !file.isImage { Rectangle().strokeBorder(Theme.border) } }
                 .frame(width: 28, height: 28)
-                .clipShape(.rect(cornerRadius: 6, style: .continuous))
+                .clipShape(.rect(cornerRadius: file.isImage ? 6 : 2, style: .continuous))
                 .accessibilityHidden(true)
         } else {
-            let ext = (file.name as NSString).pathExtension.lowercased()
-            FileCard.badge(ext, isImage: file.isImage, size: 28, cornerRadius: 6, fontSize: 8.5)
+            Image(nsImage: FileIcon.image(for: file.name))
+                .resizable()
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
         }
     }
 

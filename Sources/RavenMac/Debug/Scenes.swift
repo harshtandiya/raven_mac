@@ -45,6 +45,18 @@ struct UIScene {
             session.go(to: "general")
             session.openThread(root)
         },
+        app("toolbar-theirs", "the hover toolbar over another's message", hovering: ["general-1"]) { session, _, _ in
+            session.go(to: "general")
+        },
+        app("toolbar-mine", "the hover toolbar over my message", hovering: ["general-3"]) { session, _, _ in
+            session.go(to: "general")
+        },
+        app("toolbar-narrow", "both toolbars in the narrowest window", size: CGSize(width: 880, height: 600),
+            hovering: ["general-3", "general-2-10"]
+        ) { session, root, _ in
+            session.go(to: "general")
+            session.openThread(root)
+        },
         app("dms", "direct messages") { session, _, _ in session.go(to: "dm1") },
         app("threads", "the threads area with one open") { session, _, threads in
             session.show(.threads)
@@ -224,6 +236,10 @@ struct UIScene {
         view("files-narrow", "staged files in a narrow thread column", width: 320, height: 240) { SelfTest.filesComposerScene(.ten) },
         view("files-drop", "drop target over a conversation", width: 560, height: 300) { SelfTest.filesDropScene() },
         view("files-cards", "transcript file cards with sizes", width: 560, height: 430) { SelfTest.filesCardsScene() },
+        view("attachments-cards", "sent files with Finder's icons", width: 420, height: 720) { SelfTest.attachmentCardsScene() },
+        view("attachments-states", "downloading and failed, on cards and pictures", width: 420, height: 600) { SelfTest.attachmentStatesScene() },
+        view("attachments-narrow", "files in a narrow thread", width: 280, height: 560) { SelfTest.attachmentNarrowScene() },
+        stagedAttachments(),
         view("files-mention", "composer with two files and a mention", width: 560, height: 170) { SelfTest.filesComposerScene(.mention) },
         view("mention-people", "mention list for people", width: 320, height: 220) {
             SelfTest.mentionPopupView(kind: .user, selectedIndex: 1)
@@ -498,7 +514,7 @@ struct UIScene {
     /// The whole window, over a session with something in every list.
     private static func app(
         _ name: String, _ note: String, size: CGSize = CGSize(width: 1180, height: 740), focus: Int? = nil,
-        _ prepare: @escaping (Session, Message, [ThreadItem]) -> Void
+        hovering: [String] = [], _ prepare: @escaping (Session, Message, [ThreadItem]) -> Void
     ) -> UIScene {
         UIScene(name: name, note: note, size: size) { size, appearance in
             let (session, root, threads) = SelfTest.filledSession()
@@ -514,6 +530,7 @@ struct UIScene {
             SelfTest.lookKey(window)
             try? await Task.sleep(for: .milliseconds(900))
             if let focus { await SelfTest.focus(column: focus, of: window, host) }
+            for id in hovering { await SelfTest.showToolbar(on: id, in: window, host) }
             return Stage(window: window, host: host, session: session) {
                 window.orderOut(nil)
                 window.contentView = nil
@@ -535,6 +552,17 @@ struct UIScene {
     }
 
     /// One view on a plain background.
+    private static func stagedAttachments() -> UIScene {
+        UIScene(name: "attachments-staged", note: "staged files with first pages and icons", size: CGSize(width: 560, height: 190)) {
+            size, appearance in
+            let content = await SelfTest.attachmentStagedScene()
+            let window = SelfTest.offscreenWindow(content, width: size.width, height: size.height, appearance: appearance)
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let host = window.contentView else { return nil }
+            return UIScene.Stage(window: window, host: host, session: nil) { @MainActor in window.contentView = nil }
+        }
+    }
+
     private static func view<Content: View>(
         _ name: String, _ note: String, width: CGFloat, height: CGFloat, _ content: @escaping @MainActor () -> Content
     ) -> UIScene {
