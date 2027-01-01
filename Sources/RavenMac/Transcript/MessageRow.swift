@@ -290,11 +290,10 @@ private struct RowBackground: View {
             shape.fill(Theme.reveal).opacity(isFlashed ? 1 : 0)
                 .animation(isFlashed ? nil : .easeOut(duration: 0.7), value: isFlashed)
             if isEditing {
-                shape.fill(Theme.ownFill)
-                Rectangle().fill(Theme.ownInk).frame(width: 2.5)
+                shape.fill(Theme.hover)
+                Capsule().fill(Theme.button).frame(width: 3).padding(.vertical, 8).padding(.leading, 3)
             }
         }
-        .clipShape(shape)
     }
 }
 

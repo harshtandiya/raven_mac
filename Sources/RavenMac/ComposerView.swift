@@ -235,7 +235,7 @@ struct ComposerView: View {
     private func editBanner(_ edit: Session.EditTarget) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Capsule().fill(Theme.ownInk).frame(width: 3, height: 16)
+                Capsule().fill(Theme.button).frame(width: 3, height: 16)
                 Label("Editing message", systemImage: "pencil")
                     .font(.callout.weight(.medium))
                 Spacer(minLength: 0)
@@ -255,6 +255,7 @@ struct ComposerView: View {
                     .font(.caption)
                     .foregroundStyle(.red)
                     .lineLimit(2)
+                    .help(error)
             }
         }
         .fixedSize(horizontal: false, vertical: true)

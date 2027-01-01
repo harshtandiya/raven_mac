@@ -54,6 +54,8 @@ extension Session {
         if edits[id]?.messageID == message.id { return focusComposer(id) }
         guard canEditInline(message), let editable = message.editableDraft else { return }
         let savedDraft = edits[id]?.originalDraft ?? drafts[id] ?? Draft()
+        // What I changed in the other one waits for its next Edit.
+        if let open = edits[id], let typed = drafts[id], typed.text != open.originalText { unsavedEdits[open.messageID] = typed }
         let unsaved = unsavedEdits.removeValue(forKey: message.id)
         edits[id] = EditTarget(
             messageID: message.id,
@@ -279,7 +281,7 @@ extension Session {
     func deleteMessage(_ message: Message) {
         let id = message.channelID
         let messageID = message.id
-        guard canDelete(message), pendingDeletes.insert(messageID).inserted else { return }
+        guard !isStopped, canDelete(message), pendingDeletes.insert(messageID).inserted else { return }
         // Saving an empty text ends here: the edit closes and the draft from before comes back.
         if edits[id]?.messageID == messageID { cancelEdit(in: id) }
 

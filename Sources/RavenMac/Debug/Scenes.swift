@@ -206,6 +206,14 @@ struct UIScene {
         view("edit-error", "composer editing with conflict warning and save error", width: 560, height: 190) {
             SelfTest.editingScene(error: "You don't have permission to edit this message.", changedRemotely: true)
         },
+        view("edit-error-narrow", "narrow column: long non-Latin edit, changed elsewhere, long refusal", width: 300, height: 300) {
+            SelfTest.editingScene(
+                error: "Couldn't reach the site to save this change, check the connection and try again.", changedRemotely: true,
+                text: "नमस्ते दोस्तों, आज की बैठक शाम पाँच बजे होगी। مرحبا بالجميع، الاجتماع غدا. Donaudampfschifffahrtsgesellschaftskapitänsmützenhalterung")
+        },
+        view("edit-menus", "right-click menu: my plain message, my formatted one, another person's", width: 560, height: 240) {
+            SelfTest.editMenusScene()
+        },
         view("edit-rows", "edited message and row marked as being edited", width: 560, height: 160) {
             SelfTest.editedRowScene()
         },

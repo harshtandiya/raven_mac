@@ -93,7 +93,9 @@ nonisolated final class EditFakeSite: URLProtocol, @unchecked Sendable {
 extension SelfTest {
     // MARK: Scene helpers
 
-    static func editingScene(error: String? = nil, changedRemotely: Bool = false) -> AnyView {
+    static func editingScene(
+        error: String? = nil, changedRemotely: Bool = false, text: String = "Draft release notes for Monday — updated after review."
+    ) -> AnyView {
         let session = syntheticSession()
         let msg = Message(
             id: "m-edit", channelID: "general", authorID: "u0",
@@ -106,7 +108,7 @@ extension SelfTest {
         window.finishLoad([msg], hasOlder: false)
         session.setForChecks(window: window, in: "general")
         session.beginEdit(msg)
-        session.drafts["general"]?.text = "Draft release notes for Monday — updated after review."
+        session.drafts["general"]?.text = text
         session.edits["general"]?.error = error
         session.edits["general"]?.changedRemotely = changedRemotely
         return AnyView(ComposerView(session: session, channelID: "general"))
@@ -140,6 +142,47 @@ extension SelfTest {
             }
             .padding(.vertical, 12)
             .background(Theme.card)
+        )
+    }
+
+    /// A menu opens on a real screen only, so the items the table builds are written out.
+    static func editMenusScene() -> AnyView {
+        let model = TranscriptModel()
+        model.currentUserID = "u0"
+        let controller = TranscriptController(model: model)
+        model.canModifyMessages = true
+        model.actions = TranscriptActions(
+            loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
+            openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in }, loadData: { _ in Data() },
+            createThread: { _ in }, threadAppeared: { _ in })
+        func items(_ author: String, _ html: String) -> [NSMenuItem] {
+            let message = Message(id: "m", channelID: "general", authorID: author, html: html, plainText: "x", createdAt: "2026-12-31 10:00:00.000000")
+            let row = TranscriptRow(id: "message m", content: .message(TranscriptItem(message: message, id: "m"), date: .now, isFirst: true))
+            return controller.menuForChecks(row)?.items ?? []
+        }
+        let menus = [
+            ("Mine", items("u0", "<p>plain</p>")), ("Mine, formatted", items("u0", "<p><b>bold</b></p>")),
+            ("Another's", items("u1", "<p>plain</p>")),
+        ]
+        return AnyView(
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(menus, id: \.0) { title, items in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title).font(.caption).foregroundStyle(.secondary)
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                            if item.isSeparatorItem {
+                                Divider()
+                            } else {
+                                Label { Text(item.title) } icon: { item.image.map(Image.init(nsImage:)) }
+                                    .foregroundStyle(item.title == "Delete…" ? .red : .primary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(16)
         )
     }
 
@@ -353,6 +396,16 @@ extension SelfTest {
         session.cancelEdit(in: "general")
         session.beginEdit(session.windows["general"]!.items[0].message)
         check("editing it again brings the refused text back", session.drafts["general"]?.text == "typed for one")
+        session.stop()
+
+        // A refused edit is open, and another message is picked instead.
+        client = EditFakeSite.client { _ in refusal }
+        session = editSession(client, [mine("m1", "one"), mine("m2", "two")])
+        save(session, mine("m1", "one"), as: "refused text")
+        await wait("refused edit is open again") { session.edits["general"]?.error != nil }
+        session.beginEdit(mine("m2", "two"))
+        session.beginEdit(session.windows["general"]!.items[0].message)
+        check("refused text survives picking another message to edit", session.drafts["general"]?.text == "refused text")
         session.stop()
 
         // The same message is open again.
