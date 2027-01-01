@@ -279,7 +279,7 @@ struct ThreadRoot: View {
             if let preview {
                 LinkPreviewCard(
                     messageLink: preview.raw, preview: preview.data, siteURL: session.credentials.siteURL,
-                    loadImage: session.client.previewImageData(at:))
+                    showsImage: false, loadImage: nil)
                     .padding(.leading, 60)
                     .padding(.trailing, 16)
                     .padding(.bottom, 10)

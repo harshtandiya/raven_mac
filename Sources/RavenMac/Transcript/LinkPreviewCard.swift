@@ -6,7 +6,7 @@ import SwiftUI
 /// Every dimension is derived purely from the stored metadata and the proposed width, so measured
 /// height equals drawn height before, during, and after the image loads (or fails).
 nonisolated enum LinkPreviewMetrics {
-    enum Placement { case bannerTop, bannerBottom, thumb }
+    enum Placement { case bannerTop, thumb }
 
     static let maxWidth: CGFloat = 512
     static let narrowThreshold: CGFloat = 340
@@ -22,9 +22,8 @@ nonisolated enum LinkPreviewMetrics {
 
     static func placement(for preview: LinkPreview, cardWidth: CGFloat) -> Placement {
         if cardWidth < narrowThreshold { return .bannerTop }
-        if preview.provider == "Frappe" { return .bannerTop }
         if let ratio = aspectRatio(for: preview), ratio >= 1.4, (preview.imageWidth ?? 0) >= 400 {
-            return .bannerBottom
+            return .bannerTop
         }
         return .thumb
     }
@@ -38,18 +37,12 @@ nonisolated enum LinkPreviewMetrics {
 
     /// Exact reserved size of the image box for a given card width.
     static func imageSize(for preview: LinkPreview, cardWidth: CGFloat) -> CGSize {
-        let place = placement(for: preview, cardWidth: cardWidth)
-        switch place {
+        switch placement(for: preview, cardWidth: cardWidth) {
         case .bannerTop:
             let ratio = aspectRatio(for: preview) ?? (1200.0 / 630.0)
             let cap = cardWidth < narrowThreshold ? narrowImageMaxHeight : bannerMaxHeight
             let natural = (cardWidth / ratio).rounded()
             return CGSize(width: cardWidth, height: min(cap, max(48, natural)))
-        case .bannerBottom:
-            let innerWidth = max(48, cardWidth - padding * 2)
-            let ratio = aspectRatio(for: preview) ?? (16.0 / 9.0)
-            let natural = (innerWidth / ratio).rounded()
-            return CGSize(width: innerWidth, height: min(bannerMaxHeight, max(48, natural)))
         case .thumb:
             guard let ratio = aspectRatio(for: preview) else {
                 return CGSize(width: thumbHeight, height: thumbHeight)
@@ -59,16 +52,14 @@ nonisolated enum LinkPreviewMetrics {
         }
     }
 
-    static func estimatedHeight(for preview: LinkPreview, width: CGFloat, siteURL: URL?) -> CGFloat {
+    static func estimatedHeight(for preview: LinkPreview, width: CGFloat, siteURL: URL?, showsImage: Bool = true) -> CGFloat {
         let cardWidth = min(max(width, 120), maxWidth)
-        let hasImage = LinkPreview.safeImageURL(preview.image, siteURL: siteURL) != nil
-        let place = placement(for: preview, cardWidth: cardWidth)
-        let textHeight: CGFloat = 16 + 38 + (LinkPreview.cleanText(preview.description).isEmpty ? 0 : 34) + 6
+        let hasImage = showsImage && LinkPreview.safeImageURL(preview.image, siteURL: siteURL) != nil
+        let textHeight: CGFloat = 16 + 34 + (LinkPreview.cleanText(preview.description).isEmpty ? 0 : 34) + 6
         guard hasImage else { return textHeight + padding * 2 }
         let image = imageSize(for: preview, cardWidth: cardWidth)
-        switch place {
+        switch placement(for: preview, cardWidth: cardWidth) {
         case .bannerTop: return image.height + textHeight + padding * 2
-        case .bannerBottom: return textHeight + gap + image.height + padding * 2
         case .thumb: return max(image.height, textHeight) + padding * 2
         }
     }
@@ -80,6 +71,7 @@ struct LinkPreviewCard: View {
     let messageLink: String
     let preview: LinkPreview
     let siteURL: URL?
+    var showsImage = true
     let loadImage: ((String) async throws -> Data)?
 
     private var title: String { LinkPreview.cleanText(preview.title, maxLength: 500) }
@@ -89,8 +81,8 @@ struct LinkPreviewCard: View {
         if !cleaned.isEmpty { return cleaned }
         return LinkPreview.safeOpenURL(messageLink: messageLink)?.host(percentEncoded: false) ?? ""
     }
-    private var imageURL: String? { LinkPreview.safeImageURL(preview.image, siteURL: siteURL) }
-    private var openURL: URL? { LinkPreview.safeOpenURL(messageLink: messageLink, previewURL: preview.url) }
+    private var imageURL: String? { showsImage ? LinkPreview.safeImageURL(preview.image, siteURL: siteURL) : nil }
+    private var openURL: URL? { LinkPreview.safeOpenURL(messageLink: messageLink) }
 
     var accessibilityLabelText: String {
         site.isEmpty ? "Link: \(title)" : "Link: \(title), \(site)"
@@ -100,7 +92,7 @@ struct LinkPreviewCard: View {
         let shape = RoundedRectangle(cornerRadius: LinkPreviewMetrics.cornerRadius, style: .continuous)
         let card = LinkPreviewCardLayout(preview: preview, hasImage: imageURL != nil) {
             if let imageURL {
-                PreviewImageBox(urlString: imageURL, isFrappe: preview.provider == "Frappe", load: loadImage)
+                PreviewImageBox(urlString: imageURL, preview: preview, load: loadImage)
             }
             textBlock
         }
@@ -140,7 +132,7 @@ struct LinkPreviewCard: View {
                 }
             }
             Text(title)
-                .font(.system(size: preview.provider == "Frappe" ? 16 : 14, weight: .semibold, design: preview.provider == "Frappe" ? .serif : .default))
+                .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
@@ -202,9 +194,6 @@ private nonisolated struct LinkPreviewCardLayout: Layout {
         case .bannerTop:
             let textSize = subviews[1].sizeThatFits(ProposedViewSize(width: max(40, cardWidth - pad * 2), height: nil))
             return CGSize(width: cardWidth, height: (image.height + textSize.height + pad * 2).rounded(.up))
-        case .bannerBottom:
-            let textSize = subviews[1].sizeThatFits(ProposedViewSize(width: max(40, cardWidth - pad * 2), height: nil))
-            return CGSize(width: cardWidth, height: (textSize.height + gap + image.height + pad * 2).rounded(.up))
         case .thumb:
             let textWidth = max(40, cardWidth - pad * 2 - gap - image.width)
             let textSize = subviews[1].sizeThatFits(ProposedViewSize(width: textWidth, height: nil))
@@ -241,15 +230,6 @@ private nonisolated struct LinkPreviewCardLayout: Layout {
             textSubview.place(
                 at: CGPoint(x: bounds.minX + pad, y: bounds.minY + image.height + pad),
                 proposal: ProposedViewSize(width: textWidth, height: textSize.height))
-        case .bannerBottom:
-            let textWidth = max(40, cardWidth - pad * 2)
-            let textSize = textSubview.sizeThatFits(ProposedViewSize(width: textWidth, height: nil))
-            textSubview.place(
-                at: CGPoint(x: bounds.minX + pad, y: bounds.minY + pad),
-                proposal: ProposedViewSize(width: textWidth, height: textSize.height))
-            imageSubview.place(
-                at: CGPoint(x: bounds.minX + pad, y: bounds.minY + pad + textSize.height + gap),
-                proposal: ProposedViewSize(width: image.width, height: image.height))
         case .thumb:
             let textWidth = max(40, cardWidth - pad * 2 - gap - image.width)
             let textSize = textSubview.sizeThatFits(ProposedViewSize(width: textWidth, height: nil))
@@ -269,7 +249,7 @@ private nonisolated struct LinkPreviewCardLayout: Layout {
 /// Fills the exact box assigned by `LinkPreviewCardLayout`. Never changes size when the image loads or fails.
 private struct PreviewImageBox: View {
     let urlString: String
-    let isFrappe: Bool
+    let preview: LinkPreview
     let load: ((String) async throws -> Data)?
 
     @ViewState private var loaded: CGImage?
@@ -279,6 +259,7 @@ private struct PreviewImageBox: View {
 
     var body: some View {
         let image = loaded ?? ImageStore.cached(urlString, maxPixels: Self.maxPixels)
+        let isBanner = LinkPreviewMetrics.placement(for: preview, cardWidth: LinkPreviewMetrics.maxWidth) == .bannerTop
         // Overlay on a shape so the image can never push the box past the size assigned by `LinkPreviewCardLayout`.
         Rectangle()
             .fill(Theme.fill)
@@ -297,7 +278,7 @@ private struct PreviewImageBox: View {
                 }
             }
             .clipped()
-            .clipShape(.rect(cornerRadius: isFrappe ? 0 : 6, style: .continuous))
+            .clipShape(.rect(cornerRadius: isBanner ? 0 : 6, style: .continuous))
             .task(id: urlString) {
                 guard image == nil, let load else { return }
                 hasFailed = false

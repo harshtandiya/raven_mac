@@ -145,12 +145,8 @@ struct MessageRow: View {
                 Button("Create Thread") { model.actions?.createThread(message) }
             }
             if message.hasText { Button("Copy Text") { message.copyText() } }
-            if let raw = message.firstPreviewableLink(siteURL: model.siteURL),
-               let safe = LinkPreview.safeOpenURL(messageLink: raw) {
-                Button("Copy Link") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(safe.absoluteString, forType: .string)
-                }
+            if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
+                Button("Copy Link") { message.copyLink(siteURL: model.siteURL) }
             }
             if item.state == .sent, message.authorID == model.currentUserID,
                message.firstPreviewableLink(siteURL: model.siteURL) != nil,
@@ -343,12 +339,8 @@ struct HoverToolbar: View {
                 Button("Create Thread", systemImage: "text.bubble") { model.actions?.createThread(message) }
             }
             Button("Copy Text", systemImage: "doc.on.doc") { message.copyText() }.disabled(!message.hasText)
-            if let raw = message.firstPreviewableLink(siteURL: model.siteURL),
-               let safe = LinkPreview.safeOpenURL(messageLink: raw) {
-                Button("Copy Link", systemImage: "link") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(safe.absoluteString, forType: .string)
-                }
+            if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
+                Button("Copy Link", systemImage: "link") { message.copyLink(siteURL: model.siteURL) }
             }
             if message.authorID == model.currentUserID, message.firstPreviewableLink(siteURL: model.siteURL) != nil,
                let toggle = model.actions?.setLinkPreviewHidden,
@@ -401,6 +393,12 @@ extension Message {
         guard hasText else { return }
         pasteboard.clearContents()
         pasteboard.setString(html.isEmpty ? plainText : MessageHTML.plainText(MessageHTML.parse(html)), forType: .string)
+    }
+
+    func copyLink(siteURL: URL? = nil, to pasteboard: NSPasteboard = .general) {
+        guard let raw = firstPreviewableLink(siteURL: siteURL), let safe = LinkPreview.safeOpenURL(messageLink: raw) else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(safe.absoluteString, forType: .string)
     }
 }
 

@@ -74,7 +74,7 @@ extension Message {
             reactions: Reaction.list(row.fields["message_reactions"]), quote: Quote(row),
             isEdited: row.flag("is_edited") ?? false, isForwarded: row.flag("is_forwarded") ?? false,
             isThread: row.flag("is_thread") ?? false,
-            links: row.string("links"),
+            links: row.fields.keys.contains("links") ? (row.string("links") ?? "") : nil,
             hideLinkPreview: row.flag("hide_link_preview") ?? false
         )
     }

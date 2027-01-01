@@ -122,6 +122,20 @@ struct LinksTests {
         #expect(edit2?.hideLinkPreview == nil)
     }
 
+    @Test func decodesNullLinksAsEmptyStringAndAbsentAsNil() throws {
+        let withNull = try #require(WireObject(#"{"name": "m1", "channel_id": "c1", "owner": "a@x", "creation": "2026-12-31 10:00:00", "text": "<p>hi</p>", "links": null}"#))
+        let msgNull = try #require(Message(withNull))
+        #expect(msgNull.links == "")
+
+        let withEmpty = try #require(WireObject(#"{"name": "m2", "channel_id": "c1", "owner": "a@x", "creation": "2026-12-31 10:00:00", "text": "<p>hi</p>", "links": ""}"#))
+        let msgEmpty = try #require(Message(withEmpty))
+        #expect(msgEmpty.links == "")
+
+        let withoutKey = try #require(WireObject(#"{"name": "m3", "channel_id": "c1", "owner": "a@x", "creation": "2026-12-31 10:00:00", "text": "<p>hi</p>"}"#))
+        let msgAbsent = try #require(Message(withoutKey))
+        #expect(msgAbsent.links == nil)
+    }
+
     @Test func linkSelectionAndSkippingRulesMatchWebApp() {
         let site = URL(string: "http://raven-mac.localhost:8018")!
         // Two links -> first wins
@@ -146,10 +160,10 @@ struct LinksTests {
         #expect(LinkPreview.isSafePreviewLink("https://frappe.io/blog", siteURL: site))
         // Rickroll skipped
         #expect(!LinkPreview.isSafePreviewLink("https://www.youtube.com/watch?v=dQw4w9WgXcQ", siteURL: site))
-        // safeOpenURL ignores preview.url and uses message's link
-        let opened = LinkPreview.safeOpenURL(messageLink: "https://good.example/page", previewURL: "https://evil.example/phish")
+        // safeOpenURL always uses the message's own link
+        let opened = LinkPreview.safeOpenURL(messageLink: "https://good.example/page")
         #expect(opened?.absoluteString == "https://good.example/page")
-        #expect(LinkPreview.safeOpenURL(messageLink: "javascript:alert(1)", previewURL: "https://good.example") == nil)
+        #expect(LinkPreview.safeOpenURL(messageLink: "javascript:alert(1)") == nil)
     }
 
     @Test func hostileTextAndEmptyTitle() {

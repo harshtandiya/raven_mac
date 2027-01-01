@@ -151,6 +151,6 @@ Out of scope now: polls, voice, attachments, edit, delete, pin, search page.
 
 ## Link previews
 
-- Under a message (and thread head) with a previewable link: a rounded card (`<= 512` pt wide, radius 10, `Theme.border` hairline) with site name, title (2 lines), description (2 lines), and reserved image box. Frappe links use a full-bleed top banner (capped at 256 pt) with serif title; wide banners sit below text; narrow columns (`< 340` pt) stack the image above.
+- Under a message with a previewable link: a rounded card (`<= 512` pt wide, radius 10, `Theme.border` hairline) with site name, title (2 lines), description (2 lines), and reserved image box. Large images (`>= 400` pt wide, ratio `>= 1.4`) and narrow columns (`< 340` pt) sit edge-to-edge on top (capped at 256 pt / 160 pt); small, tall, or unsized images sit at the right as a thumbnail. The thread head omits the picture so replies keep room.
 - Clicking opens the message's own raw link via `MessageHTML.safeLink`, never the preview's `url`. Context menu and hover toolbar offer `Copy Link`; the sender also gets `Remove Preview` / `Show Preview` (`raven.api.preview_links.hide_link_preview`), updated live for everyone.
 - VoiceOver exposes the card as one link element labeled `"Link: title, site"` with a `Copy Link` action.

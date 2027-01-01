@@ -85,7 +85,10 @@ extension Session {
         for message in candidates {
             guard let raw = message.previewLink(siteURL: credentials.siteURL) else { continue }
             if let existing = linkPreviews[raw], existing?.isDisplayable == true { continue }
-            if inFlightPreviewURLs.contains(raw) { continue }
+            if inFlightPreviewURLs.contains(raw) {
+                staleInFlightPreviewURLs.insert(raw)
+                continue
+            }
             failedPreviewURLs.remove(raw)
             linkPreviews.removeValue(forKey: raw)
             pendingPreviewURLs.insert(raw)
@@ -154,6 +157,15 @@ extension Session {
                 var changed = false
                 for url in batch {
                     let preview = result[url] ?? nil
+                    let wasStale = staleInFlightPreviewURLs.remove(url) != nil
+                    if wasStale, preview?.isDisplayable != true {
+                        // Event arrived while this older request was running; ask once more.
+                        failedPreviewURLs.remove(url)
+                        next.removeValue(forKey: url)
+                        pendingPreviewURLs.insert(url)
+                        changed = true
+                        continue
+                    }
                     if let preview {
                         failedPreviewURLs.remove(url)
                         previewByNormalized[preview.url, default: []].insert(url)
@@ -167,7 +179,13 @@ extension Session {
             } catch {
                 // Do not retry a failing batch in a tight loop; cleared on reconnect or link_previews_updated.
                 guard !isStopped else { return }
-                failedPreviewURLs.formUnion(batch)
+                for url in batch {
+                    if staleInFlightPreviewURLs.remove(url) != nil {
+                        pendingPreviewURLs.insert(url)
+                    } else {
+                        failedPreviewURLs.insert(url)
+                    }
+                }
             }
         }
     }

@@ -8,6 +8,7 @@ extension SelfTest {
     static func checkLinks() async {
         await checkLinkPreviewSidecarAndBatching()
         await checkLinkPreviewFailureBackoff()
+        await checkLinkPreviewInFlightRace()
         await checkLinkPreviewRealtimeAndHide()
         await checkLinkPreviewRulesAndHostileCards()
         await checkLinkPreviewHeightsAndScroll()
@@ -119,6 +120,33 @@ extension SelfTest {
         session.stop()
     }
 
+    private static func checkLinkPreviewInFlightRace() async {
+        let client = FakeSite.client()
+        let session = syntheticSession(client: client)
+        let raw = "https://inflight.example"
+        let msg = linkMessage("if1", rawURL: raw)
+        FakeSite.hold("get_previews")
+        session.handle(.messageCreated(msg))
+        session.seed([msg], in: "general")
+        session.requestPreviews(for: [msg])
+        await wait("links: in-flight get_previews call 1 sent") { FakeSite.count("get_previews") == 1 }
+
+        // Realtime event arrives WHILE call #1 is still in flight.
+        session.handle(.linkPreviewsUpdated(channelID: "general", previews: [
+            LinkPreview(url: "https://inflight.example/", provider: "Other", status: .fetched, title: "InFlight Card", siteName: "inflight.example"),
+        ]))
+        // Call #1 finishes late with null — must trigger exactly ONE follow-up call.
+        FakeSite.release("get_previews", #"{"https://inflight.example": null}"#, at: 0)
+        await wait("links: in-flight race triggers follow-up get_previews call 2") { FakeSite.count("get_previews") == 2 }
+        FakeSite.release("get_previews", #"{"https://inflight.example": {"url": "https://inflight.example/", "provider": "Other", "status": "Fetched", "title": "InFlight Card", "description": "", "image": "", "image_width": 0, "image_height": 0, "site_name": "inflight.example"}}"#, at: 0)
+        await wait("links: in-flight race delivers card on call 2") {
+            session.linkPreviews[raw]??.title == "InFlight Card"
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        check("links: in-flight race makes exactly 2 calls", FakeSite.count("get_previews") == 2)
+        session.stop()
+    }
+
     private static func checkLinkPreviewRealtimeAndHide() async {
         let client = FakeSite.client()
         let session = syntheticSession(client: client)
@@ -181,6 +209,38 @@ extension SelfTest {
         check("links: hidden preview yields no previewLink", hidden.previewLink() == nil)
         let mail = linkMessage("m1", rawURL: "mailto:a@b.com")
         check("links: mailto yields no previewLink", mail.previewLink() == nil)
+
+        // Unified card look: Frappe and Other with identical content and image dims render identically.
+        let pFrappe = LinkPreview(url: "https://frappe.io/", provider: "Frappe", title: "Same", description: "Desc", image: "https://frappe.io/a.png", imageWidth: 1200, imageHeight: 630, siteName: "frappe.io")
+        let pOther = LinkPreview(url: "https://other.io/", provider: "Other", title: "Same", description: "Desc", image: "https://other.io/a.png", imageWidth: 1200, imageHeight: 630, siteName: "frappe.io")
+        let hFrappe = NSHostingController(rootView: LinkPreviewCard(messageLink: "https://frappe.io", preview: pFrappe, siteURL: nil, loadImage: nil))
+            .sizeThatFits(in: NSSize(width: 480, height: CGFloat.greatestFiniteMagnitude)).height
+        let hOther = NSHostingController(rootView: LinkPreviewCard(messageLink: "https://other.io", preview: pOther, siteURL: nil, loadImage: nil))
+            .sizeThatFits(in: NSSize(width: 480, height: CGFloat.greatestFiniteMagnitude)).height
+        check("links: all providers share one layout and height",
+              LinkPreviewMetrics.placement(for: pFrappe, cardWidth: 480) == .bannerTop
+                  && LinkPreviewMetrics.placement(for: pOther, cardWidth: 480) == .bannerTop
+                  && hFrappe == hOther)
+
+        // 1,000 messages decoded with `"links": null` must NOT fall back to parsing HTML.
+        let json = """
+        {"name": "nl", "channel_id": "general", "owner": "u1", "creation": "2026-12-31 10:00:00",
+         "text": "<p>No links according to server <a href=\\"https://should-not-parse.example\\">x</a></p>",
+         "links": null}
+        """
+        let decoded = Message(WireObject(json)!)
+        check("links: server links:null decoded as empty string skips HTML fallback",
+              decoded?.links == "" && decoded?.firstPreviewableLink() == nil)
+        let batch = (0..<1000).map { i in
+            Message(id: "nl\(i)", channelID: "general", authorID: "u1",
+                    html: "<p>" + String(repeating: "plain text ", count: 20) + #"<a href="https://skip.example">x</a></p>"#,
+                    plainText: "plain", createdAt: "2026-12-31 10:00:00", links: "")
+        }
+        let start = ContinuousClock.now
+        let found = batch.compactMap { $0.firstPreviewableLink() }
+        let elapsed = ContinuousClock.now - start
+        check("links: 1,000 rows with links:\"\" skip HTML parsing quickly (\(elapsed))",
+              found.isEmpty && elapsed < .milliseconds(50))
     }
 
     private static func checkLinkPreviewHeightsAndScroll() async {
@@ -297,10 +357,20 @@ extension SelfTest {
         await wait("links: thread root without links column fetches preview") {
             session.linkPreviews["https://frappe.io"]??.title == "Frappe Consistent"
         }
-        // After reconnect, same card remains
+        // After reconnect, same card remains (and thread head omits the image while keeping link and text)
         session.handle(.connected(isReconnect: true))
         check("links: reconnect preserves preview in transcript and thread head",
               session.linkPreviews["https://frappe.io"]??.title == "Frappe Consistent")
+        let bannerPreview = sampleFrappePreview()
+        let fullCard = NSHostingController(rootView: LinkPreviewCard(
+            messageLink: "https://frappe.io", preview: bannerPreview, siteURL: nil, showsImage: true, loadImage: nil))
+        let headCard = NSHostingController(rootView: LinkPreviewCard(
+            messageLink: "https://frappe.io", preview: bannerPreview, siteURL: nil, showsImage: false, loadImage: nil))
+        let fullH = fullCard.sizeThatFits(in: NSSize(width: 480, height: CGFloat.greatestFiniteMagnitude)).height
+        let headH = headCard.sizeThatFits(in: NSSize(width: 480, height: CGFloat.greatestFiniteMagnitude)).height
+        check("links: thread head card omits picture and matches link and text",
+              headH < fullH - 100 && fullCard.rootView.accessibilityLabelText == headCard.rootView.accessibilityLabelText
+                  && root.previewLink(siteURL: session.credentials.siteURL) == "https://frappe.io")
         session.stop()
     }
 

@@ -53,7 +53,7 @@ public struct LinkPreview: Sendable, Hashable {
 
     /// The link a click opens: always the message's own raw link through `MessageHTML.safeLink`,
     /// never the preview's own `url` if its host differs.
-    public static func safeOpenURL(messageLink: String, previewURL: String? = nil) -> URL? {
+    public static func safeOpenURL(messageLink: String) -> URL? {
         guard let target = MessageHTML.safeLink(messageLink),
               let scheme = target.scheme?.lowercased(), scheme == "http" || scheme == "https"
         else { return nil }
@@ -366,14 +366,12 @@ final class PreviewImageFetcher: NSObject, URLSessionDataDelegate, @unchecked Se
             return
         }
         let tooMany = state.withLock { transfers -> Bool in
-            guard var t = transfers[task.taskIdentifier] else { return true }
-            t.redirects += 1
-            if t.redirects > PreviewImagePolicy.maxRedirects {
-                t.failure = FetchError.tooManyRedirects
-                transfers[task.taskIdentifier] = t
+            guard transfers[task.taskIdentifier] != nil else { return true }
+            transfers[task.taskIdentifier]!.redirects += 1
+            if transfers[task.taskIdentifier]!.redirects > PreviewImagePolicy.maxRedirects {
+                transfers[task.taskIdentifier]!.failure = FetchError.tooManyRedirects
                 return true
             }
-            transfers[task.taskIdentifier] = t
             return false
         }
         if tooMany {
@@ -417,15 +415,13 @@ final class PreviewImageFetcher: NSObject, URLSessionDataDelegate, @unchecked Se
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
         let overflow = state.withLock { transfers -> Bool in
-            guard var t = transfers[dataTask.taskIdentifier] else { return false }
-            if t.data.count + chunk.count > maxBytes {
-                t.failure = FetchError.tooLarge
-                t.data = Data()
-                transfers[dataTask.taskIdentifier] = t
+            guard transfers[dataTask.taskIdentifier] != nil else { return false }
+            if transfers[dataTask.taskIdentifier]!.data.count + chunk.count > maxBytes {
+                transfers[dataTask.taskIdentifier]!.failure = FetchError.tooLarge
+                transfers[dataTask.taskIdentifier]!.data = Data()
                 return true
             }
-            t.data.append(chunk)
-            transfers[dataTask.taskIdentifier] = t
+            transfers[dataTask.taskIdentifier]!.data.append(chunk)
             return false
         }
         if overflow { dataTask.cancel() }

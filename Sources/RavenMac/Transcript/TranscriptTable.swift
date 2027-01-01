@@ -750,12 +750,9 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         if message.hasText {
             menu.addItem(MenuAction.item("Copy Text", symbol: "doc.on.doc") { message.copyText() })
         }
-        if let raw = message.firstPreviewableLink(siteURL: model.siteURL),
-           let safe = LinkPreview.safeOpenURL(messageLink: raw) {
-            menu.addItem(MenuAction.item("Copy Link", symbol: "link") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(safe.absoluteString, forType: .string)
-            })
+        if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
+            let siteURL = model.siteURL
+            menu.addItem(MenuAction.item("Copy Link", symbol: "link") { message.copyLink(siteURL: siteURL) })
         }
         switch item.state {
         case .sending: break

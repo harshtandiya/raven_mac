@@ -84,6 +84,8 @@ final class Session {
     @ObservationIgnored var previewByNormalized: [String: Set<String>] = [:]
     @ObservationIgnored var pendingPreviewURLs: Set<String> = []
     @ObservationIgnored var inFlightPreviewURLs: Set<String> = []
+    /// In-flight URLs for which `link_previews_updated` arrived while the request was running.
+    @ObservationIgnored var staleInFlightPreviewURLs: Set<String> = []
     @ObservationIgnored var failedPreviewURLs: Set<String> = []
     @ObservationIgnored var pendingPreviewHide: [String: Bool] = [:]
     /// A message to scroll to. A new count asks again.
