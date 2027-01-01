@@ -301,9 +301,8 @@ struct HoverToolbar: View {
     let model: TranscriptModel
 
     @AppStorage(LocalSettings.reactionsKey, store: LocalSettings.store) private var quickReactions = LocalSettings.defaultReactions
-    private static let moreReactions = [
-        "❤️", "😂", "🙏", "🙌", "👏", "🔥", "💯", "🚀", "😄", "😊", "😍", "🤔", "😅", "😢", "😮", "👎", "💪", "➕", "⭐️",
-    ]
+    /// Where "Add Reaction" is in the toolbar: the picker opens there.
+    @ViewState private var addFrame = CGRect.zero
 
     var body: some View {
         if let message {
@@ -312,6 +311,8 @@ struct HoverToolbar: View {
                 ForEach(LocalSettings.reactions(quickReactions), id: \.self) { emoji in
                     ToolbarButton(title: "React with \(emoji)", action: { model.react(message, emoji) }) { Text(emoji) }
                 }
+                ToolbarButton(title: "Add Reaction", action: { model.pickReaction(message, addFrame) }) { Image(systemName: "face.smiling") }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("toolbar")) } action: { addFrame = $0 }
                 ToolbarButton(title: "Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }
                 if canCreateThread {
                     ToolbarButton(title: "Create Thread", action: { model.actions?.createThread(message) }) { Image(systemName: "text.bubble") }
@@ -324,17 +325,12 @@ struct HoverToolbar: View {
             .background(Theme.card, in: shape)
             .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
             .fixedSize()
+            .coordinateSpace(.named("toolbar"))
         }
     }
 
     private func more(_ message: Message) -> some View {
         Menu {
-            // A submenu, not a palette: a menu always draws text items.
-            Menu("Add Reaction", systemImage: "face.smiling") {
-                ForEach(Self.moreReactions, id: \.self) { emoji in
-                    Button(emoji) { model.react(message, emoji) }
-                }
-            }
             if canCreateThread {
                 Button("Create Thread", systemImage: "text.bubble") { model.actions?.createThread(message) }
             }
@@ -373,8 +369,8 @@ private struct ToolbarButton<Content: View>: View {
         Button(action: action) {
             label
                 .foregroundStyle(.secondary)
-                // The size of an accessory bar button, which the menu beside these still is.
-                .frame(width: 38, height: 24)
+                // As high as the menu beside these. Narrow, so that all of them fit the narrowest column.
+                .frame(width: 31, height: 24)
                 .background(.quaternary.opacity(isHovered ? 1 : 0), in: .rect(cornerRadius: 6, style: .continuous))
                 .contentShape(.rect)
         }

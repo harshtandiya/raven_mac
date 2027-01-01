@@ -155,6 +155,8 @@ final class TranscriptModel {
     var isFarFromNewest = false
     var preview: Preview?
     @ObservationIgnored var jumpToNewest: () -> Void = {}
+    /// The button's frame is in the hover toolbar.
+    @ObservationIgnored var pickReaction: (Message, CGRect) -> Void = { _, _ in }
 
     static func chip(_ messageID: String, _ key: String) -> String { "\(messageID)\n\(key)" }
 

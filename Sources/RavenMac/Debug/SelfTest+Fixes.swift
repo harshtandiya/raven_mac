@@ -12,6 +12,8 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
         var held: Set<String> = []
         var waiting: [String: [FakeSite]] = [:]
         var calls: [String: Int] = [:]
+        /// What was posted, by the same names as `calls`.
+        var bodies: [String: [String]] = [:]
     }
 
     private static let state = OSAllocatedUnfairLock(initialState: State())
@@ -26,6 +28,7 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
     static func answer(_ method: String, _ message: String?) { state.withLock { $0.answers[method] = message } }
     static func hold(_ method: String) { _ = state.withLock { $0.held.insert(method) } }
     static func count(_ method: String) -> Int { state.withLock { $0.calls[method] ?? 0 } }
+    static func bodies(_ method: String) -> [String] { state.withLock { $0.bodies[method] ?? [] } }
 
     /// Answers the held call number `index`, counted from the first that is still waiting.
     static func release(_ method: String, _ message: String?, at index: Int = 0) {
@@ -42,8 +45,10 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let full = String(request.url?.path().split(separator: "/").last ?? "")
         let method = String(full.split(separator: ".").last ?? "")
+        let body = Self.body(of: request)
         let (isHeld, message) = Self.state.withLock { state in
             state.calls[method, default: 0] += 1
+            state.bodies[method, default: []].append(body)
             if full != method { state.calls[full, default: 0] += 1 }
             let isHeld = state.held.contains(full) || state.held.contains(method)
             if isHeld {
@@ -53,6 +58,18 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
             return (isHeld, state.answers[full] ?? state.answers[method])
         }
         if !isHeld { reply(message) }
+    }
+
+    /// URLSession hands a protocol the body as a stream.
+    private static func body(of request: URLRequest) -> String {
+        guard let stream = request.httpBodyStream else { return String(decoding: request.httpBody ?? Data(), as: UTF8.self) }
+        stream.open()
+        defer { stream.close() }
+        var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable, case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 {
+            data.append(buffer, count: count)
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private func reply(_ message: String?) {

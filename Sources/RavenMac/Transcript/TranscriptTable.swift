@@ -54,6 +54,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     private let model: TranscriptModel
     /// Who reacted, for the chip under the pointer.
     let card: ReactionCardPresenter
+    /// The system's emoji picker types here.
+    let picker = ReactionPickerView(frame: .zero)
     private var view: TranscriptView?
     private var indexes: [String: Int] = [:]
     private var heights: [String: Height] = [:]
@@ -132,6 +134,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         shadow.shadowBlurRadius = 5
         toolbar.shadow = shadow
         scrollView.addSubview(toolbar)
+        scrollView.addSubview(picker)
 
         clip.postsBoundsChangedNotifications = true
         clip.postsFrameChangedNotifications = true
@@ -143,6 +146,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         center.addObserver(self, selector: #selector(menuOpened), name: NSMenu.didBeginTrackingNotification, object: nil)
         center.addObserver(self, selector: #selector(menuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
         model.jumpToNewest = { [weak self] in self?.jumpToNewest() }
+        model.pickReaction = { [weak self] in self?.pickReaction(for: $0.id, at: $1) }
     }
 
     #if DEBUG
@@ -158,6 +162,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         idleTask?.cancel()
         flashTask?.cancel()
         card.close()
+        picker.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -204,6 +209,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             setFar(false)
             hover(nil)
             card.close()
+            picker.cancel()
         } else if old?.isLoadingOlder == true, !new.isLoadingOlder {
             // It ended. If it brought nothing, the next scroll may try again.
             olderRequestedAt = nil
@@ -669,6 +675,16 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         let frame = NSRect(x: scrollView.contentView.frame.maxX - 16 - size.width, y: y.rounded(), width: size.width, height: size.height)
         if toolbar.frame != frame { toolbar.frame = frame }
         toolbar.isHidden = false
+    }
+
+    /// By id, and looked up again at the pick: by then the row can be elsewhere, changed or deleted.
+    private func pickReaction(for messageID: String, at button: CGRect) {
+        picker.frame = toolbar.convert(button, to: scrollView)
+        picker.open { [weak self] emoji in
+            guard let self, let item = rows.lazy.compactMap(\.item).first(where: { $0.message.id == messageID }),
+                  item.state == .sent else { return }
+            model.react(item.message, emoji)
+        }
     }
 
     @objc private func menuOpened(_ notification: Notification) {
