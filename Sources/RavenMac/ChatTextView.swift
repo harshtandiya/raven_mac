@@ -84,9 +84,12 @@ struct ChatTextView: NSViewRepresentable {
                 let previous = mentions
                 let updated = Mention.adjusting(
                     previous, editRange: affectedCharRange, replacementLength: (replacementString as NSString).length)
-                registerUndo(on: view, restoring: previous)
-                mentions = updated
-                parent.mentions = updated
+                // Only touch undoManager / draft mentions when mentions actually change (including shifts).
+                if updated != previous {
+                    registerUndo(on: view, restoring: previous)
+                    mentions = updated
+                    parent.mentions = updated
+                }
             }
             return true
         }
@@ -95,7 +98,9 @@ struct ChatTextView: NSViewRepresentable {
             guard let view = notification.object as? InputTextView else { return }
             draft = view.string
             parent.text = view.string
-            parent.mentions = mentions
+            if parent.mentions != mentions {
+                parent.mentions = mentions
+            }
             applyMentionStyling(in: view)
             updateMentionTrigger(in: view)
         }
@@ -273,16 +278,14 @@ struct ChatTextView: NSViewRepresentable {
             let whole = NSRange(location: 0, length: total)
             if total > 0 {
                 layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
-                layout.removeTemporaryAttribute(.font, forCharacterRange: whole)
             }
-            let mediumFont = NSFont.systemFont(ofSize: ChatTextView.fontSize, weight: .medium)
             var pills: [(range: NSRange, color: NSColor)] = []
             for mention in mentions {
                 guard mention.range.location >= 0, NSMaxRange(mention.range) <= total else { continue }
                 let isMe = mention.kind == .user && mention.id == parent.currentUserID
                 let fg: NSColor = isMe ? NSColor(Theme.mentionInk) : .labelColor
                 let bg: NSColor = isMe ? NSColor(Theme.mentionFill) : NSColor(Theme.fill)
-                layout.addTemporaryAttributes([.foregroundColor: fg, .font: mediumFont], forCharacterRange: mention.range)
+                layout.addTemporaryAttribute(.foregroundColor, value: fg, forCharacterRange: mention.range)
                 pills.append((mention.range, bg))
             }
             if let input = view as? InputTextView {
@@ -375,6 +378,8 @@ struct ChatTextView: NSViewRepresentable {
         // Text being composed is in the view and not yet in the draft. Only a change from outside replaces it.
         if view.string != text, !view.hasMarkedText() || text != context.coordinator.draft {
             view.inputContext?.discardMarkedText()
+            view.undoManager?.removeAllActions(withTarget: context.coordinator)
+            view.undoManager?.removeAllActions()
             view.string = text
             context.coordinator.dismissedRange = nil
             popup?.close()

@@ -785,9 +785,6 @@ extension MessageHTML {
 
 private enum Composer {
     static func html(from text: String, mentions: [Mention] = []) -> String {
-        if mentions.isEmpty {
-            return htmlNoMentions(from: text)
-        }
         let lines = splitLinesPreservingUTF16(text)
         var nextFence = [Int?](repeating: nil, count: lines.count + 1)
         for index in lines.indices.reversed() {
@@ -867,33 +864,6 @@ private enum Composer {
         }
         result.append(LineSlice(text: text[lineStart..<text.endIndex], utf16Start: utf16Start))
         return result
-    }
-
-    private static func htmlNoMentions(from text: String) -> String {
-        let lines = text.replacing("\r\n", with: "\n").split(omittingEmptySubsequences: false) { $0.isNewline }
-        // Where the next closing fence is, so an unclosed one costs nothing extra.
-        var nextFence = [Int?](repeating: nil, count: lines.count + 1)
-        for index in lines.indices.reversed() {
-            nextFence[index] = lines[index].drop(while: \.isWhitespace).hasPrefix("```")
-                && lines[index].allSatisfy { $0 == "`" || $0.isWhitespace } ? index : nextFence[index + 1]
-        }
-        var output = ""
-        var index = 0
-        while index < lines.count {
-            let line = lines[index]
-            if let language = fenceLanguage(line), let end = nextFence[index + 1] {
-                output += codeBlock(language, lines[(index + 1)..<end].joined(separator: "\n"))
-                index = end + 1
-            } else if line.count > 6, line.hasPrefix("```"), line.hasSuffix("```"),
-                      !line.dropFirst(3).dropLast(3).contains("`") {
-                output += codeBlock("", String(line.dropFirst(3).dropLast(3)))
-                index += 1
-            } else {
-                output += "<p>" + inline(line) + "</p>"
-                index += 1
-            }
-        }
-        return text.isEmpty ? "" : output
     }
 
     /// The same rule as Raven's composer: ``` or ```lang alone on a line.

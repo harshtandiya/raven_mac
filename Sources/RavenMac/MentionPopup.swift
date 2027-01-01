@@ -109,7 +109,6 @@ struct MentionPopupView: View {
         .frame(width: Self.width)
         .background(Theme.card, in: shape)
         .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
-        .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(state.listLabel)
     }
@@ -207,15 +206,47 @@ final class MentionPopupPresenter {
     private(set) var lastAnnouncement: String?
     private(set) weak var anchor: NSView?
     private var panel: NonKeyPanel?
+    private var hosting: FirstMouseHostingView<MentionPopupView>?
+    private var lastPanelSize: NSSize = .zero
+    private var lastPointerLocation: NSPoint?
     private var clickMonitor: Any?
     private var resignObserver: (any NSObjectProtocol)?
 
     var onlineIDs: Set<String> = []
     var loadData: (String) async throws -> Data = { _ in throw CancellationError() }
     var onPick: (MentionCandidate, NSRange) -> Void = { _, _ in }
+    var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
 
     /// Tests replace this hook so no child window is ever ordered onto a screen.
     var present: (MentionPopupState?, NSView?) -> Void = { _, _ in }
+
+    #if DEBUG
+    var panelHasShadowForChecks: Bool { (panel ?? makePanel()).hasShadow }
+    func updateHostingForChecks(_ state: MentionPopupState) -> NSView {
+        updateHosting(for: state)
+    }
+    #endif
+
+    private func updateHosting(for state: MentionPopupState) -> FirstMouseHostingView<MentionPopupView> {
+        let content = contentView(for: state)
+        if let hosting {
+            hosting.rootView = content
+            return hosting
+        }
+        let created = FirstMouseHostingView(rootView: content)
+        hosting = created
+        return created
+    }
+
+    private func contentView(for state: MentionPopupState) -> MentionPopupView {
+        MentionPopupView(
+            state: state,
+            onlineIDs: onlineIDs,
+            loadData: loadData,
+            onPick: { [weak self] index in self?.pick(index: index) },
+            onHover: { [weak self] index in self?.hover(index: index) }
+        )
+    }
 
     init() {
         present = { [weak self] state, anchor in
@@ -236,13 +267,17 @@ final class MentionPopupPresenter {
             return
         }
         var adjusted = newState
-        if let old, old.kind == newState.kind, old.triggerRange.location == newState.triggerRange.location {
-            // Keep the current row highlighted while narrowing if it is still in range.
-            if adjusted.items.indices.contains(old.selectedIndex) {
-                adjusted.selectedIndex = old.selectedIndex
-            } else {
-                adjusted.selectedIndex = 0
-            }
+        if let old, old.kind == newState.kind,
+           old.triggerRange.location == newState.triggerRange.location,
+           old.query == newState.query,
+           adjusted.items.indices.contains(old.selectedIndex) {
+            adjusted.selectedIndex = old.selectedIndex
+        } else {
+            adjusted.selectedIndex = 0
+        }
+        if old == nil || old?.query != adjusted.query || old?.items != adjusted.items {
+            // Snapshot pointer so a resting mouse under a newly opened or changed list does not steal selection.
+            lastPointerLocation = pointerLocation()
         }
         state = adjusted
         anchor = view
@@ -263,6 +298,11 @@ final class MentionPopupPresenter {
     }
 
     func hover(index: Int) {
+        let now = pointerLocation()
+        if let last = lastPointerLocation, abs(now.x - last.x) <= 0.5, abs(now.y - last.y) <= 0.5 {
+            return
+        }
+        lastPointerLocation = now
         guard var current = state, current.items.indices.contains(index), current.selectedIndex != index else { return }
         current.selectedIndex = index
         state = current
@@ -289,6 +329,7 @@ final class MentionPopupPresenter {
     func close() {
         let wasOpen = state != nil
         state = nil
+        lastPointerLocation = nil
         tearDownMonitors()
         if wasOpen {
             present(nil, nil)
@@ -321,20 +362,15 @@ final class MentionPopupPresenter {
             return
         }
 
-        let content = MentionPopupView(
-            state: state,
-            onlineIDs: onlineIDs,
-            loadData: loadData,
-            onPick: { [weak self] index in self?.pick(index: index) },
-            onHover: { [weak self] index in self?.hover(index: index) }
-        )
-        let hosting = FirstMouseHostingView(rootView: content)
+        let hosting = updateHosting(for: state)
         let fit = hosting.fittingSize
         let panelSize = NSSize(width: MentionPopupView.width, height: min(fit.height, MentionPopupView.maxHeight))
 
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        panel.contentView = hosting
+        if panel.contentView !== hosting {
+            panel.contentView = hosting
+        }
         hosting.frame = NSRect(origin: .zero, size: panelSize)
 
         // Position 8 pt above the composer anchor, aligned to its left edge and kept inside the parent window.
@@ -346,7 +382,12 @@ final class MentionPopupPresenter {
         let originX = min(max(anchorOnScreen.minX - 10, minX), maxX)
         let originY = anchorOnScreen.maxY + 18
 
+        let sizeChanged = panelSize != lastPanelSize
+        lastPanelSize = panelSize
         panel.setFrame(NSRect(origin: NSPoint(x: originX, y: originY), size: panelSize), display: true)
+        if sizeChanged {
+            panel.invalidateShadow()
+        }
         if panel.parent !== parentWindow {
             panel.parent?.removeChildWindow(panel)
             parentWindow.addChildWindow(panel, ordered: .above)
@@ -363,7 +404,7 @@ final class MentionPopupPresenter {
         )
         panel.isFloatingPanel = false
         panel.becomesKeyOnlyIfNeeded = true
-        panel.hasShadow = false // SwiftUI view draws its own rounded shadow
+        panel.hasShadow = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.isReleasedWhenClosed = false

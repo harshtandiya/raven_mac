@@ -23,10 +23,20 @@ import Testing
             "नमस्ते दुनिया مرحبا 👋",
             "  two  leading   spaces ",
             "\tindented\ttext",
+            "line1\r\nline2\r\n\r\nline3",
+            "```swift\nunclosed fence with @Bob",
+            "```\r\ninside\r\n```\r\nafter",
+            "prefix\t```inline```",
+            "a\tb\tc\r\nd",
         ]
         for sample in samples {
             #expect(MessageHTML.compose(sample, mentions: []) == MessageHTML.escape(sample))
         }
+        // Exact shapes matching the pre-unified composer for \r\n, tabs and unclosed fences.
+        #expect(MessageHTML.compose("line1\r\nline2\r\n\r\nline3", mentions: []) == "<p>line1</p><p>line2</p><p></p><p>line3</p>")
+        #expect(MessageHTML.compose("\tindented\ttext", mentions: []) == "<p>\u{A0} \u{A0} indented \u{A0} \u{A0}text</p>")
+        #expect(MessageHTML.compose("```swift\nunclosed fence with @Bob", mentions: []) == "<p>```swift</p><p>unclosed fence with @Bob</p>")
+        #expect(MessageHTML.compose("```\r\ninside\r\n```\r\nafter", mentions: []) == "<pre><code>inside</code></pre><p>after</p>")
     }
 
     @Test func composeUserAndChannelMentionsMatchesWebMarkup() {

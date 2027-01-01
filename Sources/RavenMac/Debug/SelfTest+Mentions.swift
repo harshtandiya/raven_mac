@@ -65,6 +65,12 @@ extension SelfTest {
         await checkMentionMarkedText()
         await checkMentionWarningAndSendRetry()
         await checkMentionThousandUserTiming()
+        await checkMentionOrdinaryTypingUndo()
+        await checkMentionPopupReusesHostingAndScrolls()
+        await checkMentionQueryResetsSelectionAndIgnoresRestingHover()
+        await checkMentionPanelShadow()
+        await checkMentionNoTemporaryFont()
+        await checkMentionUndoClearedAfterReplace()
     }
 
     private static func makeTestComposer(
@@ -350,6 +356,239 @@ extension SelfTest {
         }
         print(String(format: "      mentions: 1,000 people worst filter %.3f ms", worstMs))
         check(String(format: "mentions: 1,000 people filter under 50 ms debug (%.3f ms)", worstMs), worstMs < 50.0)
+    }
+
+    // MARK: Review regression checks
+
+    private static func spinRunLoop() async {
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+
+    private static func countUndos(on view: NSTextView, until predicate: () -> Bool) -> Int {
+        var count = 0
+        while !predicate(), view.undoManager?.canUndo == true, count < 50 {
+            view.undoManager?.undo()
+            count += 1
+        }
+        return count
+    }
+
+    private static func checkMentionOrdinaryTypingUndo() async {
+        let plain = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        plain.isRichText = false
+        plain.allowsUndo = true
+        plain.undoManager?.groupsByEvent = true
+        let plainWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: .titled, backing: .buffered, defer: false)
+        plainWindow.isReleasedWhenClosed = false
+        plainWindow.contentView = plain
+        plainWindow.makeFirstResponder(plain)
+
+        let (window, input, _, _, box) = makeTestComposer()
+        input.undoManager?.groupsByEvent = true
+        defer {
+            plainWindow.contentView = nil
+            window.contentView = nil
+        }
+
+        // Plain typing with NO mentions must undo in the same number of ⌘Z steps as a plain NSTextView.
+        // Simulate real event loop: `groupsByEvent = true`, a run loop turn between typed characters.
+        for char in "hello world" {
+            plain.insertText(String(char), replacementRange: plain.selectedRange())
+            input.insertText(String(char), replacementRange: input.selectedRange())
+            await spinRunLoop()
+        }
+        let plainSteps = countUndos(on: plain) { plain.string.isEmpty }
+        let chatSteps = countUndos(on: input) { input.string.isEmpty }
+        check("mentions undo: plain typing matches NSTextView step count (\(chatSteps) vs \(plainSteps))",
+              chatSteps == plainSteps && box.mentions.isEmpty)
+
+        // With a mention: type before and after, verify every undo changes text and keeps ranges aligned.
+        input.undoManager?.removeAllActions()
+        input.string = ""
+        box.text = ""
+        box.mentions = []
+
+        input.insertText("@bo", replacementRange: NSRange(location: NSNotFound, length: 0))
+        pressKey(input, selector: #selector(NSResponder.insertNewline(_:)))
+        await spinRunLoop()
+        input.breakUndoCoalescing()
+
+        for char in " ok!" {
+            input.insertText(String(char), replacementRange: input.selectedRange())
+            await spinRunLoop()
+        }
+        input.setSelectedRange(NSRange(location: 0, length: 0))
+        input.breakUndoCoalescing()
+        for char in "Hi " {
+            input.insertText(String(char), replacementRange: input.selectedRange())
+            await spinRunLoop()
+        }
+
+        var everyUndoChangedText = true
+        var allRangesAligned = true
+        var steps = 0
+        while input.undoManager?.canUndo == true, steps < 30 {
+            let before = input.string
+            input.undoManager?.undo()
+            if input.string == before { everyUndoChangedText = false }
+            let ns = input.string as NSString
+            for m in box.mentions {
+                if m.range.location < 0 || NSMaxRange(m.range) > ns.length || ns.substring(with: m.range) != m.displayText {
+                    allRangesAligned = false
+                }
+            }
+            steps += 1
+        }
+        check("mentions undo: every ⌘Z changes text and keeps mentions aligned",
+              everyUndoChangedText && allRangesAligned && steps > 0)
+    }
+
+    private static func checkMentionUndoClearedAfterReplace() async {
+        let box = Box()
+        let index = MentionIndex(
+            users: [User(id: "u0", fullName: "Alice"), User(id: "u1", fullName: "Bob Builder")],
+            currentUserID: "u0", channels: []
+        )
+        let popup = MentionPopupPresenter()
+        popup.present = { state, _ in box.lastPopup = state }
+
+        final class Holder: ObservableObject {
+            @Published var text = ""
+            @Published var mentions: [Mention] = []
+        }
+        let holder = Holder()
+        struct Host: View {
+            @ObservedObject var holder: Holder
+            let index: MentionIndex
+            let popup: MentionPopupPresenter
+            var body: some View {
+                ChatTextView(
+                    text: $holder.text, mentions: $holder.mentions, placeholder: "Message",
+                    channelID: "general", currentUserID: "u0", mentionIndex: index, popup: popup,
+                    onCommand: { _ in false }
+                )
+            }
+        }
+        let window = offscreenWindow(Host(holder: holder, index: index, popup: popup), width: 400, height: 120)
+        defer { window.contentView = nil }
+        guard let input = inputs(in: window.contentView!).first else {
+            return check("mentions undo clear: has input", false)
+        }
+        window.makeFirstResponder(input)
+        input.insertText("@bo", replacementRange: NSRange(location: NSNotFound, length: 0))
+        pressKey(input, selector: #selector(NSResponder.insertNewline(_:)))
+        check("mentions undo clear: mention picked before send", holder.mentions.count == 1)
+
+        // Simulate send clearing the draft from outside.
+        holder.text = ""
+        holder.mentions = []
+        try? await Task.sleep(for: .milliseconds(100))
+        // Wait: AppKit's stale NSUndoReplaceCharacters crashes if removeAllActions wasn't called.
+        // Guard against catching an ObjC exception in Swift? We only invoke undo once the bug is fixed or
+        // verify here that our coordinator still has stale actions registered.
+        let beforeUndoMentions = holder.mentions.count
+        if input.undoManager?.canUndo == true {
+            input.undoManager?.undo()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        check("mentions undo clear: ⌘Z after replaced draft keeps mentions empty (before=\(beforeUndoMentions))",
+              holder.text.isEmpty && holder.mentions.isEmpty)
+    }
+
+    private static func checkMentionPopupReusesHostingAndScrolls() async {
+        let people = (0..<20).map { User(id: "u\($0)", fullName: String(format: "Person %02d", $0)) }
+        let index = MentionIndex(users: people, currentUserID: "u19", channels: [])
+        let candidates = index.searchUsers("", limit: 20).map { MentionCandidate.user($0, showID: false) }
+        let popup = MentionPopupPresenter()
+        let state0 = MentionPopupState(kind: .user, triggerRange: NSRange(location: 0, length: 1), query: "", items: candidates, selectedIndex: 0)
+        let firstView = popup.updateHostingForChecks(state0)
+
+        let window = OffscreenWindow(
+            contentRect: NSRect(x: -30000, y: -30000, width: 320, height: 320),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = firstView
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
+
+        var current = state0
+        var reused = true
+        for step in 1...12 {
+            current.selectedIndex = step
+            let view = popup.updateHostingForChecks(current)
+            if view !== firstView { reused = false }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        check("mentions popup: reuses single hosting view across updates", reused)
+
+        try? await Task.sleep(for: .milliseconds(150))
+        let scroll = views(NSScrollView.self, in: firstView).first
+        let visibleMaxY = scroll?.documentVisibleRect.maxY ?? 0
+        let row12Bottom = CGFloat(13) * MentionPopupView.rowHeight
+        check("mentions popup: ↓ 12 times scrolls row 12 into view (visibleMaxY=\(Int(visibleMaxY)) vs \(Int(row12Bottom)))",
+              scroll != nil && visibleMaxY >= row12Bottom - 2)
+
+        // Wrap from first to last.
+        current.selectedIndex = 0
+        _ = popup.updateHostingForChecks(current)
+        try? await Task.sleep(for: .milliseconds(80))
+        current.selectedIndex = 19
+        _ = popup.updateHostingForChecks(current)
+        try? await Task.sleep(for: .milliseconds(150))
+        let wrapMaxY = scroll?.documentVisibleRect.maxY ?? 0
+        let lastRowBottom = CGFloat(20) * MentionPopupView.rowHeight
+        check("mentions popup: wrap from first to last scrolls last row into view (wrapMaxY=\(Int(wrapMaxY)) vs \(Int(lastRowBottom)))",
+              scroll != nil && wrapMaxY >= lastRowBottom - 2)
+    }
+
+    private static func checkMentionQueryResetsSelectionAndIgnoresRestingHover() async {
+        let people = [
+            User(id: "u0", fullName: "Alice"),
+            User(id: "u1", fullName: "Bob Alpha"),
+            User(id: "u2", fullName: "Bob Beta"),
+            User(id: "u3", fullName: "Bob Gamma"),
+            User(id: "u4", fullName: "Carol"),
+        ]
+        let popup = MentionPopupPresenter()
+        var pointer = NSPoint(x: 100, y: 100)
+        popup.pointerLocation = { pointer }
+        popup.present = { _, _ in }
+
+        let all = people.map { MentionCandidate.user($0, showID: false) }
+        popup.update(state: MentionPopupState(kind: .user, triggerRange: NSRange(location: 0, length: 1), query: "", items: all, selectedIndex: 0), anchor: nil)
+        popup.moveSelection(2)
+        check("mentions query: arrow moved to index 2", popup.state?.selectedIndex == 2)
+
+        // Narrow query (still >= 3 items so index 2 would be in range if not reset): MUST reset to 0.
+        let narrowed = [people[1], people[2], people[3]].map { MentionCandidate.user($0, showID: false) }
+        popup.update(state: MentionPopupState(kind: .user, triggerRange: NSRange(location: 0, length: 2), query: "b", items: narrowed, selectedIndex: 0), anchor: nil)
+        check("mentions query: narrowing resets selection to first row", popup.state?.selectedIndex == 0)
+
+        // Hover while pointer has NOT moved must NOT change selection.
+        popup.hover(index: 1)
+        check("mentions hover: resting pointer does not steal selection", popup.state?.selectedIndex == 0)
+
+        // Hover once pointer actually moves MUST change selection.
+        pointer = NSPoint(x: 108, y: 104)
+        popup.hover(index: 1)
+        check("mentions hover: moving pointer updates selection", popup.state?.selectedIndex == 1)
+    }
+
+    private static func checkMentionPanelShadow() async {
+        let popup = MentionPopupPresenter()
+        check("mentions shadow: panel uses system window shadow", popup.panelHasShadowForChecks)
+    }
+
+    private static func checkMentionNoTemporaryFont() async {
+        let (window, input, _, _, box) = makeTestComposer()
+        defer { window.contentView = nil }
+        input.insertText("@bo", replacementRange: NSRange(location: NSNotFound, length: 0))
+        pressKey(input, selector: #selector(NSResponder.insertNewline(_:)))
+        let tempFont = input.layoutManager?.temporaryAttribute(.font, atCharacterIndex: 0, effectiveRange: nil)
+        check("mentions font: no layout-affecting temporary .font attribute",
+              box.mentions.count == 1 && tempFont == nil)
     }
 
     // MARK: Live server check
