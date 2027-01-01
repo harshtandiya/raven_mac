@@ -9,7 +9,9 @@ final class Session {
     struct Draft {
         var text = ""
         var replyTo: Message?
+        var files: [StagedFile] = []
         var mentions: [Mention] = []
+        var isEmpty: Bool { text.allSatisfy(\.isWhitespace) && files.isEmpty }
     }
 
     /// A thread shown beside the selected channel. Its id is a channel id and also the id of its first message.
@@ -117,13 +119,13 @@ final class Session {
     /// The "New" divider by conversation. Stays in place while the conversation is open.
     private(set) var firstUnreadIDs: [String: String] = [:]
     private(set) var windows: [String: ChannelWindow] = [:]
-    private(set) var outbox: [String: [PendingSend]] = [:]
+    var outbox: [String: [PendingSend]] = [:]
     var drafts: [String: Draft] = [:] {
         didSet { syncDrafts() }
     }
-    /// Channels and threads with non-whitespace drafts, so sidebar rows only re-evaluate when emptiness flips.
+    /// Channels and threads with text or staged files, so sidebar rows only re-evaluate when emptiness flips.
     private(set) var draftIDs: Set<String> = []
-    /// Draft text for conversations not open in a composer, so typing in the active one never rebuilds other DM rows.
+    /// Draft previews for conversations not open in a composer, so typing or upload progress never rebuilds other DM rows.
     private(set) var inactiveDraftText: [String: String] = [:]
 
     /// Offline for long enough to tell the user.
@@ -200,6 +202,11 @@ final class Session {
     @ObservationIgnored private var sendingIDs: Set<String> = []
     /// My own live messages that came in while a send was running. One of them may be that send.
     @ObservationIgnored private var heldEchoes: [String: [Message]] = [:]
+    @ObservationIgnored var maxFileSize: Int64?
+    @ObservationIgnored var uploadTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var scopedFiles: [UUID: URL] = [:]
+    @ObservationIgnored var tempFiles: [UUID: URL] = [:]
+    @ObservationIgnored var pendingBatches: [String: PendingBatch] = [:]
     /// Server messages that already belong to a local send.
     @ObservationIgnored private var claimedIDs: Set<String> = []
     /// Ids that a refetch did not explain. Asking again for each event would flood the server.
@@ -263,12 +270,14 @@ final class Session {
         connect()
         restoreSelection()
         refreshExtras(includeAccount: false)
+        Task { await fetchMaxFileSize() }
     }
 
     /// Ends the login for good.
     func stop() {
         leavePresence()
         isStopped = true
+        cleanUpFilesOnStop()
         eventsTask?.cancel()
         timers.values.forEach { $0.cancel() }
         timers = [:]
@@ -960,7 +969,7 @@ final class Session {
 
     private func syncDrafts() {
         let nextIDs = Set(drafts.compactMap { id, draft in
-            draft.text.allSatisfy(\.isWhitespace) ? nil : id
+            draft.isEmpty ? nil : id
         })
         if nextIDs != draftIDs { draftIDs = nextIDs }
         syncInactiveDraftText()
@@ -969,8 +978,14 @@ final class Session {
     private func syncInactiveDraftText() {
         let nextText = drafts.reduce(into: [String: String]()) { result, entry in
             let (id, draft) = entry
-            guard id != selectedID, id != thread?.id, !draft.text.allSatisfy(\.isWhitespace) else { return }
-            result[id] = draft.text
+            guard id != selectedID, id != thread?.id, !draft.isEmpty else { return }
+            if !draft.text.allSatisfy(\.isWhitespace) {
+                result[id] = draft.text
+            } else if draft.files.count == 1 {
+                result[id] = draft.files[0].name
+            } else {
+                result[id] = "\(draft.files.count) files"
+            }
         }
         if nextText != inactiveDraftText { inactiveDraftText = nextText }
     }
@@ -978,12 +993,16 @@ final class Session {
     // MARK: Sending
 
     func canSend(in id: String) -> Bool {
-        guard windows[id]?.isLoaded == true, !mustJoin(id) else { return false }
-        return !(drafts[id]?.text ?? "").allSatisfy(\.isWhitespace)
+        guard windows[id]?.isLoaded == true, !mustJoin(id), let draft = drafts[id] else { return false }
+        return !draft.isEmpty && !draft.files.contains(where: \.isFailed)
     }
 
     func send(in id: String) {
         guard canSend(in: id), let draft = drafts[id], let window = windows[id] else { return }
+        if !draft.files.isEmpty {
+            sendBatch(draft: draft, in: id, window: window)
+            return
+        }
         let (text, mentions) = Mention.trimming(draft.text, mentions: draft.mentions)
         let message = Message(
             id: "local \(UUID().uuidString)", channelID: id, authorID: me.id,
@@ -999,11 +1018,22 @@ final class Session {
 
     func retry(_ item: TranscriptItem) {
         let id = item.message.channelID
+        if let batchID = outbox[id]?.first(where: { $0.item.id == item.id })?.batchID {
+            retryBatch(batchID, in: id)
+            return
+        }
         setState(.sending, of: item.id, in: id)
         sendNext(in: id)
     }
 
-    func discard(_ item: TranscriptItem) { outbox[item.message.channelID]?.removeAll { $0.item.id == item.id } }
+    func discard(_ item: TranscriptItem) {
+        let id = item.message.channelID
+        if let batchID = outbox[id]?.first(where: { $0.item.id == item.id })?.batchID {
+            discardBatch(batchID, in: id)
+            return
+        }
+        outbox[id]?.removeAll { $0.item.id == item.id }
+    }
 
     var unsentCount: Int { outbox.values.reduce(0) { $0 + $1.count } }
 
@@ -1013,13 +1043,17 @@ final class Session {
     }
 
     /// Sends the waiting messages of a channel one at a time, so they arrive in the order they were typed.
-    private func sendNext(in id: String) {
+    func sendNext(in id: String) {
         guard !sendingIDs.contains(id) else { return }
         sendingIDs.insert(id)
         Task {
             while !isStopped, let index = outbox[id]?.firstIndex(where: { $0.item.state == .sending }), let pending = outbox[id]?[index] {
-                outbox[id]?[index].wasAttempted = true
-                await attempt(pending, in: id)
+                if let batchID = pending.batchID {
+                    await attemptBatch(batchID, in: id)
+                } else {
+                    outbox[id]?[index].wasAttempted = true
+                    await attempt(pending, in: id)
+                }
                 for echo in heldEchoes.removeValue(forKey: id) ?? [] {
                     windows[id]?.apply(.messageCreated(echo))
                     settleSends(in: id, with: [echo])
@@ -1046,7 +1080,7 @@ final class Session {
     }
 
     /// Turns a local send into its server message. The row keeps its id, so it does not flicker.
-    private func confirm(_ itemID: String, as message: Message, in id: String) {
+    func confirm(_ itemID: String, as message: Message, in id: String) {
         claimedIDs.insert(message.id)
         let isPending = outbox[id]?.contains { $0.item.id == itemID } == true
         outbox[id]?.removeAll { $0.item.id == itemID }
@@ -1058,7 +1092,10 @@ final class Session {
     }
 
     private func settleSends(in id: String, with messages: [Message]) {
-        for pending in outbox[id] ?? [] {
+        for message in messages {
+            if recordBatchEcho(message, in: id) { continue }
+        }
+        for pending in outbox[id] ?? [] where pending.batchID == nil {
             if let message = pending.match(in: messages, claimed: claimedIDs) {
                 confirm(pending.item.id, as: message, in: id)
             }

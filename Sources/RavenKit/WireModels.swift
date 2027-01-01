@@ -67,7 +67,8 @@ extension Message {
         self.init(
             id: id, channelID: channelID, authorID: authorID, kind: Self.kind(row),
             html: content.html, plainText: content.plain, createdAt: createdAt,
-            filePath: row.string("file"), thumbnailPath: row.string("file_thumbnail"),
+            filePath: row.string("file"), fileSize: row.count("file_size").flatMap { $0 > 0 ? $0 : nil },
+            batchID: row.string("message_batch_id"), thumbnailPath: row.string("file_thumbnail"),
             // REST pages leave out the image size. The thumbnail has the same shape.
             imageWidth: row.number("image_width") ?? row.number("thumbnail_width"),
             imageHeight: row.number("image_height") ?? row.number("thumbnail_height"),

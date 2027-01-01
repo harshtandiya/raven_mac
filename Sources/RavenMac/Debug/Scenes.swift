@@ -155,6 +155,15 @@ struct UIScene {
                 replyTo: SelfTest.message(1, by: "u1", "Which database should we use for the search index?"))
             return ComposerView(session: session, channelID: "general")
         },
+        view("files-uploading", "composer with a file uploading", width: 560, height: 160) { SelfTest.filesComposerScene(.uploading) },
+        view("files-done", "composer with uploaded image and PDF", width: 560, height: 160) { SelfTest.filesComposerScene(.done) },
+        view("files-failed", "composer with a failed upload and Try Again", width: 560, height: 170) { SelfTest.filesComposerScene(.failed) },
+        view("files-too-large", "composer with a file over the limit", width: 560, height: 170) { SelfTest.filesComposerScene(.tooLarge) },
+        view("files-ten", "composer with ten staged files", width: 560, height: 240) { SelfTest.filesComposerScene(.ten) },
+        view("files-narrow", "staged files in a narrow thread column", width: 320, height: 240) { SelfTest.filesComposerScene(.ten) },
+        view("files-drop", "drop target over a conversation", width: 560, height: 300) { SelfTest.filesDropScene() },
+        view("files-cards", "transcript file cards with sizes", width: 560, height: 430) { SelfTest.filesCardsScene() },
+        view("files-mention", "composer with two files and a mention", width: 560, height: 170) { SelfTest.filesComposerScene(.mention) },
         view("mention-people", "mention list for people", width: 320, height: 220) {
             SelfTest.mentionPopupView(kind: .user, selectedIndex: 1)
         },
