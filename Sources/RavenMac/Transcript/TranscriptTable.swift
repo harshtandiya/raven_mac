@@ -46,8 +46,12 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     /// Above the table, not inside a row, which would clip it and lose its clicks.
     let toolbar: NSHostingView<HoverToolbar>
     private var hoveredID: String?
-    /// Without and with "Create Thread". Too slow to ask for on every scroll step.
-    private var toolbarSizes: [Bool: NSSize] = [:]
+    private struct ToolbarKey: Hashable {
+        var canCreate: Bool
+        var canEdit: Bool
+    }
+    /// Without and with "Create Thread" / "Edit". Too slow to ask for on every scroll step.
+    private var toolbarSizes: [ToolbarKey: NSSize] = [:]
     /// While a menu is open the hover stays, so the toolbar does not go from under it.
     private var openMenu: NSMenu?
 
@@ -156,8 +160,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     var isMeasuringForChecks: Bool { idleTask != nil }
     let menuStandInForChecks = NSMenu()
     func jumpToNewestForChecks() { jumpToNewest() }
-    func measureForChecks(_ row: TranscriptRow, width: CGFloat, fresh: Bool) -> CGFloat { measureHeight(row, width: width, with: fresh ? NSHostingController(rootView: RowRoot(row: nil, model: model, report: nil)) : sizer) }
     func menuForChecks(_ row: TranscriptRow) -> NSMenu? { menu(for: row) }
+    func measureForChecks(_ row: TranscriptRow, width: CGFloat, fresh: Bool) -> CGFloat { measureHeight(row, width: width, with: fresh ? NSHostingController(rootView: RowRoot(row: nil, model: model, report: nil)) : sizer) }
     #endif
 
     func stop() {
@@ -183,6 +187,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         if model.threads != new.threads { model.threads = new.threads }
         if model.onlineIDs != new.onlineIDs { model.onlineIDs = new.onlineIDs }
         if model.canCreateThread != new.canCreateThread { model.canCreateThread = new.canCreateThread }
+        if model.canModifyMessages != new.canModifyMessages { model.canModifyMessages = new.canModifyMessages }
+        if model.editingMessageID != new.editingMessageID { model.editingMessageID = new.editingMessageID }
         if model.openThreadID != new.openThreadID { model.openThreadID = new.openThreadID }
         if model.timeZone != new.timeZone { model.timeZone = new.timeZone }
         var pollRowsChanged: Set<String> = []
@@ -737,11 +743,17 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         let row = table.convert(table.rect(ofRow: index), to: scrollView)
         guard row.intersects(scrollView.bounds) else { return toolbar.isHidden = true }
         let canCreate = item.allowsThread(view?.canCreateThread == true)
-        if toolbar.rootView.message != item.message || toolbar.rootView.canCreateThread != canCreate {
-            toolbar.rootView = HoverToolbar(message: item.message, canCreateThread: canCreate, model: model)
+        let canModify = view?.canModifyMessages == true
+        let canEdit: Bool = {
+            guard canModify, item.message.authorID == model.currentUserID, case .editable = item.message.editInspection else { return false }
+            return true
+        }()
+        if toolbar.rootView.message != item.message || toolbar.rootView.canCreateThread != canCreate || toolbar.rootView.canModify != canModify {
+            toolbar.rootView = HoverToolbar(message: item.message, canCreateThread: canCreate, canModify: canModify, model: model)
         }
-        let size = toolbarSizes[canCreate] ?? toolbar.fittingSize
-        toolbarSizes[canCreate] = size
+        let key = ToolbarKey(canCreate: canCreate, canEdit: canEdit)
+        let size = toolbarSizes[key] ?? toolbar.fittingSize
+        toolbarSizes[key] = size
         let y = min(max(row.minY - size.height / 2, 0), scrollView.bounds.height - size.height)
         let frame = NSRect(x: scrollView.contentView.frame.maxX - 16 - size.width, y: y.rounded(), width: size.width, height: size.height)
         if toolbar.frame != frame { toolbar.frame = frame }
@@ -881,6 +893,20 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             }
             menu.addItem(.separator())
             menu.addItem(MenuAction.item("Open in Browser", symbol: "safari") { actions.openInBrowser(message) })
+            if message.authorID == model.currentUserID, model.canModifyMessages {
+                menu.addItem(.separator())
+                switch message.editInspection {
+                case .editable:
+                    menu.addItem(MenuAction.item("Edit", symbol: "pencil") { actions.edit(message) })
+                case .webOnly:
+                    menu.addItem(MenuAction.item("Edit on the Web…", symbol: "safari") { actions.openInBrowser(message) })
+                case .unavailable:
+                    break
+                }
+                let deleteItem = MenuAction.item("Delete…", symbol: "trash") { actions.delete(message) }
+                deleteItem.attributedTitle = NSAttributedString(string: "Delete…", attributes: [.foregroundColor: NSColor.systemRed])
+                menu.addItem(deleteItem)
+            }
         }
         return menu
     }

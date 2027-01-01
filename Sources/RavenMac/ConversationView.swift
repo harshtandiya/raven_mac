@@ -79,7 +79,7 @@ struct ConversationBody: View {
     let id: String
 
     var body: some View {
-        FileDropZone(isDisabled: session.mustJoin(id), onDropFiles: { session.stageFiles($0, in: id) }) {
+        FileDropZone(isDisabled: !session.takesFiles(in: id), onDropFiles: { session.stageFiles($0, in: id) }) {
             VStack(spacing: 0) {
                 transcript.frame(maxWidth: .infinity, maxHeight: .infinity)
                 ComposerView(session: session, channelID: id)
@@ -115,7 +115,9 @@ struct ConversationBody: View {
                 threads: session.threadSummaries, polls: session.polls, pollNotices: session.pollNotices,
                 busyPollIDs: session.busyPollIDs, canVoteOnPolls: session.canVoteOnPoll(in: id),
                 onlineIDs: session.onlineIDs,
-                canCreateThread: session.canCreateThread(in: id), openThreadID: session.thread?.id, reveal: session.reveal,
+                canCreateThread: session.canCreateThread(in: id), canModifyMessages: session.canModifyMessages(in: id),
+                editingMessageID: session.edits[id]?.messageID,
+                openThreadID: session.thread?.id, reveal: session.reveal,
                 jumpToLatestCount: session.jumpToLatestCounts[id] ?? 0,
                 linkPreviews: session.linkPreviews, siteURL: session.credentials.siteURL,
                 actions: TranscriptActions(
@@ -133,6 +135,9 @@ struct ConversationBody: View {
                     loadData: session.client.data(at:),
                     createThread: session.createThread(on:),
                     threadAppeared: session.threadAppeared,
+                    edit: session.beginEdit,
+                    delete: session.requestDelete,
+                    openQuote: session.openQuote,
                     pollAppeared: session.pollAppeared,
                     votePoll: { message, optionIDs in session.vote(onPoll: message.id, optionIDs: optionIDs) },
                     retryPoll: { message in session.retryPoll(message.id) },

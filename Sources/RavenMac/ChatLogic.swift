@@ -126,6 +126,13 @@ struct ChannelWindow {
         }
     }
 
+    /// Puts back a row whose delete the site refused. In a slice of the history a live insert would be dropped,
+    /// and a window that has moved elsewhere must not get a stray row.
+    mutating func restore(_ message: Message, beside ids: Set<String>) {
+        guard items.isEmpty || items.contains(where: { ids.contains($0.message.id) }) else { return }
+        insert(message)
+    }
+
     /// A thread I made myself. The server's event for it can take a while.
     mutating func markThread(_ messageID: String) { update(messageID) { $0.isThread = true } }
 

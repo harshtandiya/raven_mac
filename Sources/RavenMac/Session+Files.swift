@@ -76,6 +76,9 @@ extension Session {
         maxFileSize = Int64(limit)
     }
 
+    /// For the paperclip and the drop zone. An edit changes the text of a message and nothing else.
+    func takesFiles(in channelID: String) -> Bool { !mustJoin(channelID) && edits[channelID] == nil }
+
     /// Stages local file URLs into a conversation's draft and starts uploading them right away.
     func stageFiles(_ urls: [URL], in channelID: String) {
         guard !mustJoin(channelID), !urls.isEmpty else { return }
@@ -114,6 +117,10 @@ extension Session {
 
     @discardableResult
     private func stageOneFile(_ url: URL, in channelID: String, displayName: String, isTemporaryFile: Bool) -> UUID? {
+        guard edits[channelID] == nil else {
+            show(notice: "Files can't be added while you edit a message.")
+            return nil
+        }
         let didScope = isTemporaryFile ? false : url.startAccessingSecurityScopedResource()
         let values: URLResourceValues
         do {
@@ -289,6 +296,10 @@ extension Session {
         if let file = drafts[channelID]?.files.first(where: { $0.id == fileID }) {
             return file
         }
+        // Set aside while a message is edited: the upload goes on.
+        if let file = edits[channelID]?.originalDraft.files.first(where: { $0.id == fileID }) {
+            return file
+        }
         for batch in pendingBatches.values {
             if let file = batch.files.first(where: { $0.id == fileID }) { return file }
         }
@@ -302,6 +313,10 @@ extension Session {
         }
         if let idx = drafts[channelID]?.files.firstIndex(where: { $0.id == fileID }) {
             change(&drafts[channelID]!.files[idx])
+            return
+        }
+        if let idx = edits[channelID]?.originalDraft.files.firstIndex(where: { $0.id == fileID }) {
+            change(&edits[channelID]!.originalDraft.files[idx])
             return
         }
         for key in pendingBatches.keys {

@@ -300,6 +300,110 @@ struct ClientLiveTests {
         await connection.stop()
     }
 
+    @Test func seededMessagesRoundTripInspection() async throws {
+        let general = server.channels["general"]!
+        let all = try await alice.messages(in: general, limit: 5000).messages
+        let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        let expectedPass: Set<String> = [
+            "inline_code", "code_block", "code_block_no_lang", "user_mention", "channel_mention",
+            "unbroken", "emoji_only", "emoji_mixed", "hindi", "arabic", "multi_paragraph",
+            "reply", "reactions", "edited", "thread",
+        ]
+        let expectedWebOnly: Set<String> = ["marks", "bullets", "numbers", "quote", "link"]
+        let expectedUnavailable: Set<String> = ["image", "pdf"]
+        #expect(server.messages.count >= 20)
+        for (name, id) in server.messages.sorted(by: { $0.key < $1.key }) {
+            let msg = try #require(byID[id], "missing seeded message \(name)")
+            print("inspect \(name): \(String(describing: msg.editInspection).prefix(11))")
+            switch msg.editInspection {
+            case .editable(let draft):
+                #expect(expectedPass.contains(name), "unexpected editable: \(name)")
+                // Re-compose and verify round-trip parses equally.
+                let recomposed = MessageHTML.compose(draft.text, mentions: draft.mentions)
+                #expect(MessageHTML.editableDraft(from: recomposed) == draft, "re-edit unstable for \(name)")
+            case .webOnly:
+                #expect(expectedWebOnly.contains(name), "unexpected webOnly: \(name) html=\(msg.html)")
+            case .unavailable:
+                #expect(expectedUnavailable.contains(name), "unexpected unavailable: \(name) kind=\(msg.kind) html=\(msg.html)")
+            }
+        }
+    }
+
+    @Test func editAndDeleteLive() async throws {
+        try await cleaningUp { sent in
+            let cases: [(name: String, text: String, mentions: [Mention], edit: (String) -> String)] = [
+                ("fence", "Intro\n```python\nprint(\"<ok> & 1\")\n```", [], { "x" + $0 }),
+                ("inline_code", "Run `bench migrate` now", [], { $0 + "!" }),
+                ("bare_link", "See https://example.com/a?x=1&y=2", [], { $0 + " ok" }),
+                ("blanks", "Line 1\n\nLine 2", [], { $0 + " end" }),
+                ("hindi", "नमस्ते दुनिया", [], { $0 + "।" }),
+                ("emoji", "Shipped 🚀🎉 👩🏽‍💻", [], { $0 + "!" }),
+                ("literal_tag", "Literal <b>tag</b> here", [], { $0 + "!" }),
+            ]
+            for sample in cases {
+                let html = MessageHTML.compose(sample.text, mentions: sample.mentions)
+                let msg = try await alice.send(html: html, to: random)
+                sent.append(msg.id)
+                let opened = try #require(msg.editableDraft, "failed to open \(sample.name): \(msg.html)")
+                #expect(opened.text == sample.text, "text mismatch for \(sample.name)")
+                #expect(opened.mentions == sample.mentions, "mentions mismatch for \(sample.name)")
+
+                // Save with one letter added and compare parsed stored HTML (server sanitizes attribute order and &quot;).
+                let editedText = sample.edit(opened.text)
+                let editedHTML = MessageHTML.compose(editedText, mentions: opened.mentions)
+                let updated = try await alice.edit(msg.id, channelID: random, html: editedHTML)
+                #expect(updated.isEdited, "isEdited false for \(sample.name)")
+                let fetched = try await bob.message(msg.id, channelID: random)
+                #expect(MessageHTML.parse(fetched.html) == MessageHTML.parse(editedHTML), "stored HTML mismatch for \(sample.name): \(fetched.html) vs \(editedHTML)")
+                #expect(fetched.isEdited)
+            }
+
+            // What the web can write and a plain composer cannot: as the site stores it, never edited here.
+            let formatted = [
+                ("table", "<table><tbody><tr><th><p>A</p></th></tr><tr><td><p>1</p></td></tr></tbody></table>"),
+                ("highlight", "<p>a <mark>highlight</mark></p>"),
+                ("named_link", #"<p><a href="https://example.com">the docs</a></p>"#),
+                ("bold", "<p><strong>bold</strong></p>"),
+                ("list", "<ul><li><p>one</p></li></ul>"),
+                ("quote_block", "<blockquote><p>quoted</p></blockquote>"),
+            ]
+            for (name, html) in formatted {
+                let msg = try await alice.send(html: html, to: random)
+                sent.append(msg.id)
+                let stored = try await bob.message(msg.id, channelID: random)
+                #expect(stored.editInspection == .webOnly, "\(name) offered here: \(stored.html)")
+            }
+
+            // Mention edit keeps the message readable and Bob gets 403 on Alice's message.
+            let text = "Hello @Bob Builder"
+            let range = (text as NSString).range(of: "@Bob Builder")
+            let mention = Mention(kind: .user, id: server.bob.user, label: "Bob Builder", range: range)
+            let mentionMsg = try await alice.send(html: MessageHTML.compose(text, mentions: [mention]), to: random)
+            sent.append(mentionMsg.id)
+            let mentionDraft = try #require(mentionMsg.editableDraft)
+            #expect(mentionDraft.mentions == [mention])
+
+            let bobEdit = await #expect(throws: RavenError.self) {
+                try await bob.edit(mentionMsg.id, channelID: random, html: "<p>nope</p>")
+            }
+            if case .server(403, _) = bobEdit {} else { Issue.record("expected 403, got \(String(describing: bobEdit))") }
+
+            let bobDelete = await #expect(throws: RavenError.self) {
+                try await bob.deleteMessages([mentionMsg.id])
+            }
+            if case .server(403, _) = bobDelete {} else { Issue.record("expected 403, got \(String(describing: bobDelete))") }
+
+            // Delete thread root also removes the thread channel.
+            let root = try await alice.send(html: "<p>root for delete</p>", to: random)
+            sent.append(root.id)
+            let threadID = try await alice.createThread(on: root.id)
+            #expect(threadID == root.id)
+            try await alice.deleteMessages([root.id])
+            sent.removeAll { $0 == root.id }
+            await #expect(throws: (any Error).self) { try await alice.threadSummary(threadID) }
+        }
+    }
+
     private func reactions(of id: String) async throws -> [Reaction]? {
         try await alice.messages(in: random).messages.first { $0.id == id }?.reactions
     }

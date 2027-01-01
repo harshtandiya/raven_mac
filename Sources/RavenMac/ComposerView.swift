@@ -65,8 +65,12 @@ struct ComposerView: View {
     }
 
     private var input: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let message = session.drafts[channelID]?.replyTo {
+        let edit = session.edits[channelID]
+        return VStack(alignment: .leading, spacing: 8) {
+            if let edit {
+                editBanner(edit)
+                Divider()
+            } else if let message = session.drafts[channelID]?.replyTo {
                 replyBanner(message)
                 Divider()
             }
@@ -80,9 +84,10 @@ struct ComposerView: View {
             ChatTextView(
                 text: text,
                 mentions: mentions,
-                placeholder: placeholder,
+                placeholder: edit != nil ? "Edit message" : placeholder,
                 focus: session.composerFocus.id == channelID ? session.composerFocus.count : nil,
                 insertAt: insertAtCount,
+                editResetToken: session.editTokens[channelID] ?? 0,
                 channelID: channelID,
                 currentUserID: session.me.id,
                 mentionIndex: session.mentionIndex,
@@ -112,7 +117,8 @@ struct ComposerView: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
-                    .help("Attach files")
+                    .disabled(!session.takesFiles(in: channelID))
+                    .help(edit == nil ? "Attach files" : "Files can't be added while you edit a message")
                     .accessibilityLabel("Attach files")
                 Button("Mention someone", systemImage: "at", action: startMention)
                     .labelStyle(.iconOnly)
@@ -136,18 +142,32 @@ struct ComposerView: View {
                         CreatePollView(session: session, channelID: channelID) { session.pollFormChannelID = nil }
                     }
                 Spacer(minLength: 0)
-                Button {
-                    mentionPopup.close()
-                    session.send(in: channelID)
-                } label: {
-                    Label("Send", systemImage: "arrow.up")
-                        .buttonInk(isEnabled: session.canSend(in: channelID))
+                if edit != nil {
+                    Button {
+                        mentionPopup.close()
+                        session.saveEdit(in: channelID)
+                    } label: {
+                        Label("Save", systemImage: "checkmark")
+                            .buttonInk(isEnabled: session.canSaveEdit(in: channelID))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(session.canSaveEdit(in: channelID) ? Theme.button : Theme.fill)
+                    .disabled(!session.canSaveEdit(in: channelID))
+                    .help(returnAddsLine ? "Save (⌘Return)" : "Save (Return)")
+                } else {
+                    Button {
+                        mentionPopup.close()
+                        session.send(in: channelID)
+                    } label: {
+                        Label("Send", systemImage: "arrow.up")
+                            .buttonInk(isEnabled: session.canSend(in: channelID))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    // Disabled, AppKit only dims the tint: dimmed black is a heavy block that looks pressed.
+                    .tint(session.canSend(in: channelID) ? Theme.button : Theme.fill)
+                    .disabled(!session.canSend(in: channelID))
+                    .help(returnAddsLine ? "Send (⌘Return)" : "Send (Return)")
                 }
-                .buttonStyle(.borderedProminent)
-                // Disabled, AppKit only dims the tint: dimmed black is a heavy block that looks pressed.
-                .tint(session.canSend(in: channelID) ? Theme.button : Theme.fill)
-                .disabled(!session.canSend(in: channelID))
-                .help(returnAddsLine ? "Send (⌘Return)" : "Send (Return)")
             }
         }
     }
@@ -201,10 +221,18 @@ struct ComposerView: View {
     private func handle(_ command: Selector) -> Bool {
         switch command {
         case #selector(NSResponder.insertNewline):
-            session.send(in: channelID)
+            if session.edits[channelID] != nil {
+                session.saveEdit(in: channelID)
+            } else {
+                session.send(in: channelID)
+            }
+        case #selector(NSResponder.moveUp(_:)):
+            return session.editLastMessage(in: channelID)
         // The input method gets Esc first while text is being composed.
         case #selector(NSResponder.cancelOperation):
-            if session.drafts[channelID]?.replyTo != nil {
+            if session.edits[channelID] != nil {
+                session.cancelEdit(in: channelID)
+            } else if session.drafts[channelID]?.replyTo != nil {
                 session.drafts[channelID]?.replyTo = nil
             } else if session.thread?.id == channelID, session.selectedID != nil {
                 session.closeThread()
@@ -213,6 +241,35 @@ struct ComposerView: View {
             return false
         }
         return true
+    }
+
+    private func editBanner(_ edit: Session.EditTarget) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Capsule().fill(Theme.button).frame(width: 3, height: 16)
+                Label("Editing message", systemImage: "pencil")
+                    .font(.callout.weight(.medium))
+                Spacer(minLength: 0)
+                Button("Cancel edit", systemImage: "xmark.circle.fill") { session.cancelEdit(in: channelID) }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Cancel edit (Esc)")
+            }
+            if edit.changedRemotely {
+                Label("This message was changed elsewhere.", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            if let error = edit.error {
+                Label(error, systemImage: "exclamationmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+                    .help(error)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func replyBanner(_ message: Message) -> some View {

@@ -6,7 +6,7 @@ import RavenKit
 /// Everything that belongs to one login. Logging out drops the whole object, so late answers land nowhere.
 @Observable
 final class Session {
-    struct Draft {
+    struct Draft: Equatable {
         var text = ""
         var replyTo: Message?
         var files: [StagedFile] = []
@@ -152,6 +152,18 @@ final class Session {
     var drafts: [String: Draft] = [:] {
         didSet { syncDrafts() }
     }
+    /// Active inline edit per conversation/thread.
+    var edits: [String: EditTarget] = [:]
+    /// Incremented whenever an edit opens, closes, or is replaced so `ChatTextView` clears undo even on identical text.
+    var editTokens: [String: Int] = [:]
+    /// By message id: saves the site has not answered, my edits whose live event has not come,
+    /// and typed text of a refused save while another edit was open.
+    @ObservationIgnored var editSaves: [String: EditSave] = [:]
+    @ObservationIgnored var sentEditHTML: [String: [String]] = [:]
+    @ObservationIgnored var unsavedEdits: [String: Draft] = [:]
+    @ObservationIgnored var pendingDeletes: Set<String> = []
+    /// Checks replace this so no alert ever opens on screen.
+    @ObservationIgnored var confirmDelete: ((Message) -> Void)?
     /// Channels and threads with text or staged files, so sidebar rows only re-evaluate when emptiness flips.
     private(set) var draftIDs: Set<String> = []
     /// Draft previews for conversations not open in a composer, so typing or upload progress never rebuilds other DM rows.
@@ -435,17 +447,7 @@ final class Session {
         case .messageCreated(let message):
             receive(message)
         case .messageEdited(let edit):
-            windows[edit.channelID]?.apply(event)
-            if let message = windows[edit.channelID]?.items.last(where: { $0.message.id == edit.messageID })?.message {
-                requestPreviews(for: [message])
-            }
-            if thread?.root?.id == edit.messageID {
-                thread?.root?.html = edit.html
-                thread?.root?.plainText = edit.plainText
-                if let links = edit.links { thread?.root?.links = links }
-                if let hide = edit.hideLinkPreview { thread?.root?.hideLinkPreview = hide }
-                if let root = thread?.root { requestPreviews(for: [root]) }
-            }
+            handleRemoteEdit(edit)
         case .reactionsChanged(let channelID, let messageID, _):
             windows[channelID]?.apply(event)
             // The server has no event for the reaction notification this may have made.
@@ -453,11 +455,7 @@ final class Session {
                 refreshNotifications()
             }
         case .messageDeleted(let channelID, let messageID):
-            windows[channelID]?.apply(event)
-            polls[messageID] = nil
-            pollNotices[messageID] = nil
-            forgetMention(messageID)
-            forgetListed(messageID)
+            handleRemoteDelete(channelID: channelID, messageID: messageID)
         case .mentionRemoved(let messageID):
             forgetMention(messageID)
         case .channelActivity(let activity):
@@ -755,8 +753,24 @@ final class Session {
     }
 
     func keepSlice(_ id: String) { windows[id]?.keepSlice() }
+    func restoreRow(_ message: Message, beside ids: Set<String>, in id: String) { windows[id]?.restore(message, beside: ids) }
 
     func markThread(_ messageID: String, in id: String) { windows[id]?.markThread(messageID) }
+    /// Puts an event into the rows. An edit also reaches the head of an open thread and the link previews.
+    func applyToWindow(_ event: RealtimeEvent, in id: String) {
+        windows[id]?.apply(event)
+        guard case .messageEdited(let edit) = event else { return }
+        if let message = windows[id]?.items.last(where: { $0.message.id == edit.messageID })?.message {
+            requestPreviews(for: [message])
+        }
+        if thread?.root?.id == edit.messageID {
+            thread?.root?.html = edit.html
+            thread?.root?.plainText = edit.plainText
+            if let links = edit.links { thread?.root?.links = links }
+            if let hide = edit.hideLinkPreview { thread?.root?.hideLinkPreview = hide }
+            if let root = thread?.root { requestPreviews(for: [root]) }
+        }
+    }
 
     func setWindowLinkPreviewHidden(_ hidden: Bool, on messageID: String, in id: String) {
         windows[id]?.setLinkPreviewHidden(hidden, on: messageID)
@@ -1106,8 +1120,13 @@ final class Session {
         }
     }
 
+    /// What waits to be sent. While a message is edited, that is the draft from before the edit.
+    private var unsentDrafts: [String: Draft] {
+        edits.reduce(into: drafts) { $0[$1.key] = $1.value.originalDraft }
+    }
+
     private func syncDrafts() {
-        let nextIDs = Set(drafts.compactMap { id, draft in
+        let nextIDs = Set(unsentDrafts.compactMap { id, draft in
             draft.isEmpty ? nil : id
         })
         if nextIDs != draftIDs { draftIDs = nextIDs }
@@ -1115,7 +1134,7 @@ final class Session {
     }
 
     private func syncInactiveDraftText() {
-        let nextText = drafts.reduce(into: [String: String]()) { result, entry in
+        let nextText = unsentDrafts.reduce(into: [String: String]()) { result, entry in
             let (id, draft) = entry
             guard id != selectedID, id != thread?.id, !draft.isEmpty else { return }
             if !draft.text.allSatisfy(\.isWhitespace) {
@@ -1132,7 +1151,7 @@ final class Session {
     // MARK: Sending
 
     func canSend(in id: String) -> Bool {
-        guard windows[id]?.isLoaded == true, !mustJoin(id), let draft = drafts[id] else { return false }
+        guard windows[id]?.isLoaded == true, !mustJoin(id), edits[id] == nil, let draft = drafts[id] else { return false }
         return !draft.isEmpty && !draft.files.contains(where: \.isFailed)
     }
 
@@ -1249,6 +1268,11 @@ final class Session {
     // MARK: Other actions
 
     func reply(to message: Message) {
+        // The composer holds the edit. The reply belongs to the draft that comes back after it.
+        if edits[message.channelID] != nil {
+            edits[message.channelID]?.originalDraft.replyTo = message
+            return show(notice: "Your reply is ready when you save or cancel the edit.")
+        }
         drafts[message.channelID, default: Draft()].replyTo = message
         focusComposer(message.channelID)
     }

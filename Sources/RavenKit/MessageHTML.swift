@@ -12,6 +12,50 @@ public enum MessageHTML {
         return builder.finish()
     }
 
+    /// Plain composer text and mentions recovered from message HTML when editing here cannot lose formatting.
+    public struct EditableDraft: Sendable, Equatable {
+        public var text: String
+        public var mentions: [Mention]
+
+        public init(text: String, mentions: [Mention] = []) {
+            self.text = text
+            self.mentions = mentions
+        }
+    }
+
+    public enum EditInspection: Sendable, Equatable {
+        case editable(EditableDraft)
+        /// Valid text with formatting or structures our plain composer cannot preserve (bold, lists, quotes, named links, tables).
+        case webOnly
+        /// Empty text, whitespace only, or contains inline media (image, GIF, custom emoji).
+        case unavailable
+    }
+
+    /// Converts HTML to composer text + mentions, runs it back through `compose(_:mentions:)`, parses both and compares.
+    /// Equal means safe to edit inline; anything lossy falls back to `webOnly`, and empty/media HTML is `unavailable`.
+    public static func editableDraft(from html: String) -> EditableDraft? {
+        if case .editable(let draft) = inspectForEdit(html) { return draft }
+        return nil
+    }
+
+    public static func inspectForEdit(_ html: String) -> EditInspection {
+        var builder = Builder()
+        var tokenizer = Tokenizer(html)
+        tokenizer.run(into: &builder)
+        let blocks = builder.finish()
+        guard !blocks.isEmpty else { return .unavailable }
+        if builder.hasInlineImage { return .unavailable }
+        if builder.hasUnsupportedMarkup { return .webOnly }
+        guard let draft = EditorRoundTrip.draft(from: blocks) else { return .webOnly }
+        if draft.text.allSatisfy(\.isWhitespace) { return .unavailable }
+        // Saving trims the edges as sending does, so the comparison has to as well.
+        let (text, mentions) = Mention.trimming(draft.text, mentions: draft.mentions)
+        let composed = compose(text, mentions: mentions)
+        let reparsed = parse(composed)
+        guard EditorRoundTrip.equal(blocks, reparsed) else { return .webOnly }
+        return .editable(draft)
+    }
+
     /// Plain composer text to message HTML: escapes it, keeps line breaks, links bare URLs.
     /// Also ``` fences and `inline code`. Shapes match what Raven's own editor sends.
     public static func escape(_ text: String) -> String { Composer.html(from: text) }
@@ -146,6 +190,7 @@ private struct Tokenizer {
         let start = index
         let next = byte(at: start + 1)
         if next == UInt8(ascii: "!") || next == UInt8(ascii: "?") {
+            builder.noteUnsupportedMarkup()
             if bytes[start...].starts(with: Array("<!--".utf8)) {
                 index = end(of: Array("-->".utf8), from: start + 4)
             } else {
@@ -167,6 +212,7 @@ private struct Tokenizer {
         }
         if Self.dropped.contains(tag.name) {
             let isEmpty = tag.isSelfClosing && ["svg", "math"].contains(tag.name)
+            if !tag.isClosing { builder.noteUnsupportedMarkup() }
             if !tag.isClosing, !isEmpty { skipContent(of: tag.name) }
         } else if tag.isClosing {
             builder.close(tag.name)
@@ -409,6 +455,12 @@ extension MessageHTML {
 
         /// Browsers drop a newline right after `<pre>`, but not one after `<pre><code>`.
         private var preformatted: (language: String?, text: [UInt8], dropsFirstNewline: Bool)?
+        var hasInlineImage = false
+        var hasUnsupportedMarkup = false
+
+        mutating func noteUnsupportedMarkup() {
+            if preformatted == nil { hasUnsupportedMarkup = true }
+        }
 
         // MARK: Text
 
@@ -454,7 +506,21 @@ extension MessageHTML {
 
         // MARK: Tags
 
+        /// Tags whose meaning survives a trip through the plain composer. Anything else, such as
+        /// `<mark>`, would be dropped without a trace in the parsed blocks.
+        private static let editableTags: Set<String> = ["p", "div", "br", "a", "span", "code", "pre", "img"]
+
+        private static func isEditable(_ tag: Tag) -> Bool {
+            guard editableTags.contains(tag.name), tag["style"] == nil else { return false }
+            switch tag.name {
+            case "a": return tag["href"].flatMap(MessageHTML.safeLink) != nil
+            case "span": return ["userMention", "channelMention"].contains(tag["data-type"]) && tag["data-id"]?.isEmpty == false
+            default: return true
+            }
+        }
+
         mutating func open(_ tag: Tag) {
+            if !Self.isEditable(tag) { noteUnsupportedMarkup() }
             if preformatted != nil {
                 if preformatted?.text.isEmpty == true { preformatted?.dropsFirstNewline = false }
                 switch tag.name {
@@ -626,6 +692,7 @@ extension MessageHTML {
         }
 
         private mutating func image(_ tag: Tag) {
+            hasInlineImage = true
             let alt = tag["alt"].flatMap { $0.isEmpty ? nil : $0 }
             if tag["data-type"] == "customEmoji" || isInCell {
                 append(alt ?? "🖼")
@@ -1037,5 +1104,119 @@ private enum Composer {
             }
         }
         return output
+    }
+}
+
+// MARK: - Editor round-trip
+
+private enum EditorRoundTrip {
+    static func draft(from blocks: [MessageHTML.Block]) -> MessageHTML.EditableDraft? {
+        var text = ""
+        var mentions: [Mention] = []
+        var utf16Offset = 0
+        for (index, block) in blocks.enumerated() {
+            if index > 0 {
+                text += "\n"
+                utf16Offset += 1
+            }
+            switch block {
+            case .paragraph(let inlines):
+                for inline in inlines {
+                    if inline.isBold || inline.isItalic || inline.isStruck || inline.isUnderlined || inline.isSpoiler {
+                        return nil
+                    }
+                    if inline.isCode {
+                        guard inline.target == nil, !inline.text.isEmpty,
+                              !inline.text.contains("`"), !inline.text.contains("\n")
+                        else { return nil }
+                        let piece = "`\(inline.text)`"
+                        text += piece
+                        utf16Offset += piece.utf16.count
+                        continue
+                    }
+                    switch inline.target {
+                    case .user(let id):
+                        guard inline.text.hasPrefix("@"), inline.text.count > 1, !inline.text.contains("\n") else { return nil }
+                        let label = String(inline.text.dropFirst())
+                        let length = inline.text.utf16.count
+                        mentions.append(Mention(kind: .user, id: id, label: label, range: NSRange(location: utf16Offset, length: length)))
+                        text += inline.text
+                        utf16Offset += length
+                    case .channel(let id):
+                        guard inline.text.hasPrefix("#"), inline.text.count > 1, !inline.text.contains("\n") else { return nil }
+                        let label = String(inline.text.dropFirst())
+                        let length = inline.text.utf16.count
+                        mentions.append(Mention(kind: .channel, id: id, label: label, range: NSRange(location: utf16Offset, length: length)))
+                        text += inline.text
+                        utf16Offset += length
+                    case .link:
+                        text += inline.text
+                        utf16Offset += inline.text.utf16.count
+                    case nil:
+                        text += inline.text
+                        utf16Offset += inline.text.utf16.count
+                    }
+                }
+            case .code(let language, let code):
+                let lang = language ?? ""
+                let fence = "```\(lang)\n\(code)\n```"
+                text += fence
+                utf16Offset += fence.utf16.count
+            default:
+                return nil
+            }
+        }
+        return MessageHTML.EditableDraft(text: text, mentions: mentions)
+    }
+
+    static func equal(_ lhs: [MessageHTML.Block], _ rhs: [MessageHTML.Block]) -> Bool {
+        normalize(lhs) == normalize(rhs)
+    }
+
+    /// Splits `<br>` newlines inside `.paragraph` blocks into separate `.paragraph` blocks so Shift+Enter
+    /// line breaks match composer newlines while preserving empty blank lines and code blocks verbatim.
+    private static func normalize(_ blocks: [MessageHTML.Block]) -> [MessageHTML.Block] {
+        var result: [MessageHTML.Block] = []
+        result.reserveCapacity(blocks.count)
+        for block in blocks {
+            guard case .paragraph(let inlines) = block else {
+                result.append(block)
+                continue
+            }
+            if !inlines.contains(where: { $0.text.contains("\n") }) {
+                result.append(block)
+                continue
+            }
+            var current: [MessageHTML.Inline] = []
+            for inline in inlines {
+                if !inline.text.contains("\n") {
+                    current.append(inline)
+                    continue
+                }
+                let parts = inline.text.split(separator: "\n", omittingEmptySubsequences: false)
+                for (partIndex, part) in parts.enumerated() {
+                    if partIndex > 0 {
+                        result.append(.paragraph(current))
+                        current = []
+                    }
+                    if !part.isEmpty {
+                        var copy = inline
+                        copy.text = String(part)
+                        if let last = current.last,
+                           last.isBold == copy.isBold, last.isItalic == copy.isItalic,
+                           last.isStruck == copy.isStruck, last.isUnderlined == copy.isUnderlined,
+                           last.isCode == copy.isCode, last.isSpoiler == copy.isSpoiler,
+                           last.target == copy.target {
+                            current[current.count - 1].text += copy.text
+                        } else {
+                            current.append(copy)
+                        }
+                    }
+                }
+            }
+            result.append(.paragraph(current))
+        }
+        while result.last == .paragraph([]) { result.removeLast() }
+        return result
     }
 }
