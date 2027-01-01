@@ -1,3 +1,4 @@
+import RavenKit
 import SwiftUI
 
 /// Plain text input that grows with its content. AppKit, because an `NSTextView` lets the input method
@@ -10,6 +11,8 @@ struct ChatTextView: NSViewRepresentable {
     var channelID = ""
     var onFocus: () -> Void = {}
     var onBlur: () -> Void = {}
+    var onPasteFiles: ([URL]) -> Void = { _ in }
+    var onPasteImage: (NSImage) -> Void = { _ in }
     /// Whether a new or delayed input should still take the focus.
     var isActive: () -> Bool = { true }
     /// Gets commands such as `insertNewline:`. Returns true when it handled the command.
@@ -68,6 +71,8 @@ struct ChatTextView: NSViewRepresentable {
         view.channelID = channelID
         view.onFocus = onFocus
         view.onBlur = onBlur
+        view.onPasteFiles = onPasteFiles
+        view.onPasteImage = onPasteImage
         view.wantsFocus = isActive
         view.isAskedFor = focus != nil
 
@@ -87,6 +92,8 @@ struct ChatTextView: NSViewRepresentable {
         view.channelID = channelID
         view.onFocus = onFocus
         view.onBlur = onBlur
+        view.onPasteFiles = onPasteFiles
+        view.onPasteImage = onPasteImage
         view.wantsFocus = isActive
         view.isAskedFor = focus != nil
         view.placeholder = placeholder
@@ -125,9 +132,66 @@ final class InputTextView: NSTextView {
     var channelID = ""
     var onFocus: () -> Void = {}
     var onBlur: () -> Void = {}
+    var onPasteFiles: ([URL]) -> Void = { _ in }
+    var onPasteImage: (NSImage) -> Void = { _ in }
     var wantsFocus: () -> Bool = { false }
     /// The session asked for this input by name: a click, ⌘K, ⌥↑ and ⌥↓ do.
     var isAskedFor = false
+
+    enum PasteAction {
+        case files([URL])
+        case text
+        case image(NSImage)
+        case none
+    }
+
+    static func pasteAction(for pasteboard: NSPasteboard) -> PasteAction {
+        // Finder puts file URLs alongside text (file name) and TIFF (icon), so check file URLs first.
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
+            return .files(urls)
+        }
+        // Browsers put HTML/RTF/string alongside snapshot images, so prefer text over image.
+        if let types = pasteboard.types,
+           types.contains(.string) || types.contains(.rtf) || types.contains(.rtfd) || types.contains(.html) {
+            return .text
+        }
+        if let png = pasteboard.data(forType: .png), let image = NSImage(data: png) {
+            return .image(image)
+        }
+        if let tiff = pasteboard.data(forType: .tiff), let image = NSImage(data: tiff) {
+            return .image(image)
+        }
+        if let images = pasteboard.readObjects(forClasses: [NSImage.self]) as? [NSImage], let first = images.first {
+            return .image(first)
+        }
+        return .none
+    }
+
+    override func paste(_ sender: Any?) { paste(from: .general) }
+
+    func paste(from pasteboard: NSPasteboard) {
+        switch Self.pasteAction(for: pasteboard) {
+        case .files(let urls):
+            onPasteFiles(urls)
+        case .image(let image):
+            onPasteImage(image)
+        case .text:
+            if pasteboard === NSPasteboard.general {
+                super.pasteAsPlainText(nil)
+            } else if let text = pasteboard.string(forType: .string) {
+                insertText(text, replacementRange: selectedRange())
+            } else if let rtf = pasteboard.data(forType: .rtf),
+                      let attr = NSAttributedString(rtf: rtf, documentAttributes: nil) {
+                insertText(attr.string, replacementRange: selectedRange())
+            } else if let html = pasteboard.data(forType: .html),
+                      let raw = String(data: html, encoding: .utf8) {
+                insertText(MessageHTML.plainText(MessageHTML.parse(raw)), replacementRange: selectedRange())
+            }
+        case .none:
+            break
+        }
+    }
 
     /// ⌘Return sends, whatever Return does.
     override func keyDown(with event: NSEvent) {

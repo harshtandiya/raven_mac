@@ -181,7 +181,7 @@ private struct MessageRow: View {
             }
             text
         case .file:
-            FileCard(message: message, model: model)
+            FileCard(message: message, isSent: item.state == .sent, model: model)
             text
         case .poll: notice("Poll", "chart.bar")
         case .voice: notice("Voice message", "waveform")
@@ -378,8 +378,9 @@ private struct ReplyQuote: View {
     }
 }
 
-private struct FileCard: View {
+struct FileCard: View {
     let message: Message
+    var isSent = true
     let model: TranscriptModel
 
     var body: some View {
@@ -390,12 +391,11 @@ private struct FileCard: View {
             badge(type.lowercased())
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(name)
-                // The message does not say how large the file is.
-                Text(type.isEmpty || type.count > 8 ? "File" : "\(type.uppercased()) file")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(Self.subtitle(type: type, fileSize: message.fileSize))
+                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if let path = message.filePath, let load = model.actions?.loadData {
+            if isSent, let path = message.filePath, let load = model.actions?.loadData {
                 SaveButton(path: path, name: name, loadData: load, hitPadding: 5)
                     .labelStyle(.iconOnly).buttonStyle(PressStyle()).foregroundStyle(.secondary)
                     // The room for the click takes none from the name.
@@ -405,6 +405,19 @@ private struct FileCard: View {
         .padding(8).padding(.trailing, 4)
         .frame(maxWidth: 300)
         .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(name), \(Self.subtitle(type: type, fileSize: message.fileSize))")
+    }
+
+    static func subtitle(type: String, fileSize: Int?) -> String {
+        let label = type.isEmpty || type.count > 8 ? nil : type.uppercased()
+        let size = fileSize.flatMap { $0 > 0 ? Session.formatFileSize(Int64($0)) : nil }
+        switch (label, size) {
+        case (let label?, let size?): return "\(label) · \(size)"
+        case (let label?, nil): return "\(label) file"
+        case (nil, let size?): return size
+        case (nil, nil): return "File"
+        }
     }
 
     private func badge(_ type: String) -> some View {
@@ -554,7 +567,7 @@ struct CustomEmoji: View {
     }
 }
 
-private struct FlowLayout: Layout {
+struct FlowLayout: Layout {
     let spacing: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

@@ -147,4 +147,11 @@ Plus `Theme.avatar(for name: String) -> (fill: Color, ink: Color)` with the pale
 | Transcript | `Theme.swift`, `AvatarView.swift`, `Sources/RavenMac/Transcript/` |
 | Shell | every other file in `Sources/RavenMac/`, `scripts/`, `docs/ARCHITECTURE.md` |
 
-Out of scope now: polls, link previews, voice, attachments, edit, delete, pin, search page.
+Out of scope now: polls, link previews, voice, edit, delete, pin, search page.
+
+## Files and images
+
+- Paperclip button (`NSOpenPanel`, multiple selection), drag-and-drop onto conversation/thread (`FileDropZone`), and paste of Finder files or screenshots into the composer. Text drags and browser rich-text pastes remain text.
+- Staged files wait as cards above the text with a downsampled oriented thumbnail or type badge, size, upload progress ring, error/limit text, Try Again (for retryable failures) and Remove. Height is capped (`144 pt`) and scrollable for many files.
+- Uploads start immediately on staging; Send waits for running uploads. Removing while uploading cancels; removing after upload sends `DELETE /api/resource/File/<name>` (server answers 202).
+- Transcript file cards show extension and size (`PDF · 1.2 MB`). Local outbox image rows reserve the thumbnail's oriented size and seed `ImageStore` so rows do not jump when confirmed.

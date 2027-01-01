@@ -1,3 +1,4 @@
+import AppKit
 import RavenKit
 import SwiftUI
 
@@ -29,6 +30,13 @@ struct ComposerView: View {
                 replyBanner(message)
                 Divider()
             }
+            if let files = session.drafts[channelID]?.files, !files.isEmpty {
+                StagedFilesStrip(
+                    files: files,
+                    onRetry: { session.retryUpload($0, in: channelID) },
+                    onRemove: { session.removeStagedFile($0, in: channelID) }
+                )
+            }
             ChatTextView(
                 text: text, placeholder: placeholder,
                 focus: session.composerFocus.id == channelID ? session.composerFocus.count : nil,
@@ -39,11 +47,18 @@ struct ComposerView: View {
                     Task { focusedID = channelID }
                 },
                 onBlur: { Task { if focusedID == channelID { focusedID = nil } } },
+                onPasteFiles: { session.stageFiles($0, in: channelID) },
+                onPasteImage: { session.stageImage($0, in: channelID) },
                 isActive: { session.activeComposerID == channelID }, onCommand: handle
             )
             .id(channelID)
             .frame(minHeight: 22, alignment: .top)
             HStack(spacing: 12) {
+                Button("Attach files", systemImage: "paperclip", action: pickFiles)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Attach files")
+                    .accessibilityLabel("Attach files")
                 Button("Emoji & Symbols", systemImage: "face.smiling", action: pickEmoji)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -61,6 +76,22 @@ struct ComposerView: View {
                 .disabled(!session.canSend(in: channelID))
                 .help(returnAddsLine ? "Send (⌘Return)" : "Send (Return)")
             }
+        }
+    }
+
+    /// Opens the system file picker (multiple files allowed).
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.resolvesAliases = true
+        Task {
+            let window = NSApp.keyWindow
+            let answer = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+            guard answer == .OK, !panel.urls.isEmpty else { return }
+            session.stageFiles(panel.urls, in: channelID)
+            session.focusComposer(channelID)
         }
     }
 
