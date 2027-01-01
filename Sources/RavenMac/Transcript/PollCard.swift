@@ -37,6 +37,10 @@ struct PollCard: View {
         .frame(maxWidth: 384, alignment: .leading)
         .background(Theme.card, in: shape)
         .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
+        .onChange(of: message.id) {
+            selectionPollID = state?.poll?.id
+            selectedIDs = []
+        }
         .onChange(of: state?.poll?.id) {
             let newID = state?.poll?.id
             if selectionPollID != newID {
@@ -44,8 +48,13 @@ struct PollCard: View {
                 selectedIDs = []
             }
         }
-        .onChange(of: state?.poll?.hasVoted) {
-            if state?.poll?.hasVoted == true { selectedIDs = [] }
+        // Only clear ticks once the vote is confirmed, so a refused multi-choice vote keeps the user's picks.
+        .onChange(of: isBusy) {
+            if !isBusy, state?.poll?.hasVoted == true { selectedIDs = [] }
+            if !isBusy, state?.poll?.isMultiChoice == false, state?.poll?.hasVoted == false { selectedIDs = [] }
+        }
+        .onChange(of: notice) {
+            if notice != nil, state?.poll?.isMultiChoice == false, state?.poll?.hasVoted == false { selectedIDs = [] }
         }
     }
 
@@ -122,7 +131,8 @@ struct PollCard: View {
         let binding = Binding<String?>(
             get: { selectedIDs.first },
             set: { newID in
-                guard !isBusy, let newID else { return }
+                guard !isBusy, selectedIDs.isEmpty, let newID else { return }
+                selectedIDs = [newID]
                 onVote([newID])
             }
         )
@@ -131,8 +141,7 @@ struct PollCard: View {
                 Text(option.text)
                     .font(.system(size: 13))
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 3)
-                    .frame(minHeight: 26, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
                     .tag(Optional(option.id))
             }
         }
@@ -167,7 +176,7 @@ struct PollCard: View {
                 }
                 .toggleStyle(.checkbox)
                 .disabled(isBusy || (!isSelected && atLimit))
-                .frame(minHeight: 28, alignment: .leading)
+                .frame(minHeight: 30, alignment: .leading)
             }
         }
     }

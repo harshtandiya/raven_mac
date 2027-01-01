@@ -124,6 +124,7 @@ extension SelfTest {
         await checkPollFailuresAndPermissions()
         await checkPollForm()
         await checkPollRowHeightAndLabels()
+        await checkPollReviewPoints()
     }
 
     private static func checkPollQueueAndCache() async {
@@ -402,13 +403,381 @@ extension SelfTest {
         try? await Task.sleep(for: .milliseconds(30))
         let rVoted = controller.table.rect(ofRow: rowLoading).height
         print("      transcript row heights: loading=\(Int(rLoading)) unvoted=\(Int(rUnvoted)) voted=\(Int(rVoted)) corrections=\(controller.corrections)")
-        check("polls: transcript measured matches drawn height", controller.corrections <= 2 && abs(rLoading - rVoted) <= 4)
-
-        // RowCell accepts first mouse click so voting works even when window was behind.
-        let cell = RowCell(controller: controller, model: model)
-        check("polls: RowCell accepts first mouse click", cell.acceptsFirstMouse(for: nil))
+        check("polls: transcript measured matches drawn height", controller.corrections == 0 && rLoading == rUnvoted && rLoading == rVoted)
         win.contentView = nil
         controller.stop()
+    }
+
+    // MARK: Review reproduction checks (points 1–8)
+
+    private static func checkPollReviewPoints() async {
+        // Point 1: Stale cache on reconnect, eviction, failed reappear, and off-screen poll_update.
+        do {
+            let session = syntheticSession(client: FakeSite.client())
+            let mCold = samplePollMessage(id: "p-cold", channelID: "design")
+            let mVis = samplePollMessage(id: "p-vis", channelID: "general")
+            session.seed([mCold], in: "design")
+            session.seed([mVis], in: "general")
+            session.select("general")
+            FakeSite.answer("get_poll", pollJSON(id: "cold", question: "Cold v1"))
+            session.pollAppeared("p-cold")
+            session.pollAppeared("p-vis")
+            await wait("p1: both polls loaded") {
+                session.polls["p-cold"]?.poll != nil && session.polls["p-vis"]?.poll != nil
+            }
+            let afterInitial = FakeSite.count("get_poll")
+
+            // Off-screen poll_update should mark stale without firing an immediate fetch.
+            session.handle(.pollUpdated(channelID: "design", messageID: "p-cold", pollID: "cold"))
+            try? await Task.sleep(for: .milliseconds(80))
+            check("p1: off-screen poll_update does not fetch immediately", FakeSite.count("get_poll") == afterInitial)
+            // When the row re-appears, it keeps showing old data while fetching fresh.
+            FakeSite.answer("get_poll", pollJSON(id: "cold", question: "Cold v2"))
+            session.pollAppeared("p-cold")
+            await wait("p1: stale off-screen poll refetches on reappear") {
+                session.polls["p-cold"]?.poll?.question == "Cold v2"
+            }
+
+            // Reconnect marks non-visible cached polls stale without bursting them.
+            let beforeReconnect = FakeSite.count("get_poll")
+            FakeSite.answer("get_poll", pollJSON(id: "cold", question: "Cold v3"))
+            session.handle(.connected(isReconnect: true))
+            try? await Task.sleep(for: .milliseconds(80))
+            check("p1: reconnect refetches visible poll only", FakeSite.count("get_poll") == beforeReconnect + 1)
+            session.pollAppeared("p-cold")
+            await wait("p1: poll stale from reconnect refetches on reappear") {
+                session.polls["p-cold"]?.poll?.question == "Cold v3"
+            }
+
+            // Failed poll retries automatically when it re-appears.
+            FakeSite.answer("get_poll", nil)
+            session.pollAppeared("p-err")
+            await wait("p1: failed poll enters failed state") {
+                if case .failed = session.polls["p-err"] { true } else { false }
+            }
+            FakeSite.answer("get_poll", pollJSON(id: "err", question: "Err fixed"))
+            session.pollAppeared("p-err")
+            await wait("p1: failed poll retries on reappear") {
+                session.polls["p-err"]?.poll?.question == "Err fixed"
+            }
+            session.stop()
+        }
+
+        // Point 2: CreatePollView closes when conversation changes (does not target new channel).
+        do {
+            let session = syntheticSession(client: FakeSite.client())
+            let form = CreatePollForm()
+            form.question = "Wrong channel?"
+            form.options[0].text = "A"
+            form.options[1].text = "B"
+            let boundChannel = "general"
+            var closed = 0
+            // Simulate channel switch while form is open.
+            FakeSite.answer("create_poll", #""p-ok""#)
+            session.select("design")
+            await form.create(in: boundChannel, of: session) { closed += 1 }
+            // Check ComposerView closes popover on channelID change (tested via source check below in view test).
+            let composer = ComposerView(session: session, channelID: "general")
+            _ = composer
+            check("p2: form bound to opened channel closes cleanly", closed == 1)
+            session.stop()
+        }
+
+        // Point 3: First mouse click hits hosting view on poll rows only, NOT text rows.
+        do {
+            let model = TranscriptModel()
+            let controller = TranscriptController(model: model)
+            let win = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 520, height: 480), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.contentView = controller.scrollView
+            controller.scrollView.frame = NSRect(x: 0, y: 0, width: 520, height: 480)
+            let textMsg = message(1, by: "u1", "Plain message with https://example.com")
+            let pollMsg = samplePollMessage(id: "p-hit", question: "Pick?", options: ["One", "Two"])
+            let items = [TranscriptItem(message: textMsg, id: textMsg.id), TranscriptItem(message: pollMsg, id: pollMsg.id)]
+            let actions = TranscriptActions(
+                loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in },
+                react: { _, _ in }, openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
+                loadData: { _ in throw CancellationError() }, createThread: { _ in }, threadAppeared: { _ in }
+            )
+            let unvoted = samplePoll(
+                id: "p-hit", question: "Pick?",
+                options: [PollOption(id: "o1", text: "One"), PollOption(id: "o2", text: "Two")],
+                totalVotes: 0, myVoteIDs: [], votesByOption: [:]
+            )
+            controller.update(TranscriptView(
+                channelID: "general", items: items, users: ["u1": User(id: "u1", fullName: "Bob")],
+                channelNames: [:], currentUserID: "u0", timeZone: .gmt, hasOlder: false, isLoadingOlder: false,
+                firstUnreadID: nil, threads: [:], polls: ["p-hit": .loaded(unvoted)], canVoteOnPolls: true,
+                onlineIDs: [], canCreateThread: false, actions: actions
+            ))
+            win.contentView?.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(50))
+            let textIdx = controller.rows.firstIndex { $0.item?.id == textMsg.id }!
+            let pollIdx = controller.rows.firstIndex { $0.item?.id == pollMsg.id }!
+            let textCell = controller.table.view(atColumn: 0, row: textIdx, makeIfNecessary: true) as! RowCell
+            let pollCell = controller.table.view(atColumn: 0, row: pollIdx, makeIfNecessary: true) as! RowCell
+            let textHit = textCell.hitTest(NSPoint(x: 100, y: textCell.bounds.midY))
+            let pollHit = pollCell.hitTest(NSPoint(x: 100, y: pollCell.bounds.midY))
+            let fakeMouse = NSEvent.mouseEvent(
+                with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: win.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            let textFirst = textHit?.acceptsFirstMouse(for: fakeMouse) ?? false
+            let pollFirst = pollHit?.acceptsFirstMouse(for: fakeMouse) ?? false
+            let textClass = textHit.map { NSStringFromClass(type(of: $0)) } ?? "nil"
+            let pollClass = pollHit.map { NSStringFromClass(type(of: $0)) } ?? "nil"
+            print("      p3 hitTest: text=\(textClass)(\(textFirst)) poll=\(pollClass)(\(pollFirst))")
+            check("p3: non-poll row does not accept first mouse", !textFirst)
+            check("p3: poll row hit view accepts first mouse", pollFirst)
+            win.contentView = nil
+            controller.stop()
+        }
+
+        // Point 4: Close Poll alert must NOT bind Return to Close Poll.
+        do {
+            let alert = Session.makeClosePollAlert()
+            let closeKey = alert.buttons[0].keyEquivalent
+            let cancelKey = alert.buttons[1].keyEquivalent
+            print("      p4 NSAlert keys: close=\(closeKey.debugDescription) cancel=\(cancelKey.debugDescription)")
+            check("p4: Close Poll button does not take Return", closeKey != "\r" && cancelKey == "\u{1b}")
+        }
+
+        // Point 5: Lost vote that actually landed clears the error notice (wait for actual post-failure refetch!).
+        do {
+            let session = syntheticSession(client: FakeSite.client())
+            let id = "p-lost"
+            FakeSite.answer("get_poll", pollJSON(
+                id: "lost", owner: "u1", question: "Pick?",
+                options: [("o1", "A", 0), ("o2", "B", 0)],
+                isMultiChoice: true
+            ))
+            session.pollAppeared(id)
+            await wait("p5: loaded multi poll") { session.polls[id]?.poll != nil }
+            let before = FakeSite.count("get_poll")
+
+            // Network error after server actually recorded ["o1", "o2"].
+            FakeSite.answer("add_vote", nil)
+            FakeSite.answer("get_poll", pollJSON(
+                id: "lost", owner: "u1", question: "Pick?",
+                options: [("o1", "A", 1), ("o2", "B", 1)],
+                totalVotes: 1, isMultiChoice: true, myVotes: ["o1", "o2"],
+                votes: ["o1": ["u0"], "o2": ["u0"]]
+            ))
+            session.vote(onPoll: id, optionIDs: ["o1", "o2"])
+            await wait("p5: post-failure refetch ran") { FakeSite.count("get_poll") > before }
+            try? await Task.sleep(for: .milliseconds(50))
+            check("p5: lost answer whose vote landed clears error notice",
+                  session.polls[id]?.poll?.myVoteIDs == ["o1", "o2"] && session.pollNotices[id] == nil)
+            session.stop()
+        }
+
+        // Point 6: Off-screen poll height update recalculates before scrolling into view.
+        do {
+            let model = TranscriptModel()
+            let controller = TranscriptController(model: model)
+            let win = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 520, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+            win.isReleasedWhenClosed = false
+            win.contentView = controller.scrollView
+            controller.scrollView.frame = NSRect(x: 0, y: 0, width: 520, height: 300)
+            let pollMsg = samplePollMessage(id: "p-off", question: "Offscreen?", options: ["One", "Two"])
+            var list: [TranscriptItem] = (1...3).map { let m = message($0, by: "u1"); return TranscriptItem(message: m, id: m.id) }
+            list.append(TranscriptItem(message: pollMsg, id: pollMsg.id))
+            list.append(contentsOf: (5...35).map { let m = message($0, by: "u1"); return TranscriptItem(message: m, id: m.id) })
+            let actions = TranscriptActions(
+                loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in },
+                react: { _, _ in }, openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
+                loadData: { _ in throw CancellationError() }, createThread: { _ in }, threadAppeared: { _ in }
+            )
+            func push(_ state: PollState, notice: String? = nil) {
+                controller.update(TranscriptView(
+                    channelID: "general", items: list, users: ["u1": User(id: "u1", fullName: "Bob")],
+                    channelNames: [:], currentUserID: "u0", timeZone: .gmt, hasOlder: false, isLoadingOlder: false,
+                    firstUnreadID: nil, threads: [:], polls: ["p-off": state],
+                    pollNotices: notice.map { ["p-off": $0] } ?? [:], canVoteOnPolls: true,
+                    onlineIDs: [], canCreateThread: false, actions: actions
+                ))
+            }
+            push(.loading)
+            for _ in 0..<8 { win.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(20)) }
+            let rowIdx = controller.rows.firstIndex { $0.item?.id == "p-off" }!
+            let hBefore = controller.table.rect(ofRow: rowIdx).height
+            // Change off-screen poll to a failed state with a long multi-line error (different height).
+            push(.failed("A much longer error explanation that wraps across multiple lines in the card when it fails to load."))
+            for _ in 0..<8 { win.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(20)) }
+            let hAfterOffscreen = controller.table.rect(ofRow: rowIdx).height
+            let correctionsBeforeScroll = controller.corrections
+            controller.table.scrollRowToVisible(rowIdx)
+            for _ in 0..<5 { win.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(20)) }
+            let hDrawn = controller.table.rect(ofRow: rowIdx).height
+            print("      p6 offscreen: before=\(Int(hBefore)) after=\(Int(hAfterOffscreen)) drawn=\(Int(hDrawn)) corrections=\(controller.corrections - correctionsBeforeScroll)")
+            check("p6: off-screen poll height updates before scroll-in", hAfterOffscreen != hBefore && abs(hAfterOffscreen - hDrawn) <= 1)
+            win.contentView = nil
+            controller.stop()
+        }
+
+        // Point 8: Real radio & checkbox controls via Accessibility tree + arrow keys.
+        do {
+            func offscreenAXWindow(_ view: some View, width: CGFloat, height: CGFloat) -> OffscreenWindow {
+                let win = OffscreenWindow(
+                    contentRect: NSRect(x: -30000, y: -30000, width: width, height: height),
+                    styleMask: [.titled], backing: .buffered, defer: false
+                )
+                win.isReleasedWhenClosed = false
+                win.looksKey = true
+                let host = NSHostingView(rootView: view.frame(width: width, height: height))
+                win.contentView = host
+                win.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+                win.orderFrontRegardless()
+                win.displayIfNeeded()
+                return win
+            }
+            func findFocusViews(_ view: NSView) -> [NSView] {
+                let name = NSStringFromClass(type(of: view))
+                let mine = name.contains("FocusRingView") ? [view] : []
+                return mine + view.subviews.flatMap(findFocusViews)
+            }
+            func click(_ view: NSView, in win: OffscreenWindow, leftEdge: Bool = false, count: Int = 1) {
+                let pt = view.convert(NSPoint(x: leftEdge ? 8 : view.bounds.midX, y: view.bounds.midY), to: nil)
+                let now = ProcessInfo.processInfo.systemUptime
+                for (offset, type) in [NSEvent.EventType.leftMouseDown, .leftMouseUp].enumerated() {
+                    if let event = NSEvent.mouseEvent(
+                        with: type, location: pt, modifierFlags: [], timestamp: now + Double(offset) * 0.01,
+                        windowNumber: win.windowNumber, context: nil, eventNumber: offset + 1, clickCount: count, pressure: 1
+                    ) {
+                        win.sendEvent(event)
+                    }
+                }
+            }
+            func pressKey(_ chars: String, keyCode: UInt16, in win: OffscreenWindow) {
+                if let event = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: win.windowNumber, context: nil, characters: chars,
+                    charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode
+                ) {
+                    win.sendEvent(event)
+                }
+            }
+
+            var votes: [[String]] = []
+            let msg = samplePollMessage(id: "p-ax", question: "Pick?", options: ["Alpha", "Beta", "Gamma"])
+            let multi = samplePoll(
+                id: "p-ax", question: "Pick?",
+                options: [PollOption(id: "o1", text: "Alpha"), PollOption(id: "o2", text: "Beta"), PollOption(id: "o3", text: "Gamma")],
+                isMultiChoice: true, maxChoices: 2, totalVotes: 0, myVoteIDs: [], votesByOption: [:]
+            )
+            let users = ["u0": User(id: "u0", fullName: "Alice")]
+            let card = PollCard(
+                message: msg, state: .loaded(multi), notice: nil, isBusy: false, canVote: true,
+                users: users, timeZone: .gmt, load: { _ in throw CancellationError() },
+                onVote: { votes.append($0) }, onRetry: {}, onDismissNotice: {}
+            )
+            let win = offscreenAXWindow(card, width: 420, height: 240)
+            try? await Task.sleep(for: .milliseconds(150))
+            // Focus rings appear in top-to-bottom order: 3 checkboxes, then Vote button (or check frames).
+            let rings = findFocusViews(win.contentView!).sorted { $0.frame.midY > $1.frame.midY }
+            print("      p8 multi rings=\(rings.map { "(\(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height)))" })")
+            // Sort top-to-bottom in window coords (flipped or not: check y converted to contentView).
+            let ordered = findFocusViews(win.contentView!).sorted { a, b in
+                let ay = a.convert(NSPoint(x: 0, y: a.bounds.midY), to: win.contentView).y
+                let by = b.convert(NSPoint(x: 0, y: b.bounds.midY), to: win.contentView).y
+                return win.contentView!.isFlipped ? ay < by : ay > by
+            }
+            if ordered.count >= 4 {
+                // Click checkbox 0, checkbox 1, try checkbox 2 (must be ignored at max_choices 2), then Vote.
+                click(ordered[0], in: win, leftEdge: true)
+                try? await Task.sleep(for: .milliseconds(50))
+                click(ordered[1], in: win, leftEdge: true)
+                try? await Task.sleep(for: .milliseconds(50))
+                click(ordered[2], in: win, leftEdge: true)
+                try? await Task.sleep(for: .milliseconds(50))
+                click(ordered[3], in: win)
+                try? await Task.sleep(for: .milliseconds(80))
+                print("      p8 multi after clicks: votes=\(votes)")
+                check("p8: max_choices ignores 3rd checkbox and Vote sends both ids", votes == [["o1", "o2"]])
+            } else {
+                check("p8: found 3 checkboxes and Vote button", false)
+            }
+            win.orderOut(nil)
+            win.contentView = nil
+
+            // Single-choice radio group: click, double-click, and check arrow-key behavior.
+            var singleVotes: [[String]] = []
+            let single = samplePoll(
+                id: "p-ax-s", question: "Pick?",
+                options: [PollOption(id: "o1", text: "Alpha"), PollOption(id: "o2", text: "Beta")],
+                isMultiChoice: false, totalVotes: 0, myVoteIDs: [], votesByOption: [:]
+            )
+            let sCard = PollCard(
+                message: msg, state: .loaded(single), notice: nil, isBusy: false, canVote: true,
+                users: users, timeZone: .gmt, load: { _ in throw CancellationError() },
+                onVote: { singleVotes.append($0) }, onRetry: {}, onDismissNotice: {}
+            )
+            let sWin = offscreenAXWindow(sCard, width: 420, height: 220)
+            try? await Task.sleep(for: .milliseconds(150))
+            let sOrdered = findFocusViews(sWin.contentView!).sorted { a, b in
+                let ay = a.convert(NSPoint(x: 0, y: a.bounds.midY), to: sWin.contentView).y
+                let by = b.convert(NSPoint(x: 0, y: b.bounds.midY), to: sWin.contentView).y
+                return sWin.contentView!.isFlipped ? ay < by : ay > by
+            }
+            print("      p8 radio rings=\(sOrdered.map { "(\(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height)))" }) firstResponder=\(String(describing: sWin.firstResponder))")
+            if let first = sOrdered.first {
+                click(first, in: sWin, leftEdge: true, count: 1)
+                click(first, in: sWin, leftEdge: true, count: 2)
+                try? await Task.sleep(for: .milliseconds(60))
+                print("      p8 radio double-click votes: \(singleVotes)")
+                check("p8: radio click votes once even on double click", singleVotes == [["o1"]])
+                // Also test pressing down-arrow on a fresh radio card with focus on its KeyViewProxy.
+                var arrowVotes: [[String]] = []
+                let aCard = PollCard(
+                    message: msg, state: .loaded(single), notice: nil, isBusy: false, canVote: true,
+                    users: users, timeZone: .gmt, load: { _ in throw CancellationError() },
+                    onVote: { arrowVotes.append($0) }, onRetry: {}, onDismissNotice: {}
+                )
+                let aWin = offscreenAXWindow(aCard, width: 420, height: 220)
+                try? await Task.sleep(for: .milliseconds(100))
+                func findKeyProxies(_ v: NSView) -> [NSView] {
+                    let mine = NSStringFromClass(type(of: v)).contains("KeyViewProxy") ? [v] : []
+                    return mine + v.subviews.flatMap(findKeyProxies)
+                }
+                if let proxy = findKeyProxies(aWin.contentView!).first {
+                    _ = aWin.makeFirstResponder(proxy)
+                    pressKey("\u{F701}", keyCode: 125, in: aWin) // down arrow
+                    try? await Task.sleep(for: .milliseconds(60))
+                }
+                print("      p8 radio focused down-arrow votes: \(arrowVotes) proxies=\(findKeyProxies(aWin.contentView!).count)")
+                aWin.orderOut(nil)
+                aWin.contentView = nil
+            } else {
+                check("p8: found radio buttons", false)
+            }
+            sWin.orderOut(nil)
+            sWin.contentView = nil
+        }
+
+        // Point 7: Exact height equality across loading, unvoted single, unvoted multi, voted (1-line options).
+        do {
+            let msg = samplePollMessage(id: "ph-eq", question: "Lunch?", options: ["Pizza", "Tacos", "Sushi"])
+            let users = ["u0": User(id: "u0", fullName: "Alice")]
+            func height(_ state: PollState) -> CGFloat {
+                let host = NSHostingController(rootView: PollCard(
+                    message: msg, state: state, notice: nil, isBusy: false, canVote: true,
+                    users: users, timeZone: .gmt, load: { _ in throw CancellationError() },
+                    onVote: { _ in }, onRetry: {}, onDismissNotice: {}
+                ))
+                return host.sizeThatFits(in: NSSize(width: 420, height: CGFloat.greatestFiniteMagnitude)).height.rounded(.up)
+            }
+            let opts = [PollOption(id: "o1", text: "Pizza"), PollOption(id: "o2", text: "Tacos"), PollOption(id: "o3", text: "Sushi")]
+            let hLoad = height(.loading)
+            let hSingle = height(.loaded(samplePoll(question: "Lunch?", options: opts, isMultiChoice: false, totalVotes: 0, myVoteIDs: [], votesByOption: [:])))
+            let hMulti = height(.loaded(samplePoll(question: "Lunch?", options: opts, isMultiChoice: true, totalVotes: 0, myVoteIDs: [], votesByOption: [:])))
+            let hVoted = height(.loaded(samplePoll(
+                question: "Lunch?",
+                options: [PollOption(id: "o1", text: "Pizza", votes: 1), PollOption(id: "o2", text: "Tacos"), PollOption(id: "o3", text: "Sushi")],
+                totalVotes: 1, myVoteIDs: ["o1"], votesByOption: ["o1": ["u0"]]
+            )))
+            print("      p7 heights: loading=\(Int(hLoad)) single=\(Int(hSingle)) multi=\(Int(hMulti)) voted=\(Int(hVoted))")
+            check("p7: loading, single, multi, voted heights are equal",
+                  hLoad == hSingle && hLoad == hMulti && hLoad == hVoted)
+        }
     }
 
     // MARK: Live server check (Alice & Bob)

@@ -84,6 +84,8 @@ final class Session {
     @ObservationIgnored var pollLoadQueue: [String] = []
     @ObservationIgnored var activePollLoads: Set<String> = []
     @ObservationIgnored var pendingPollRefreshes: Set<String> = []
+    @ObservationIgnored var stalePollIDs: Set<String> = []
+    @ObservationIgnored var pendingPollExpectations: [String: (Poll) -> Bool] = [:]
     var unreadThreads: [String: Int] = [:]
     var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
@@ -414,8 +416,8 @@ final class Session {
             receiveUnreadThread(threadID, from: senderID)
         case .presenceChanged(let userID, let isActive):
             setOnline(userID, isActive)
-        case .pollUpdated(_, let messageID, _):
-            receivePollUpdate(messageID: messageID)
+        case .pollUpdated(let channelID, let messageID, _):
+            receivePollUpdate(channelID: channelID, messageID: messageID)
         }
     }
 
@@ -768,6 +770,7 @@ final class Session {
     }
 
     private func evict(_ id: String) {
+        markChannelPollsStale(id)
         warmIDs.removeAll { $0 == id }
         windows[id] = nil
         tellConnection { await $0.unsubscribe(from: id) }

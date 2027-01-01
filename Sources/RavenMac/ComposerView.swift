@@ -6,7 +6,8 @@ struct ComposerView: View {
     let channelID: String
     /// The input with the keyboard. By channel, since this view outlives a switch.
     @ViewState private var focusedID: String?
-    @ViewState private var isPollShown = false
+    /// Non-nil while the Create Poll popover is open, pinned to the conversation that opened it.
+    @ViewState private var pollChannelID: String?
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
 
     var body: some View {
@@ -22,6 +23,7 @@ struct ComposerView: View {
         .padding(.horizontal, 10)
         .padding(.top, 6)
         .padding(.bottom, 10)
+        .onChange(of: channelID) { pollChannelID = nil }
     }
 
     private var input: some View {
@@ -49,12 +51,14 @@ struct ComposerView: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .help("Emoji & Symbols")
-                Button("Create Poll", systemImage: "chart.bar.xaxis") { isPollShown = true }
+                Button("Create Poll", systemImage: "chart.bar.xaxis") { pollChannelID = channelID }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .help("Create Poll")
-                    .popover(isPresented: $isPollShown) {
-                        CreatePollView(session: session, channelID: channelID) { isPollShown = false }
+                    .popover(isPresented: Binding(get: { pollChannelID != nil }, set: { if !$0 { pollChannelID = nil } })) {
+                        if let target = pollChannelID {
+                            CreatePollView(session: session, channelID: target) { pollChannelID = nil }
+                        }
                     }
                 Spacer(minLength: 0)
                 Button {

@@ -260,6 +260,13 @@ struct UIScene {
                 failure: "You do not have permission to access this channel"
             )
         },
+        view("poll-form-12", "Create Poll form with 12 options", width: 340, height: 500) {
+            SelfTest.createPollSceneView(
+                question: "Pick a sprint retro topic",
+                options: (1...12).map { "Option \($0)" },
+                isMultiChoice: true
+            )
+        },
     ]
 
     /// The whole window, over a session with something in every list.

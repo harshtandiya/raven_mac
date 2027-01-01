@@ -18,18 +18,18 @@ extension Session {
 
     // MARK: Loading & caching
 
-    /// Called when a poll row enters the screen. Loads once, with a small concurrency cap.
+    /// Called when a poll row enters the screen. Loads once, and refetches if stale or previously failed.
     func pollAppeared(_ messageID: String) {
-        if case .loaded = polls[messageID] { return }
-        if case .failed = polls[messageID] { return }
+        if case .loaded = polls[messageID], !stalePollIDs.contains(messageID) { return }
         if activePollLoads.contains(messageID) || pollLoadQueue.contains(messageID) { return }
-        polls[messageID] = .loading
+        if polls[messageID] == nil || polls[messageID]?.poll == nil { polls[messageID] = .loading }
         pollLoadQueue.append(messageID)
         pumpPollLoads()
     }
 
-    /// Re-fetches a poll (on `poll_update`, reconnect, retry, or after a vote/retract/close settles).
+    /// Re-fetches a poll (on visible `poll_update`, reconnect, retry, or after a vote/retract/close settles).
     func refreshPoll(_ messageID: String, force: Bool = false) {
+        stalePollIDs.insert(messageID)
         if !force, busyPollIDs.contains(messageID) {
             pendingPollRefreshes.insert(messageID)
             return
@@ -50,25 +50,46 @@ extension Session {
         refreshPoll(messageID, force: true)
     }
 
-    /// Re-fetches polls currently on screen after a socket reconnect.
+    private func isPollVisible(_ messageID: String, in channelID: String? = nil) -> Bool {
+        if let channelID, visibleIDs.contains(channelID) { return true }
+        for visible in visibleIDs {
+            if windows[visible]?.items.contains(where: { $0.message.id == messageID }) == true { return true }
+        }
+        return thread?.id == messageID
+    }
+
+    /// Marks every cached poll stale on reconnect and refetches only the ones currently visible.
     func refreshVisiblePolls() {
-        var ids: Set<String> = []
+        stalePollIDs.formUnion(polls.keys)
+        var visible: Set<String> = []
         for channelID in visibleIDs {
             for item in windows[channelID]?.items ?? [] where item.message.kind == .poll {
-                ids.insert(item.message.id)
+                visible.insert(item.message.id)
             }
         }
         if let thread, let root = rootMessage(of: thread), root.kind == .poll {
-            ids.insert(root.id)
+            visible.insert(root.id)
         }
-        for id in ids { refreshPoll(id) }
+        for id in visible { refreshPoll(id) }
     }
 
-    func receivePollUpdate(messageID: String) {
+    /// Marks cached polls belonging to an evicted channel stale so reopening refetches them.
+    func markChannelPollsStale(_ channelID: String) {
+        guard let window = windows[channelID] else { return }
+        for item in window.items where item.message.kind == .poll {
+            if polls[item.message.id] != nil { stalePollIDs.insert(item.message.id) }
+        }
+    }
+
+    func receivePollUpdate(channelID: String, messageID: String) {
         guard polls[messageID] != nil || activePollLoads.contains(messageID) || pollLoadQueue.contains(messageID) else {
             return
         }
-        refreshPoll(messageID)
+        if isPollVisible(messageID, in: channelID) {
+            refreshPoll(messageID)
+        } else {
+            stalePollIDs.insert(messageID)
+        }
     }
 
     private func nextPollRevision(for messageID: String) -> Int {
@@ -107,9 +128,15 @@ extension Session {
         do {
             let poll = try await client.poll(messageID: messageID)
             guard !isStopped, pollRevisions[messageID] == revision else { return }
+            stalePollIDs.remove(messageID)
             polls[messageID] = .loaded(poll)
+            // If a lost mutation actually landed on the server, drop its stale error notice.
+            if let matches = pendingPollExpectations.removeValue(forKey: messageID), matches(poll) {
+                pollNotices[messageID] = nil
+            }
         } catch {
             guard !isStopped, pollRevisions[messageID] == revision else { return }
+            pendingPollExpectations.removeValue(forKey: messageID)
             // Keep showing a loaded poll if a background refresh fails.
             if case .loaded = polls[messageID] { return }
             polls[messageID] = .failed(error.userText)
@@ -120,6 +147,8 @@ extension Session {
         pollLoadQueue = []
         activePollLoads = []
         pendingPollRefreshes = []
+        stalePollIDs = []
+        pendingPollExpectations = [:]
         polls = [:]
         pollNotices = [:]
         busyPollIDs = []
@@ -148,53 +177,26 @@ extension Session {
 
     // MARK: Mutations (optimistic with rollback & truth refresh)
 
-    func vote(onPoll messageID: String, optionIDs: [String]) {
+    private func mutatePoll(
+        _ messageID: String,
+        allow: (Poll) -> Bool,
+        optimistic: (Poll) -> Poll,
+        expected: @escaping (Poll) -> Bool,
+        request: @escaping (Poll) async throws -> Void
+    ) {
         guard case .loaded(let previous) = polls[messageID],
-              !previous.isClosed, !previous.hasVoted
-        else { return }
-        let validIDs = Set(previous.options.map(\.id))
-        var seen: Set<String> = []
-        var chosen = optionIDs.filter { validIDs.contains($0) && seen.insert($0).inserted }
-        if !previous.isMultiChoice { chosen = Array(chosen.prefix(1)) }
-        guard !chosen.isEmpty else { return }
-        if let limit = previous.maxChoices, chosen.count > limit { return }
-        guard busyPollIDs.insert(messageID).inserted else { return }
-
-        pollNotices[messageID] = nil
-        let revision = nextPollRevision(for: messageID)
-        polls[messageID] = .loaded(Self.applyingVote(chosen, by: me.id, to: previous))
-
-        Task {
-            do {
-                try await client.vote(messageID: messageID, optionIDs: chosen, isMultiChoice: previous.isMultiChoice)
-                busyPollIDs.remove(messageID)
-                guard !isStopped else { return }
-                pendingPollRefreshes.remove(messageID)
-                refreshPoll(messageID, force: true)
-            } catch {
-                busyPollIDs.remove(messageID)
-                guard !isStopped else { return }
-                if pollRevisions[messageID] == revision { polls[messageID] = .loaded(previous) }
-                pollNotices[messageID] = error.userText
-                pendingPollRefreshes.remove(messageID)
-                refreshPoll(messageID, force: true)
-            }
-        }
-    }
-
-    func retractVote(onPoll messageID: String) {
-        guard case .loaded(let previous) = polls[messageID],
-              previous.hasVoted, !previous.isClosed,
+              allow(previous),
               busyPollIDs.insert(messageID).inserted
         else { return }
 
         pollNotices[messageID] = nil
+        pendingPollExpectations[messageID] = nil
         let revision = nextPollRevision(for: messageID)
-        polls[messageID] = .loaded(Self.removingVote(by: me.id, from: previous))
+        polls[messageID] = .loaded(optimistic(previous))
 
         Task {
             do {
-                try await client.retractVote(pollID: previous.id)
+                try await request(previous)
                 busyPollIDs.remove(messageID)
                 guard !isStopped else { return }
                 pendingPollRefreshes.remove(messageID)
@@ -204,53 +206,70 @@ extension Session {
                 guard !isStopped else { return }
                 if pollRevisions[messageID] == revision { polls[messageID] = .loaded(previous) }
                 pollNotices[messageID] = error.userText
+                pendingPollExpectations[messageID] = expected
                 pendingPollRefreshes.remove(messageID)
                 refreshPoll(messageID, force: true)
             }
         }
     }
 
-    func confirmClosePoll(_ message: Message) {
-        guard canClosePoll(message) else { return }
+    func vote(onPoll messageID: String, optionIDs: [String]) {
+        guard case .loaded(let current) = polls[messageID] else { return }
+        let validIDs = Set(current.options.map(\.id))
+        var seen: Set<String> = []
+        var chosen = optionIDs.filter { validIDs.contains($0) && seen.insert($0).inserted }
+        if !current.isMultiChoice { chosen = Array(chosen.prefix(1)) }
+        guard !chosen.isEmpty else { return }
+        if let limit = current.maxChoices, chosen.count > limit { return }
+        let expectedIDs = Set(chosen)
+        mutatePoll(
+            messageID,
+            allow: { !$0.isClosed && !$0.hasVoted },
+            optimistic: { Self.applyingVote(chosen, by: me.id, to: $0) },
+            expected: { $0.myVoteIDs == expectedIDs },
+            request: { try await self.client.vote(messageID: messageID, optionIDs: chosen, isMultiChoice: $0.isMultiChoice) }
+        )
+    }
+
+    func retractVote(onPoll messageID: String) {
+        mutatePoll(
+            messageID,
+            allow: { $0.hasVoted && !$0.isClosed },
+            optimistic: { Self.removingVote(by: me.id, from: $0) },
+            expected: { !$0.hasVoted },
+            request: { try await self.client.retractVote(pollID: $0.id) }
+        )
+    }
+
+    static func makeClosePollAlert() -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Close this poll?"
         alert.informativeText = "People will no longer be able to vote or retract their vote."
-        alert.addButton(withTitle: "Close Poll").hasDestructiveAction = true
-        alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn {
+        let close = alert.addButton(withTitle: "Close Poll")
+        close.hasDestructiveAction = true
+        // Return must never close the poll by accident.
+        close.keyEquivalent = ""
+        let cancel = alert.addButton(withTitle: "Cancel")
+        cancel.keyEquivalent = "\u{1b}"
+        return alert
+    }
+
+    func confirmClosePoll(_ message: Message) {
+        guard canClosePoll(message) else { return }
+        if Self.makeClosePollAlert().runModal() == .alertFirstButtonReturn {
             closePoll(messageID: message.id)
         }
     }
 
     func closePoll(messageID: String) {
-        guard case .loaded(let previous) = polls[messageID],
-              previous.ownerID == me.id, !previous.isClosed,
-              busyPollIDs.insert(messageID).inserted
-        else { return }
-
-        pollNotices[messageID] = nil
-        let revision = nextPollRevision(for: messageID)
-        var optimistic = previous
-        optimistic.isClosed = true
-        polls[messageID] = .loaded(optimistic)
-
-        Task {
-            do {
-                try await client.closePoll(pollID: previous.id)
-                busyPollIDs.remove(messageID)
-                guard !isStopped else { return }
-                pendingPollRefreshes.remove(messageID)
-                refreshPoll(messageID, force: true)
-            } catch {
-                busyPollIDs.remove(messageID)
-                guard !isStopped else { return }
-                if pollRevisions[messageID] == revision { polls[messageID] = .loaded(previous) }
-                pollNotices[messageID] = error.userText
-                pendingPollRefreshes.remove(messageID)
-                refreshPoll(messageID, force: true)
-            }
-        }
+        mutatePoll(
+            messageID,
+            allow: { $0.ownerID == me.id && !$0.isClosed },
+            optimistic: { var next = $0; next.isClosed = true; return next },
+            expected: { $0.isClosed },
+            request: { try await self.client.closePoll(pollID: $0.id) }
+        )
     }
 
     static func applyingVote(_ optionIDs: [String], by userID: String, to poll: Poll) -> Poll {

@@ -229,7 +229,7 @@ struct MessageRow: View {
     }
 }
 
-/// Reads a single poll's state so one poll update only redraws its own card.
+/// Renders a poll card from the transcript model.
 private struct MessagePollRow: View {
     let message: Message
     let model: TranscriptModel

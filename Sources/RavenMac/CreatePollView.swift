@@ -86,26 +86,30 @@ struct CreatePollView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Options").font(.subheadline.weight(.medium))
-                ScrollView {
-                    VStack(spacing: 6) {
-                        ForEach(Array($form.options.enumerated()), id: \.element.id) { index, $entry in
-                            HStack(spacing: 6) {
-                                TextField("Option \(index + 1)", text: $entry.text, prompt: Text("Option \(index + 1)"))
-                                    .textFieldStyle(.roundedBorder)
-                                    .labelsHidden()
-                                if form.options.count > 2 {
-                                    Button("Remove option \(index + 1)", systemImage: "minus.circle") {
-                                        form.removeOption(id: entry.id)
-                                    }
-                                    .labelStyle(.iconOnly)
-                                    .buttonStyle(.borderless)
-                                    .foregroundStyle(.secondary)
-                                    .help("Remove option")
+                let optionRows = VStack(spacing: 6) {
+                    ForEach(Array($form.options.enumerated()), id: \.element.id) { index, $entry in
+                        HStack(spacing: 6) {
+                            TextField("Option \(index + 1)", text: $entry.text, prompt: Text("Option \(index + 1)"))
+                                .textFieldStyle(.roundedBorder)
+                                .labelsHidden()
+                            if form.options.count > 2 {
+                                Button("Remove option \(index + 1)", systemImage: "minus.circle") {
+                                    form.removeOption(id: entry.id)
                                 }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                                .help("Remove option")
                             }
                         }
                     }
-                    .padding(.vertical, 1)
+                }
+                .padding(.horizontal, 3)
+                .padding(.vertical, 2)
+
+                ViewThatFits(in: .vertical) {
+                    optionRows
+                    ScrollView { optionRows }
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 210)
