@@ -75,6 +75,9 @@ extension Session {
         maxFileSize = Int64(limit)
     }
 
+    /// For the paperclip and the drop zone. An edit changes the text of a message and nothing else.
+    func takesFiles(in channelID: String) -> Bool { !mustJoin(channelID) && edits[channelID] == nil }
+
     /// Stages local file URLs into a conversation's draft and starts uploading them right away.
     func stageFiles(_ urls: [URL], in channelID: String) {
         guard !mustJoin(channelID), !urls.isEmpty else { return }
@@ -113,7 +116,6 @@ extension Session {
 
     @discardableResult
     private func stageOneFile(_ url: URL, in channelID: String, displayName: String, isTemporaryFile: Bool) -> UUID? {
-        // An edit changes the text of a message and nothing else.
         guard edits[channelID] == nil else {
             show(notice: "Files can't be added while you edit a message.")
             return nil

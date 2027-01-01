@@ -71,7 +71,7 @@ struct ConversationBody: View {
     let id: String
 
     var body: some View {
-        FileDropZone(isDisabled: session.mustJoin(id) || session.edits[id] != nil, onDropFiles: { session.stageFiles($0, in: id) }) {
+        FileDropZone(isDisabled: !session.takesFiles(in: id), onDropFiles: { session.stageFiles($0, in: id) }) {
             VStack(spacing: 0) {
                 transcript.frame(maxWidth: .infinity, maxHeight: .infinity)
                 ComposerView(session: session, channelID: id)

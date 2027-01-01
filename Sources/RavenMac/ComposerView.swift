@@ -117,7 +117,7 @@ struct ComposerView: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
-                    .disabled(edit != nil)
+                    .disabled(!session.takesFiles(in: channelID))
                     .help(edit == nil ? "Attach files" : "Files can't be added while you edit a message")
                     .accessibilityLabel("Attach files")
                 Button("Mention someone", systemImage: "at", action: startMention)

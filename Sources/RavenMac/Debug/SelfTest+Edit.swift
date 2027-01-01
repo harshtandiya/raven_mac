@@ -184,6 +184,85 @@ extension SelfTest {
         await checkDeletedUnderAnEdit()
         await checkDeleteLostAndConfirmed()
         checkEditKeysAndSideEffects()
+        await checkEditAroundFiles()
+        await checkEditThreadHead()
+    }
+
+    /// A draft with text, a mention, a file and a reply comes back whole, and an edit takes no files.
+    private static func checkEditAroundFiles() async {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "raven-selftest-edit-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "notes.txt")
+        try? Data("hello".utf8).write(to: file)
+
+        let client = FilesFakeSite.client()
+        FilesFakeSite.hold("upload_file")
+        FilesFakeSite.handle("Raven Message") { _ in
+            .init(status: 200, json: #"{"data":{"name":"m1","channel_id":"general","owner":"u0","creation":"2026-12-31 10:00:01.000000","message_type":"Text","text":"<p>changed</p>","content":"changed","is_edited":1}}"#)
+        }
+        let session = editSession(client, [mine("m1", "one")])
+        session.select("general", focus: false)
+        let mention = Mention(kind: .user, id: "u1", label: "Bob", range: NSRange(location: 3, length: 4))
+        session.drafts["general"] = Session.Draft(text: "hi @Bob", replyTo: mine("m9", "parent"), mentions: [mention])
+        session.stageFiles([file], in: "general")
+        await wait("upload is running") { FilesFakeSite.calls(matching: "upload_file").count == 1 }
+
+        session.beginEdit(mine("m1", "one"))
+        check("an edit opens without the draft's files", session.drafts["general"]?.files.isEmpty == true)
+        FilesFakeSite.release("upload_file", .init(status: 200, json: #"{"message":{"name":"f1","file_url":"/private/files/notes.txt","file_name":"notes.txt","file_size":5}}"#))
+        await wait("upload ends during an edit") { session.edits["general"]?.originalDraft.files.first?.isUploaded == true }
+        await editPause(100)
+        check("a file that finished uploading during an edit is not deleted", FilesFakeSite.calls(matching: "/File/").isEmpty)
+
+        session.stageFiles([file], in: "general")
+        session.stageImageData(Data([0x89, 0x50]), name: "paste.png", in: "general")
+        let board = NSPasteboard(name: .init("raven-selftest-edit"))
+        board.clearContents()
+        board.writeObjects([file as NSURL])
+        let input = InputTextView()
+        input.onPasteFiles = { session.stageFiles($0, in: "general") }
+        input.paste(from: board)
+        check("no file can be added or pasted while editing",
+              session.drafts["general"]?.files.isEmpty == true && session.edits["general"]?.originalDraft.files.count == 1
+              && FilesFakeSite.calls(matching: "upload_file").count == 1)
+        check("the paperclip and the drop zone are off while editing", !session.takesFiles(in: "general") && session.takesFiles(in: "design"))
+        check("and it says why", session.notice?.contains("while you edit") == true)
+
+        let whole = session.edits["general"]!.originalDraft
+        check("the draft from before holds all four", whole.text == "hi @Bob" && whole.mentions == [mention] && whole.replyTo?.id == "m9" && whole.files.count == 1)
+        session.cancelEdit(in: "general")
+        check("cancel brings back text, mention, file and reply", session.drafts["general"] == whole)
+        session.beginEdit(mine("m1", "one"))
+        session.select("design", focus: false)
+        session.select("general", focus: false)
+        session.drafts["general"]?.text = "changed"
+        session.saveEdit(in: "general")
+        check("save after a channel switch brings back all four", session.drafts["general"] == whole)
+        await wait("the edit is answered") { session.editSaves.isEmpty }
+
+        session.drafts["general"]?.text = ""
+        session.drafts["general"]?.mentions = []
+        check("↑ does nothing with a file waiting in the composer", !session.editLastMessage(in: "general") && session.edits["general"] == nil)
+        session.stop()
+    }
+
+    /// The head of an open thread shows the message too.
+    private static func checkEditThreadHead() async {
+        var root = mine("m1", "one")
+        root.isThread = true
+        let client = EditFakeSite.client { _ in nil }
+        EditFakeSite.hold("PUT")
+        let session = editSession(client, [root])
+        session.select("general", focus: false)
+        session.openThread(root)
+        save(session, root, as: "new head")
+        check("the thread's head changes with the edit", session.thread?.root?.html == "<p>new head</p>")
+        await wait("head save goes out") { EditFakeSite.waitingCount("PUT") == 1 }
+        EditFakeSite.release("PUT", refusal)
+        await wait("head save is refused") { session.edits["general"]?.error != nil }
+        check("a refused edit restores the thread's head", session.thread?.root?.html == "<p>one</p>")
+        session.stop()
     }
 
     /// A session with these messages loaded in "general".
