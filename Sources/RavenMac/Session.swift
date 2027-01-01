@@ -128,9 +128,10 @@ final class Session {
     var searchKind = SearchKind.messages
     var searchAuthorID: String?
     var searchChannelID: String?
-    /// Incremented whenever ⌘F / ⇧⌘F / Edit > Find asks the search field to take focus.
+    /// Incremented whenever ⇧⌘F, See All or the header button asks the Search area's field to take focus.
     var searchFocusCount = 0
     @ObservationIgnored private(set) lazy var searchLoader = makeSearchLoader()
+    @ObservationIgnored private(set) lazy var quickSearch = QuickSearch(self)
     @ObservationIgnored private(set) lazy var threadList = makeThreadList()
     @ObservationIgnored private(set) lazy var notificationList = makeNotificationList()
     @ObservationIgnored private(set) lazy var savedList = makeSavedList()
@@ -175,7 +176,6 @@ final class Session {
     private(set) var notice: String?
     /// Where the browser can do what the notice says this app cannot.
     private(set) var noticeURL: URL?
-    var isSwitcherShown = false { didSet { if !isSwitcherShown { focusComposer(activeComposerID) } } }
     /// A change moves the keyboard focus to the composer of `id`.
     private(set) var composerFocus = (id: String?.none, count: 0)
     /// The composer that had the keyboard focus, or was asked to take it, last.
@@ -319,6 +319,7 @@ final class Session {
         timers.values.forEach { $0.cancel() }
         timers = [:]
         searchLoader.cancel()
+        quickSearch.loader.cancel()
         loadTasks.values.forEach { $0.cancel() }
         olderTasks.values.forEach { $0.cancel() }
         newerTasks.values.forEach { $0.cancel() }

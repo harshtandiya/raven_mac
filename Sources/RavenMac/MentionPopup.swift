@@ -191,12 +191,12 @@ struct MentionPopupView: View {
 }
 
 /// Non-key borderless child window that hosts `MentionPopupView` above the composer without stealing keyboard focus.
-private final class NonKeyPanel: NSPanel {
+final class NonKeyPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
 
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 

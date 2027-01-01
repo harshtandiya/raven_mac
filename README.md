@@ -73,11 +73,11 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Reactions, with the emoji picker of macOS, and who reacted
 - Polls: making one, voting and closing
 - Link previews
-- Search in messages, files and links (⌘F, and ⇧⌘F in one conversation)
+- Search in messages, files and links (from the field at the top, and ⇧⌘F in one conversation)
 - Unread messages, mentions, saved messages and presence
 - Who is typing
 - Notifications for direct messages, mentions and replies in your threads, with a sound
-- Quick switcher (⌘K)
+- Go to a channel or person, or to a message, from the same field (⌘K or ⌘F)
 
 ## What does not work
 

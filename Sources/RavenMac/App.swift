@@ -90,7 +90,7 @@ struct AppCommands: Commands {
             Group {
                 Button("Find…") {
                     model.openMainWindow()
-                    model.session?.openSearch()
+                    model.session?.focusSearchField()
                 }
                 .keyboardShortcut("f")
                 Button("Find in Conversation…") {
@@ -103,9 +103,9 @@ struct AppCommands: Commands {
         }
         CommandMenu("Go") {
             Group {
-                Button("Quick Switcher…") {
+                Button("Search or Go To…") {
                     model.openMainWindow()
-                    model.session?.isSwitcherShown.toggle()
+                    model.session?.focusSearchField()
                 }
                 .keyboardShortcut("k")
                 Divider()

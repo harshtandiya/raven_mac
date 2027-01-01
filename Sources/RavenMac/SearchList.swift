@@ -364,25 +364,6 @@ struct SearchResultRow: View {
         return place.spoken
     }
 
-    private var snippetText: Text {
-        let segments = SearchSnippet.parse(result.snippet, highlighted: result.isHighlighted)
-        guard !segments.isEmpty else { return Text(verbatim: result.kind == .files ? (result.fileName ?? "File") : "") }
-        var attributed = AttributedString()
-        for segment in segments {
-            // Normalize newlines inside snippet lines so the two-line preview stays compact.
-            let text = segment.text.split(whereSeparator: \.isNewline).joined(separator: " ")
-            guard !text.isEmpty else { continue }
-            var part = AttributedString(text)
-            if segment.isMarked {
-                part.inlinePresentationIntent = .stronglyEmphasized
-                part.foregroundColor = Theme.mentionInk
-                part.backgroundColor = Theme.mentionFill
-            }
-            attributed += part
-        }
-        return Text(attributed)
-    }
-
     private var spokenSnippet: String {
         switch result.kind {
         case .messages: SearchSnippet.plain(result.snippet, highlighted: result.isHighlighted)
@@ -425,7 +406,7 @@ struct SearchResultRow: View {
     @ViewBuilder private var detail: some View {
         switch result.kind {
         case .messages:
-            snippetText
+            result.markedSnippet
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(2)
@@ -456,5 +437,27 @@ struct SearchResultRow: View {
                 }
             }
         }
+    }
+}
+
+extension SearchResult {
+    /// The snippet with what matched marked.
+    var markedSnippet: Text {
+        let segments = SearchSnippet.parse(snippet, highlighted: isHighlighted)
+        guard !segments.isEmpty else { return Text(verbatim: kind == .files ? (fileName ?? "File") : "") }
+        var attributed = AttributedString()
+        for segment in segments {
+            // Normalize newlines inside snippet lines so the preview stays compact.
+            let text = segment.text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            guard !text.isEmpty else { continue }
+            var part = AttributedString(text)
+            if segment.isMarked {
+                part.inlinePresentationIntent = .stronglyEmphasized
+                part.foregroundColor = Theme.mentionInk
+                part.backgroundColor = Theme.mentionFill
+            }
+            attributed += part
+        }
+        return Text(attributed)
     }
 }

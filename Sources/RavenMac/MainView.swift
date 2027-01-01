@@ -16,14 +16,13 @@ struct MainView: View {
     private var isThreadBeside: Bool { session.thread != nil && session.selectedID != nil }
 
     var body: some View {
-        @Bindable var session = session
         NavigationSplitView(columnVisibility: .constant(.all)) {
             AreaList(session: session)
                 .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(AreaList.width)
         } detail: {
             panes.toolbar {
-                ToolbarItem(placement: .principal) { SearchField(session: session) }
+                ToolbarItem(placement: .principal) { SearchField(session: session).id(ObjectIdentifier(session)) }
             }
         }
         .toolbar(removing: .title)
@@ -32,7 +31,6 @@ struct MainView: View {
         // No background of its own behind the split view: the sidebar shows the system's material.
         .containerBackground(Theme.canvas, for: .window)
         .background(TypeAnywhere(session: session))
-        .sheet(isPresented: $session.isSwitcherShown) { QuickSwitcher(session: session) }
     }
 
     /// Not columns of the split view, and no `.inspector`: SwiftUI draws a line beside those and has no switch for it.
@@ -69,28 +67,6 @@ struct MainView: View {
             .frame(width: Theme.gap + 4)
             .padding(.horizontal, -2)
             .zIndex(1)
-    }
-}
-
-/// Looks like a field, opens Search. The toolbar draws the capsule. It fits the strip of the smallest window.
-private struct SearchField: View {
-    let session: Session
-
-    var body: some View {
-        Button { session.openSearch() } label: {
-            // No Spacer: with one in it the toolbar takes the whole button for a space.
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                Text("Search messages and files").frame(maxWidth: .infinity, alignment: .leading)
-                Text("⌘F").font(.caption)
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .frame(width: 400)
-        }
-        .accessibilityLabel("Search")
-        .help("Search messages and files (⌘F)")
     }
 }
 

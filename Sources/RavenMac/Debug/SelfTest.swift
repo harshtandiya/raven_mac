@@ -75,6 +75,7 @@ enum SelfTest {
         ("checkTyping", checkTyping),
         ("checkThreadReplies", checkThreadReplies),
         ("checkSearch", checkSearch),
+        ("checkSearchField", checkSearchField),
         ("checkAvatarCache", checkAvatarCache),
         ("checkPolls", checkPolls),
         ("checkLinks", checkLinks),
@@ -285,10 +286,10 @@ enum SelfTest {
         func rank(_ query: String, unread: [String: Int] = [:]) -> [String] {
             ChatLogic.rank(query, channels, unread: unread, name: \.name).map(\.name)
         }
-        check("switcher: prefix, word prefix, substring", rank("des") == ["Design Reviews", "New Design", "redesign"])
-        check("switcher: several words, accents, # and @", rank("te bo") == ["Bob Tester"] && rank("zoe") == ["Zoë Quinn"] && rank("#gen") == ["general"])
-        check("switcher: empty shows unread, then recent", rank("", unread: ["c1": 1]).prefix(2) == ["general", "redesign"])
-        check("switcher: no match", rank("xyz").isEmpty)
+        check("go to: prefix, word prefix, substring", rank("des") == ["Design Reviews", "New Design", "redesign"])
+        check("go to: several words, accents, # and @", rank("te bo") == ["Bob Tester"] && rank("zoe") == ["Zoë Quinn"] && rank("#gen") == ["general"])
+        check("go to: empty shows unread, then recent", rank("", unread: ["c1": 1]).prefix(2) == ["general", "redesign"])
+        check("go to: no match", rank("xyz").isEmpty)
 
         let list = [
             Channel(id: "1", name: "zebra", workspace: "Acme"), Channel(id: "2", name: "apple", workspace: "Acme"),

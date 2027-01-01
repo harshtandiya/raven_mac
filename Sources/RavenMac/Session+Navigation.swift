@@ -3,7 +3,7 @@ import RavenKit
 
 /// Which conversation and thread are on screen.
 extension Session {
-    /// From ⌘K, a notification or a mention: the conversation and the area it belongs to.
+    /// From the search field, a notification or a mention: the conversation and the area it belongs to.
     /// An id that is no known channel is a thread.
     func open(_ id: String) {
         if channels[id] != nil { go(to: id) } else { openThread(id: id) }
@@ -102,6 +102,7 @@ extension Session {
 
     /// Starts a conversation that has just come on screen.
     private func show(_ id: String, focus: Bool) {
+        quickSearch.visit(id)
         if unreadCount(of: id) == 0 { dividerCanMove.insert(id) } else { dividerCanMove.remove(id) }
         firstUnreadIDs[id] = nil
         visibleWhileInactive[id] = nil

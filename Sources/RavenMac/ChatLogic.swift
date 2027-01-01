@@ -376,7 +376,7 @@ enum ChatLogic {
         channels.filter(\.isDirectMessage).sorted { ($0.lastMessageAt ?? "", $1.id) > ($1.lastMessageAt ?? "", $0.id) }
     }
 
-    /// Quick switcher order: name starts with the query, then every typed word starts a word in the name,
+    /// The order of "Go To": name starts with the query, then every typed word starts a word in the name,
     /// then plain substring. Ties go to unread, then to recent channels.
     static func rank(_ query: String, _ channels: [Channel], unread: [String: Int], name: (Channel) -> String) -> [Channel] {
         func fold(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }

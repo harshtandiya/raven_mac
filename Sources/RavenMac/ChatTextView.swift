@@ -444,7 +444,7 @@ final class InputTextView: NSTextView {
     var onPasteImage: (PastedImage) -> Void = { _ in }
     var pasteboardProvider: () -> NSPasteboard = { .general }
     var wantsFocus: () -> Bool = { false }
-    /// The session asked for this input by name: a click, ⌘K, ⌥↑ and ⌥↓ do.
+    /// The session asked for this input by name: a click, a pick from the search field, ⌥↑ and ⌥↓ do.
     var isAskedFor = false
 
     enum PastedImage {

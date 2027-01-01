@@ -112,7 +112,7 @@ extension SelfTest {
         await checkSearchPaging120()
         await checkSearchFiltersAndErrors()
         await checkDeepRevealAndPaging()
-        await checkSearchKeyboardAndSwitcher()
+        await checkSearchKeyboardAndOpening()
         await checkReviewPoints()
         await checkReviewGaps()
     }
@@ -474,7 +474,7 @@ extension SelfTest {
             session.stop()
         }
 
-        // Point 7: ⌘K handoff clears all filters; ⌘F outside clears channel limit, inside keeps it.
+        // Point 7: See All in the search field clears all filters; without a query, from outside clears the channel limit, inside keeps it.
         do {
             let session = syntheticSession(client: SearchFakeSite.client { _ in
                 .init(body: #"{"message": []}"#)
@@ -484,19 +484,19 @@ extension SelfTest {
             session.searchKind = .files
             session.show(.directMessages)
             session.openSearch(query: "handoff")
-            check("review 7a: ⌘K handoff clears From, In and kind",
+            check("review 7a: See All clears From, In and kind",
                   session.searchAuthorID == nil && session.searchChannelID == nil
                   && session.searchKind == .messages && session.searchText == "handoff")
 
             session.show(.directMessages)
             session.searchChannelID = "design"
             session.openSearch()
-            check("review 7b: ⌘F from outside Search clears earlier ⇧⌘F limit",
+            check("review 7b: opening Search from outside clears an earlier ⇧⌘F limit",
                   session.searchChannelID == nil)
 
             session.searchChannelID = "design"
             session.openSearch()
-            check("review 7c: ⌘F inside Search keeps current limit",
+            check("review 7c: opening Search inside it keeps the limit",
                   session.searchChannelID == "design")
             session.stop()
         }
@@ -535,7 +535,7 @@ extension SelfTest {
             session.stop()
         }
 
-        // Point 9 & 12: Real NSEvents to off-screen window (⌘F, ↓ opens first, Return, Esc with text, Esc empty, Esc composing).
+        // Point 9 & 12: Real NSEvents to off-screen window (openSearch, ↓ opens first, Return, Esc with text, Esc empty, Esc composing).
         do {
             let (session, _) = seededSession(client: SearchFakeSite.client { _ in
                 .init(body: #"{"message": [\#(jsonRow(id: "k1", content: "<mark>hi</mark> one", creation: "2026-12-31 10:01:00", channel: "general")),\#(jsonRow(id: "k2", content: "<mark>hi</mark> two", creation: "2026-12-31 10:00:00", channel: "design"))]}"#)
@@ -554,11 +554,11 @@ extension SelfTest {
                 window.sendEvent(event)
             }
 
-            // Simulate ⌘F action (SwiftUI menu shortcuts don't always dispatch via window.sendEvent without NSMenu).
+            // As See All does.
             session.openSearch()
             await pause(400)
             let fieldResponder = window.firstResponder as? NSTextView
-            check("review 12a: ⌘F opens Search and focuses field", session.area == .search && fieldResponder?.isFieldEditor == true)
+            check("review 12a: opening Search focuses its field", session.area == .search && fieldResponder?.isFieldEditor == true)
 
             let builds = filterMenuBuildsForChecks
             for text in ["h", "hi", "hit", "hi"] {
@@ -601,7 +601,7 @@ extension SelfTest {
                 check("review 12c: found search field text view", false)
             }
 
-            // Use a fresh focus on the search field via ⌘F action (openSearch).
+            // A fresh focus on the search field.
             session.searchText = "hi"
             session.openSearch()
             await pause(250)
@@ -622,7 +622,7 @@ extension SelfTest {
         }
     }
 
-    private nonisolated static func jsonRow(id: String, content: String, creation: String, channel: String = "general", parent: String? = nil, isThreadMessage: Bool = false) -> String {
+    nonisolated static func jsonRow(id: String, content: String, creation: String, channel: String = "general", parent: String? = nil, isThreadMessage: Bool = false) -> String {
         let parentVal = parent ?? channel
         return """
         {"id":"Raven Message:\(id)","name":"\(id)","content":"\(content)","channel_id":"\(channel)","parent_channel_id":"\(parentVal)","is_thread_message":\(isThreadMessage ? 1 : 0),"is_thread":0,"is_direct_message":0,"author":"u1","creation":"\(creation)","message_type":"Text"}
@@ -841,13 +841,13 @@ extension SelfTest {
         session.stop()
     }
 
-    private static func checkSearchKeyboardAndSwitcher() async {
+    private static func checkSearchKeyboardAndOpening() async {
         let (session, root) = seededSession(client: SearchFakeSite.client { _ in
             .init(body: #"{"message": [\#(jsonRow(id: "s1", content: "<mark>hello</mark>", creation: "2026-12-31 10:00:00"))]}"#)
         })
         session.go(to: "general")
         session.openSearch()
-        check("search keyboard: ⌘F opens search and remembers previous area",
+        check("search keyboard: opening Search remembers the previous area",
               session.area == .search && session.areaBeforeSearch == .workspace("Acme"))
         session.searchText = "hello"
         session.runSearchNow()

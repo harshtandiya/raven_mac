@@ -239,13 +239,9 @@ struct UIScene {
             SelfTest.newWorkspaceView(
                 name: "Design Guild", kind: .private, about: "Crits and reviews", failure: "Only Raven admins can create workspaces.")
         },
-        view("switcher", "⌘K", width: 540, height: 480) { AnyView(QuickSwitcher(session: SelfTest.syntheticSession()).padding(40)) },
-        view("switcher-query", "⌘K with a search", width: 540, height: 200) {
-            AnyView(QuickSwitcher(session: SelfTest.syntheticSession(), query: "des").padding(40))
-        },
-        view("switcher-no-match", "⌘K with nothing to go to", width: 540, height: 200) {
-            AnyView(QuickSwitcher(session: SelfTest.syntheticSession(), query: "zzzz quarterly budget numbers for the design team and everybody else").padding(40))
-        },
+        searchField("search-field", "the search field clicked, empty", typed: ""),
+        searchField("search-field-typed", "the search field with text", typed: "de"),
+        searchField("search-field-narrow", "the search field with long text in the smallest window", typed: "de", size: CGSize(width: MainView.minimumWidth, height: 600)),
         view("more-workspaces", "workspaces that can be joined", width: 280, height: 58) {
             JoinableList(session: SelfTest.filledSession().0) {}
         },
@@ -577,6 +573,45 @@ struct UIScene {
                 window.orderOut(nil)
                 window.contentView = nil
                 session.stop()
+            }
+        }
+    }
+
+    /// The field with its list. Off screen the list is put into the window.
+    private static func searchField(
+        _ name: String, _ note: String, typed: String, size: CGSize = CGSize(width: 1180, height: 740)
+    ) -> UIScene {
+        let base = app(name, note, size: size) { session, _, _ in
+            session.go(to: "design")
+            session.go(to: "dm1")
+            session.go(to: "general")
+        }
+        return UIScene(name: name, note: note, size: size) { size, appearance in
+            LocalSettings.store.removeObject(forKey: QuickSearch.recentsKey)
+            guard let stage = await base.make(size, appearance), let session = stage.session,
+                  let field = SelfTest.searchTextField(in: stage.window)
+            else { return nil }
+            let search = session.quickSearch
+            for query in ["release notes", "डिज़ाइन समीक्षा"] {
+                search.text = query
+                search.seeAll()
+            }
+            session.go(to: "general")
+            SelfTest.embedSuggestions(of: field)
+            session.focusSearchField()
+            await SelfTest.wait(until: { search.isFocused })
+            if !typed.isEmpty {
+                search.text = typed
+                search.loader.setForChecks(query: SearchQuery(text: typed), rows: [
+                    SearchResult(id: "q1", messageID: "m1", channelID: "general", authorID: "u1", createdAt: "2026-12-31 10:15:00.000000", snippet: "The new <mark>de</mark>sign is ready for review, tell me what you think of the spacing", isHighlighted: true),
+                    SearchResult(id: "q2", messageID: "m2", channelID: "dm1", isDirectMessage: true, authorID: "u1", createdAt: "2026-12-30 09:40:00.000000", snippet: "Can you <mark>de</mark>ploy it today?", isHighlighted: true),
+                    SearchResult(id: "q3", messageID: "m3", channelID: "t1", parentChannelID: "design", isThreadMessage: true, authorID: "u4", createdAt: "2026-12-29 18:20:00.000000", snippet: "Maximum length: the <mark>de</mark>adline moved to Friday because the build from last night did not pass", isHighlighted: true),
+                ])
+            }
+            try? await Task.sleep(for: .milliseconds(400))
+            return Stage(window: stage.window, host: stage.host, session: session) {
+                stage.end()
+                LocalSettings.store.removeObject(forKey: QuickSearch.recentsKey)
             }
         }
     }

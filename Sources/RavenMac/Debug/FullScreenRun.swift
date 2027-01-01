@@ -46,10 +46,10 @@ enum FullScreenRun {
         move(to: CGPoint(x: area.midX, y: area.midY))
         await pause(1)
         shoot(area, path + "-after")
-        session.isSwitcherShown = true
+        session.focusSearchField()
         await pause(1)
-        shoot(area, path + "-switcher")
-        session.isSwitcherShown = false
+        shoot(area, path + "-search")
+        session.quickSearch.escape()
         await pause(0.6)
         window.toggleFullScreen(nil)
         CGWarpMouseCursorPosition(before)

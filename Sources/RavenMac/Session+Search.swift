@@ -183,7 +183,8 @@ extension Session {
         )
     }
 
-    /// Opens the Search area. A `query` (e.g. from ⌘K) clears all filters; ⌘F from outside Search clears an earlier ⇧⌘F limit.
+    /// Opens the Search area. A `query` (See All in the search field) clears all filters; without one, coming from outside
+    /// clears an earlier ⇧⌘F limit.
     func openSearch(in channelID: String? = nil, query: String? = nil) {
         let wasInSearch = area == .search
         if !wasInSearch { areaBeforeSearch = area }
@@ -245,7 +246,7 @@ extension Session {
         }
     }
 
-    /// Immediately runs the current search query (filters changed, ⌘K handoff, Return, etc.).
+    /// Immediately runs the current search query (filters changed, See All, Return, etc.).
     func runSearchNow(force: Bool = false) {
         cancelTimer("search-debounce")
         searchLoader.run(currentSearchQuery, force: force)
