@@ -155,10 +155,13 @@ struct RealtimeTests {
 
     /// A port that nothing listens on, and that a site 1000 below it would guess.
     private func deadPort() async throws -> UInt16 {
-        let server = try await FakeSocketServer()
-        let port = server.port
-        try await server.close()
-        return port
+        // Below the range macOS gives out by itself (49152 and up), or another test or program gets the port at once.
+        while true {
+            let port = UInt16.random(in: 21000..<48000)
+            guard let server = try? await FakeSocketServer(port: port) else { continue }
+            try await server.close()
+            return port
+        }
     }
 
     /// As after a login with no socket address typed.
