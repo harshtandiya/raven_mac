@@ -311,8 +311,10 @@ struct ClientLiveTests {
         ]
         let expectedWebOnly: Set<String> = ["marks", "bullets", "numbers", "quote", "link"]
         let expectedUnavailable: Set<String> = ["image", "pdf"]
+        #expect(server.messages.count >= 20)
         for (name, id) in server.messages.sorted(by: { $0.key < $1.key }) {
             let msg = try #require(byID[id], "missing seeded message \(name)")
+            print("inspect \(name): \(String(describing: msg.editInspection).prefix(11))")
             switch msg.editInspection {
             case .editable(let draft):
                 #expect(expectedPass.contains(name), "unexpected editable: \(name)")
@@ -354,6 +356,22 @@ struct ClientLiveTests {
                 let fetched = try await bob.message(msg.id, channelID: random)
                 #expect(MessageHTML.parse(fetched.html) == MessageHTML.parse(editedHTML), "stored HTML mismatch for \(sample.name): \(fetched.html) vs \(editedHTML)")
                 #expect(fetched.isEdited)
+            }
+
+            // What the web can write and a plain composer cannot: as the site stores it, never edited here.
+            let formatted = [
+                ("table", "<table><tbody><tr><th><p>A</p></th></tr><tr><td><p>1</p></td></tr></tbody></table>"),
+                ("highlight", "<p>a <mark>highlight</mark></p>"),
+                ("named_link", #"<p><a href="https://example.com">the docs</a></p>"#),
+                ("bold", "<p><strong>bold</strong></p>"),
+                ("list", "<ul><li><p>one</p></li></ul>"),
+                ("quote_block", "<blockquote><p>quoted</p></blockquote>"),
+            ]
+            for (name, html) in formatted {
+                let msg = try await alice.send(html: html, to: random)
+                sent.append(msg.id)
+                let stored = try await bob.message(msg.id, channelID: random)
+                #expect(stored.editInspection == .webOnly, "\(name) offered here: \(stored.html)")
             }
 
             // Mention edit keeps the message readable and Bob gets 403 on Alice's message.
