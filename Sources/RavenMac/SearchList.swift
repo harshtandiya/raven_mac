@@ -376,7 +376,7 @@ private struct SearchMoreRow: View {
             }
             .frame(maxWidth: .infinity)
             .listRowSeparator(.hidden)
-        } else if loader.hasMore && !loader.isStale {
+        } else if loader.hasMore {
             ProgressView().controlSize(.small)
                 .frame(maxWidth: .infinity)
                 .listRowSeparator(.hidden)

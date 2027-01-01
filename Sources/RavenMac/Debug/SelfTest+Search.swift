@@ -302,7 +302,8 @@ extension SelfTest {
             let own = message(15, by: "u0", "my own")
             window2.confirm(own, rowID: "local-15")
             window2.failLoad("offline")
-            window2.append(MessagePage(messages: [message(13)], hasOlder: false, hasNewer: false), after: "m12")
+            window2.append(MessagePage(messages: [message(13)], hasOlder: false, hasNewer: true), after: "m12")
+            window2.append(MessagePage(messages: [message(14)], hasOlder: false, hasNewer: false), after: "m13")
             check("review 1b: confirmed own send survives failed reload until reaching present",
                   window2.items.contains { $0.message.id == "m15" })
         }
@@ -500,9 +501,8 @@ extension SelfTest {
             let loader = session.searchLoader
             loader.run(SearchQuery(text: "alpha"))
             await wait("review 8: alpha started") { SearchFakeSite.waitingQueries() == ["alpha"] }
-            SearchFakeSite.release(query: "alpha", body: #"{"message": [\#(jsonRow(id: "a1", content: "alpha", creation: "2026-12-31 10:00:00"))]}"#)
-            await wait("review 8: alpha loaded") { loader.items.map(\.messageID) == ["a1"] }
-
+            SearchFakeSite.release(query: "alpha", body: rowsJSON("a", SearchLoader.pageSize))
+            await wait("review 8: alpha loaded") { loader.items.count == SearchLoader.pageSize && loader.hasMore }
             let callsAfterAlpha = SearchFakeSite.calls().count
             loader.run(SearchQuery(text: "alpha"))
             await pause(100)
@@ -512,7 +512,7 @@ extension SelfTest {
             loader.run(SearchQuery(text: "beta"))
             await wait("review 8: beta started") { SearchFakeSite.waitingQueries() == ["beta"] }
             check("review 8b: old rows stay visible until new query answers",
-                  loader.items.map(\.messageID) == ["a1"] && loader.isLoading)
+                  loader.items.first?.messageID == "a0" && loader.isLoading)
             let callsDuringBeta = SearchFakeSite.calls().count
             loader.loadMore()
             await pause(50)
@@ -546,7 +546,7 @@ extension SelfTest {
             session.openSearch()
             await pause(400)
             let fieldResponder = window.firstResponder as? NSTextView
-            check("review 12a: ⌘F opens Search and focuses field", session.area == .search && fieldResponder != nil)
+            check("review 12a: ⌘F opens Search and focuses field", session.area == .search && fieldResponder?.isFieldEditor == true)
 
             let builds = filterMenuBuildsForChecks
             for text in ["h", "hi", "hit", "hi"] {

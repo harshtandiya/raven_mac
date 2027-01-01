@@ -68,7 +68,7 @@ final class SearchLoader {
     }
 
     func loadMore() {
-        guard hasMore, !isLoading, !isStale, activeTask == nil, let cursor, !activeQuery.isEmpty else { return }
+        guard hasMore, !isLoading, activeTask == nil, let cursor, !activeQuery.isEmpty else { return }
         enqueue(Request(query: activeQuery, cursor: cursor, append: true, generation: generation))
     }
 

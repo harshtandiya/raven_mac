@@ -268,7 +268,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     private func apply(_ new: [TranscriptRow], wasDetached: Bool = false, shouldJump: Bool = false) {
         let old = rows, oldIndexes = indexes
         // Capture current visible anchors before inserting newer history pages so the viewport does not jump down.
-        let visibleAnchors = wasDetached && !shouldJump ? currentVisibleAnchors() : nil
+        let visibleAnchors = wasDetached ? currentVisibleAnchors() : nil
         let changes = new.map(\.id).difference(from: old.map(\.id))
         var removed = IndexSet(), inserted = IndexSet()
         for change in changes {
