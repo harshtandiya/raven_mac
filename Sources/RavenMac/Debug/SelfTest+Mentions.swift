@@ -202,7 +202,7 @@ extension SelfTest {
         input.insertText("@bo", replacementRange: NSRange(location: NSNotFound, length: 0))
         pressKey(input, selector: #selector(NSResponder.insertNewline(_:)))
         check("mentions: picked with styling attribute",
-              box.mentions.count == 1 && input.layoutManager?.temporaryAttribute(.backgroundColor, atCharacterIndex: 0, effectiveRange: nil) != nil)
+              box.mentions.count == 1 && (input.mentionPills.first?.range == box.mentions[0].range))
 
         // Delete trailing space, then one Backspace removes the whole mention.
         pressKey(input, selector: #selector(NSResponder.deleteBackward(_:)))

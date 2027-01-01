@@ -273,19 +273,20 @@ struct ChatTextView: NSViewRepresentable {
             let whole = NSRange(location: 0, length: total)
             if total > 0 {
                 layout.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
-                layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: whole)
                 layout.removeTemporaryAttribute(.font, forCharacterRange: whole)
             }
             let mediumFont = NSFont.systemFont(ofSize: ChatTextView.fontSize, weight: .medium)
+            var pills: [(range: NSRange, color: NSColor)] = []
             for mention in mentions {
                 guard mention.range.location >= 0, NSMaxRange(mention.range) <= total else { continue }
                 let isMe = mention.kind == .user && mention.id == parent.currentUserID
                 let fg: NSColor = isMe ? NSColor(Theme.mentionInk) : .labelColor
                 let bg: NSColor = isMe ? NSColor(Theme.mentionFill) : NSColor(Theme.fill)
-                layout.addTemporaryAttributes(
-                    [.foregroundColor: fg, .backgroundColor: bg, .font: mediumFont],
-                    forCharacterRange: mention.range
-                )
+                layout.addTemporaryAttributes([.foregroundColor: fg, .font: mediumFont], forCharacterRange: mention.range)
+                pills.append((mention.range, bg))
+            }
+            if let input = view as? InputTextView {
+                input.mentionPills = pills
             }
         }
 
@@ -406,6 +407,7 @@ struct ChatTextView: NSViewRepresentable {
 
 final class InputTextView: NSTextView {
     var placeholder = "" { didSet { if placeholder != oldValue { needsDisplay = true } } }
+    var mentionPills: [(range: NSRange, color: NSColor)] = [] { didSet { needsDisplay = true } }
 
     override var string: String { didSet { needsDisplay = true } }
 
@@ -451,6 +453,39 @@ final class InputTextView: NSTextView {
     override func didChangeText() {
         super.didChangeText()
         needsDisplay = true
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard !mentionPills.isEmpty, let layout = layoutManager, let container = textContainer else { return }
+        let nsText = string as NSString
+        let origin = textContainerOrigin
+        for pill in mentionPills {
+            guard pill.range.location >= 0, NSMaxRange(pill.range) <= nsText.length else { continue }
+            let glyphs = layout.glyphRange(forCharacterRange: pill.range, actualCharacterRange: nil)
+            layout.enumerateLineFragments(forGlyphRange: glyphs) { _, usedRect, _, lineGlyphs, _ in
+                var clipped = NSIntersectionRange(glyphs, lineGlyphs)
+                guard clipped.length > 0 else { return }
+                // Trim trailing whitespace at a wrapped line boundary so pills never overhang into empty space.
+                while clipped.length > 0 {
+                    let lastGlyph = NSMaxRange(clipped) - 1
+                    let charIndex = layout.characterIndexForGlyph(at: lastGlyph)
+                    if charIndex < nsText.length, nsText.character(at: charIndex) == 0x20 {
+                        clipped.length -= 1
+                    } else {
+                        break
+                    }
+                }
+                guard clipped.length > 0 else { return }
+                var box = layout.boundingRect(forGlyphRange: clipped, in: container)
+                box.origin.x += origin.x
+                box.origin.y += origin.y
+                box = box.intersection(NSRect(x: box.minX, y: usedRect.minY + origin.y, width: usedRect.maxX - (box.minX - origin.x), height: usedRect.height))
+                guard !box.isEmpty else { return }
+                pill.color.setFill()
+                NSBezierPath(roundedRect: box.insetBy(dx: -1.5, dy: 0), xRadius: 4, yRadius: 4).fill()
+            }
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
