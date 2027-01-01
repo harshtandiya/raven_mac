@@ -1,17 +1,18 @@
 #!/bin/bash
-# Checks exactly what is staged: exports the index to a folder of its own in .local/ and runs check.sh --live there.
+# Checks what is committed but not pushed, plus what is staged: exports the index to a folder of its own in .local/ and runs check.sh --live there.
 # Usage: scripts/check-commit.sh
 # Prints the id of the tree that passed. Never commits, never pushes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 die() { echo "check-commit: $*" >&2; exit 1; }
-git diff --cached --quiet && die "nothing is staged"
+pushed="$(git rev-parse "@{upstream}")"
+git diff --cached --quiet "$pushed" && die "nothing is staged or waiting to be pushed"
 tree="$(git write-tree)"
 private=(testserver.json alice.pw server.sh fixtures.json)
 for file in "${private[@]}"; do [ -e ".local/$file" ] || die ".local/$file is missing"; done
 
 # No key, secret or password of the test server may be in what gets committed. The field is named, never the value.
-found="$(git diff --cached --text --no-color --no-ext-diff | /usr/bin/python3 -I -c '
+found="$(git diff --cached "$pushed" --text --no-color --no-ext-diff | /usr/bin/python3 -I -c '
 import json, re, sys
 added = b"\n".join(line for line in sys.stdin.buffer.read().split(b"\n") if line.startswith(b"+"))
 def fields(value, path):
