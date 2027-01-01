@@ -252,6 +252,27 @@ extension SelfTest {
         EditFakeSite.release("POST", refusal)
         await wait("delete refused after a jump ends") { session.pendingDeletes.isEmpty }
         check("a window that moved on gets no stray row", html(session, "m2") == nil)
+
+        EditFakeSite.hold("PUT")
+        let ids = session.windows["general"]?.items.map(\.message.id)
+        let jumps = session.jumpToLatestCounts["general"]
+        let calls = EditFakeSite.calls().count
+        session.beginEdit(mine("m7", "elsewhere"))
+        session.drafts["general"]?.text = "changed"
+        session.saveEdit(in: "general")
+        await wait("save in a slice is held") { EditFakeSite.waitingCount("PUT") == 1 }
+        EditFakeSite.release("PUT", refusal)
+        await wait("refused save in a slice reopens") { session.edits["general"] != nil }
+        session.saveEdit(in: "general")
+        await wait("second save in a slice is held") { EditFakeSite.waitingCount("PUT") == 1 }
+        EditFakeSite.release("PUT", (200, EditFakeSite.messageJSON(id: "m7", channelID: "general", owner: "u0", html: "<p>changed</p>", plain: "changed", isEdited: true), nil))
+        await wait("save in a slice is answered") { session.editSaves.isEmpty }
+        await editPause(100)
+        check("saving an edit in a slice stays in the slice",
+              html(session, "m7") == "<p>changed</p>" && session.windows["general"]?.hasNewer == true
+              && session.windows["general"]?.items.map(\.message.id) == ids && session.jumpToLatestCounts["general"] == jumps
+              // Nothing but the two saves: no reload of the newest messages.
+              && EditFakeSite.calls().dropFirst(calls).allSatisfy { $0.hasPrefix("PUT ") })
         session.stop()
     }
 
