@@ -3,12 +3,13 @@ import RavenKit
 
 /// What column 1 selects.
 enum Area: Hashable {
-    case directMessages, threads, notifications, saved
+    case search, directMessages, threads, notifications, saved
     case workspace(String)
 
     /// For the launch after the next one.
     var key: String {
         switch self {
+        case .search: "search"
         case .directMessages: "dms"
         case .threads: "threads"
         case .notifications: "notifications"
@@ -19,6 +20,7 @@ enum Area: Hashable {
 
     init?(key: String) {
         switch key {
+        case "search": self = .search
         case "dms": self = .directMessages
         case "threads": self = .threads
         case "notifications": self = .notifications
@@ -106,6 +108,7 @@ extension Session {
         case .threads: threadList.items.map(\.id)
         case .notifications: notificationList.items.map(\.id)
         case .saved: savedList.items.map(\.id)
+        case .search: searchLoader.items.map(\.id)
         }
     }
 
@@ -116,7 +119,7 @@ extension Session {
             switch area {
             case .directMessages, .workspace: selectedID
             case .threads: thread?.id
-            case .notifications, .saved: openedRow
+            case .notifications, .saved, .search: openedRow
             }
         let id = current.flatMap(ids.firstIndex).map { ids[min(max($0 + step, 0), ids.count - 1)] } ?? ids[0]
         switch area {
@@ -127,12 +130,14 @@ extension Session {
         case .threads: threadList.items.first { $0.id == id }.map { openFromList($0) }
         case .notifications: notificationList.items.first { $0.id == id }.map { open($0) }
         case .saved: savedList.items.first { $0.id == id }.map { open($0) }
+        case .search: searchLoader.items.first { $0.id == id }.map { open($0) }
         }
     }
 
     /// A click in column 1.
     func show(_ area: Area, focus: Bool = true) {
         guard area != self.area else { return }
+        if area == .search { areaBeforeSearch = self.area }
         self.area = area
         openedRow = nil
         switch area {
@@ -143,6 +148,8 @@ extension Session {
         // Column 3 stays until a row is picked.
         case .notifications: notificationList.reload()
         case .saved: savedList.reload()
+        case .search:
+            if focus { searchFocusCount += 1 }
         }
     }
 
@@ -187,7 +194,7 @@ extension Session {
         let first = workspaceList.first.map { Area.workspace($0.id) } ?? .directMessages
         switch stored ?? last.map(areaOf) ?? first {
         case .threads: area = .threads
-        case .notifications, .saved:
+        case .notifications, .saved, .search:
             area = stored ?? first
             if let last, opensByItself(areaOf(last)) { select(last.id) }
         case .workspace(let id) where !workspaceList.contains { $0.id == id }:

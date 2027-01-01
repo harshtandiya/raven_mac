@@ -90,7 +90,8 @@ extension SelfTest {
         await wait("lists: the next page is added without repeats") { list.items.count == 31 && !list.hasMore }
 
         // A thread as a page: read state, and counts that follow replies.
-        let (session, root) = seededSession()
+        let (session, root) = seededSession(client: FakeSite.client())
+        FakeSite.answer("get_messages", #"{"messages": [], "has_old_messages": false, "has_new_messages": false}"#)
         session.isWindowActive = true
         session.select("dm1")
         session.show(.threads)
@@ -118,8 +119,8 @@ extension SelfTest {
         session.scroll(to: "dm1-3", in: "dm1")
         await wait("reveal: asking again scrolls again") { (session.reveal?.count ?? 0) > count }
         session.scroll(to: "long ago", in: "dm1")
-        await wait("reveal: one that is too far back says so, with the browser") {
-            session.notice == "That message is too far back." && session.noticeURL != nil
+        await wait("reveal: a missing message says so, with the browser") {
+            session.notice == "That message was deleted or isn't available." && session.noticeURL != nil
         }
         session.stop()
     }

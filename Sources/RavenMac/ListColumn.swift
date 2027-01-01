@@ -12,10 +12,12 @@ struct ListColumn: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            TextField("Search", text: $query, prompt: Text(searchPrompt))
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.large)
-                .padding(.horizontal, 10)
+            if session.area != .search {
+                TextField("Search", text: $query, prompt: Text(searchPrompt))
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .padding(.horizontal, 10)
+            }
             list
         }
         .padding(.top, Theme.gap)
@@ -38,6 +40,7 @@ struct ListColumn: View {
 
     var title: String {
         switch session.area {
+        case .search: "Search"
         case .directMessages: "Direct Messages"
         case .threads: "Threads"
         case .notifications: "Notifications"
@@ -83,13 +86,14 @@ struct ListColumn: View {
                 .disabled(session.unreadNotificationCount == 0)
         case .workspace(let id):
             NewChannelButton(session: session, workspace: id).id(id)
-        case .saved:
+        case .saved, .search:
             EmptyView()
         }
     }
 
     @ViewBuilder private var list: some View {
         switch session.area {
+        case .search: SearchList(session: session)
         case .directMessages: DirectMessageList(session: session, query: query)
         case .workspace(let id): ChannelList(session: session, workspace: id, query: query)
         case .threads: ThreadList(session: session)

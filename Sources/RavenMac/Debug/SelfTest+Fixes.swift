@@ -185,6 +185,7 @@ extension SelfTest {
         session.mentions = ["general": ["m"]]
         session.open(notification("n", "m", in: "general"))
         check("mentions: opening one from Notifications takes it off the channel and the Dock", session.mentions["general"] == nil)
+        session.wantedReveal = nil
 
         let toggle = "toggle_pinned_channel"
         session.toggleFavourite("general")

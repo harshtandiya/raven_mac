@@ -65,6 +65,7 @@ enum SelfTest {
         ("checkNewChannel", checkNewChannel),
         ("checkSettings", checkSettings),
         ("checkBrowserLogin", checkBrowserLogin),
+        ("checkSearch", checkSearch),
     ]}
 
     /// `RAVEN_ONLY=settings,unread` leaves only the groups whose name has one of those words in it.
@@ -764,6 +765,7 @@ enum SelfTest {
             ("checkNewChannelLive", { await checkNewChannelLive(aliceLogin, bobLogin) }),
             ("checkSettingsLive", { await checkSettingsLive(aliceLogin) }),
             ("checkBrowserLoginLive", { await checkBrowserLoginLive(aliceLogin, bobLogin) }),
+            ("checkSearchLive", { await checkSearchLive(aliceLogin, bobLogin) }),
         ])
         for channel in [dm, room] {
             await deleteTestMessages(of: alice, in: channel)
