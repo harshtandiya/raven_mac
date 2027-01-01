@@ -191,6 +191,15 @@ extension SelfTest {
         await wait("review 2g: an own send goes to the present") {
             jumper.windows["general"]?.hasNewer == false && jumper.windows["general"]?.items.last?.id == "m400"
         }
+        jumper.replaceWindow(MessagePage(messages: (10...20).map { message($0) }, hasOlder: true, hasNewer: true), in: "general")
+        jumper.drafts["general"] = Session.Draft(files: [StagedFile(
+            id: UUID(), url: URL(filePath: "/tmp/sample.pdf"), name: "sample.pdf", size: 10, isImage: false, thumbnail: nil,
+            orientedSize: nil, status: .uploaded(UploadedFile(name: "f1", fileURL: "/private/files/sample.pdf", fileName: "sample.pdf", fileSize: 10)),
+            isTemporaryFile: false, uploadID: nil)])
+        jumper.send(in: "general")
+        await wait("review 2h: sending a file goes to the present too") {
+            jumper.windows["general"]?.hasNewer == false && jumper.windows["general"]?.items.last?.id == "m400"
+        }
         jumper.stop()
 
         // ⌘F from outside drops the limit of ⇧⌘F from the results too, not only from the token.

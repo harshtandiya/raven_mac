@@ -89,9 +89,9 @@ struct UIScene {
             session.go(to: "general")
             session.show(.search)
             session.searchText = "index"
-            session.searchAuthorID = "u1"
+            session.searchAuthorID = "u4"
             session.searchChannelID = "general"
-            session.searchLoader.setForChecks(query: SearchQuery(text: "index", authorID: "u1", channelID: "general"), rows: [
+            session.searchLoader.setForChecks(query: SearchQuery(text: "index", authorID: "u4", channelID: "general"), rows: [
                 SearchResult(id: "snw1", messageID: "m1", channelID: "general", authorID: "u1", createdAt: "2026-12-31 10:15:00.000000", snippet: "The <mark>index</mark> is updated right away on edits and queued on new messages.", isHighlighted: true),
             ])
         },

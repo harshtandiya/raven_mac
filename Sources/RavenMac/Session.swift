@@ -1128,7 +1128,6 @@ final class Session {
         let floor = window.hasNewer ? ServerTime.string(from: .now - 600, in: site.timeZone) : ""
         outbox[id, default: []].append(PendingSend(item: item, sentAfter: max(window.newestAt, floor)))
         drafts[id] = nil
-        if window.hasNewer { load(id) }
         sendNext(in: id)
     }
 
@@ -1160,6 +1159,8 @@ final class Session {
 
     /// Sends the waiting messages of a channel one at a time, so they arrive in the order they were typed.
     func sendNext(in id: String) {
+        // Every send and retry of my own takes a reader who is far back to the present.
+        if windows[id]?.hasNewer == true { load(id) }
         guard !sendingIDs.contains(id) else { return }
         sendingIDs.insert(id)
         Task {

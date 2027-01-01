@@ -292,54 +292,6 @@ private struct SearchFilterMenu: View {
     }
 }
 
-private struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = layout(for: proposal.width ?? .greatestFiniteMagnitude, subviews: subviews)
-        let height = rows.reduce(CGFloat(0)) { $0 + $1.height } + spacing * CGFloat(max(0, rows.count - 1))
-        let width = rows.map(\.width).max() ?? 0
-        return CGSize(width: proposal.width ?? width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let rows = layout(for: bounds.width, subviews: subviews)
-        var y = bounds.minY
-        for row in rows {
-            var x = bounds.minX
-            for item in row.items {
-                item.subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(item.size))
-                x += item.size.width + spacing
-            }
-            y += row.height + spacing
-        }
-    }
-
-    private struct Row {
-        var items: [(subview: LayoutSubview, size: CGSize)] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
-    }
-
-    private func layout(for maxWidth: CGFloat, subviews: Subviews) -> [Row] {
-        var rows: [Row] = []
-        var current = Row()
-        for subview in subviews {
-            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
-            let added = current.items.isEmpty ? size.width : spacing + size.width
-            if !current.items.isEmpty, current.width + added > maxWidth {
-                rows.append(current)
-                current = Row()
-            }
-            current.items.append((subview, size))
-            current.width += current.items.count == 1 ? size.width : spacing + size.width
-            current.height = max(current.height, size.height)
-        }
-        if !current.items.isEmpty { rows.append(current) }
-        return rows
-    }
-}
-
 private struct FilterToken: View {
     let label: String
     let remove: () -> Void
