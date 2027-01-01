@@ -142,7 +142,8 @@ struct ConversationBody: View {
                     canRetractVote: session.canRetractVote(on:),
                     canClosePoll: session.canClosePoll,
                     loadPreviewImage: session.client.previewImageData(at:),
-                    setLinkPreviewHidden: { session.setLinkPreviewHidden($0, on: $1) }
+                    setLinkPreviewHidden: { session.setLinkPreviewHidden($0, on: $1) },
+                    files: session.attachments
                 )
             )
         }
@@ -320,9 +321,8 @@ struct ThreadRoot: View {
                         }
                     }
                 } else if message.filePath != nil {
-                    Label(message.plainText.isEmpty ? "Attachment" : message.plainText, systemImage: "paperclip")
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                    ThreadRootFile(session: session, message: message)
+                    if message.hasText { Text(message.plainText).lineLimit(2) }
                 } else {
                     text
                 }

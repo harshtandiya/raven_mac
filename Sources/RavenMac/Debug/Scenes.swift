@@ -224,6 +224,10 @@ struct UIScene {
         view("files-narrow", "staged files in a narrow thread column", width: 320, height: 240) { SelfTest.filesComposerScene(.ten) },
         view("files-drop", "drop target over a conversation", width: 560, height: 300) { SelfTest.filesDropScene() },
         view("files-cards", "transcript file cards with sizes", width: 560, height: 430) { SelfTest.filesCardsScene() },
+        view("attachments-cards", "sent files with Finder's icons", width: 420, height: 720) { SelfTest.attachmentCardsScene() },
+        view("attachments-states", "downloading and failed, on cards and pictures", width: 420, height: 600) { SelfTest.attachmentStatesScene() },
+        view("attachments-narrow", "files in a narrow thread", width: 280, height: 560) { SelfTest.attachmentNarrowScene() },
+        stagedAttachments(),
         view("files-mention", "composer with two files and a mention", width: 560, height: 170) { SelfTest.filesComposerScene(.mention) },
         view("mention-people", "mention list for people", width: 320, height: 220) {
             SelfTest.mentionPopupView(kind: .user, selectedIndex: 1)
@@ -490,6 +494,17 @@ struct UIScene {
     }
 
     /// One view on a plain background.
+    private static func stagedAttachments() -> UIScene {
+        UIScene(name: "attachments-staged", note: "staged files with first pages and icons", size: CGSize(width: 560, height: 190)) {
+            size, appearance in
+            let content = await SelfTest.attachmentStagedScene()
+            let window = SelfTest.offscreenWindow(content, width: size.width, height: size.height, appearance: appearance)
+            try? await Task.sleep(for: .milliseconds(150))
+            guard let host = window.contentView else { return nil }
+            return UIScene.Stage(window: window, host: host, session: nil) { @MainActor in window.contentView = nil }
+        }
+    }
+
     private static func view<Content: View>(
         _ name: String, _ note: String, width: CGFloat, height: CGFloat, _ content: @escaping @MainActor () -> Content
     ) -> UIScene {

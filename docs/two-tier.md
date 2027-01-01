@@ -164,6 +164,14 @@ Out of scope now: voice, edit, delete, pin, search page.
 - Uploads start immediately on staging; Send waits for running uploads. Removing while uploading cancels; removing after upload sends `DELETE /api/resource/File/<name>` (server answers 202).
 - Transcript file cards show extension and size (`PDF · 1.2 MB`). Local outbox image rows reserve the thumbnail's oriented size and seed `ImageStore` so rows do not jump when confirmed.
 
+## Attachments
+
+- Files carry the Finder icon of their extension (`FileIcon`, one lookup each) in the composer, in messages and in the thread head. Staged PDFs, videos and documents show their first page (`QLThumbnailGenerator`) once there is one. Sent files keep the icon: drawing a row downloads nothing.
+- A click on a sent or staged file or picture opens the system's Quick Look panel; the arrow keys go through the files sent together (or staged together). Space and Esc close it. It replaced the app's own image sheet: Save As… is now in the menu and not in the preview.
+- Drag a sent file or picture to Finder or Mail: a file promise, downloaded on drop, under its own name.
+- Menu: Quick Look, Open, Save As…, Share…. Apps, scripts, installers, disk images, internet locations and unknown types have Save As… only, and a click on them saves. Web pages and SVGs have no Open.
+- A download shows progress on the card after 0.4 s and can be cancelled; a failure says why on the card.
+
 ## Polls
 
 - Poll cards render inline in channels, DMs and threads (and in `ThreadRoot` when a thread hangs on a poll), with Create Poll in the composer popover, Retract Vote (when I voted and open) and Close Poll… (when mine and open, with confirmation alert) in the context menu and More menu.
