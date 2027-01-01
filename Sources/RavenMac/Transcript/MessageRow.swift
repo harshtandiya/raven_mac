@@ -94,7 +94,7 @@ private struct SystemMessage: View {
     }
 }
 
-private struct MessageRow: View {
+struct MessageRow: View {
     let rowID: String
     let item: TranscriptItem
     let date: Date
@@ -111,9 +111,7 @@ private struct MessageRow: View {
                 // Holds the column open: a frame around nothing takes no space.
                 Color.clear.frame(height: 0)
                 if isFirst {
-                    AvatarView(
-                        user: author, name: name, size: 32, isOnline: model.onlineIDs.contains(message.authorID),
-                        load: model.load)
+                    AuthorAvatar(author: author, name: name, authorID: message.authorID, model: model)
                         .padding(.top, 2)
                 } else {
                     GutterTime(rowID: rowID, date: date, model: model)
@@ -227,6 +225,20 @@ private struct MessageRow: View {
         case .failed: ", not sent"
         }
         return "\(name), \(Clock.shared.time(date))\(state). \(message.plainText.prefix(300))"
+    }
+}
+
+/// Reads presence on its own, so one person coming online redraws only avatars and not message bodies.
+struct AuthorAvatar: View {
+    let author: User?
+    let name: String
+    let authorID: String
+    let model: TranscriptModel
+
+    var body: some View {
+        AvatarView(
+            user: author, name: name, size: 32, isOnline: model.onlineIDs.contains(authorID),
+            load: model.load)
     }
 }
 

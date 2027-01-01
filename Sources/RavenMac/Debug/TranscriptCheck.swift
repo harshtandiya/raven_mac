@@ -28,6 +28,7 @@ enum TranscriptCheck {
         await check.revealing()
         await check.jumpButton()
         check.copying()
+        await check.reusedSizer()
         await check.manyRows()
         await check.pictures()
         print(check.failures == 0 ? "ALL PASSED" : "\(check.failures) FAILED")
@@ -746,6 +747,77 @@ private final class Run {
             event.location = CGPoint(x: point.x, y: screenHeight - point.y)
             return NSEvent(cgEvent: event)
         }
+    }
+
+    /// A reused sizer without `.id(row.id)` or `.onGeometryChange` must give the same height as a fresh controller.
+    func reusedSizer() async {
+        _ = await ImageStore.image("/files/sizer-loaded-480x320.png", maxPixels: 720) { try Sample.image($0) }
+        _ = await ImageStore.image("/files/sizer-emoji-32x32.png", maxPixels: 48) { try Sample.image($0) }
+        let items = [
+            Sample.item("sz1", "alice", "<p>Short text.</p>", minute: 1),
+            Sample.item("sz2", "bob", "<p>\(String(repeating: "Long wrapping text across several lines. ", count: 14))</p>", minute: 2),
+            Sample.item("sz3", "bob", "<pre><code class=\"language-swift\">let a = 1\nlet b = 2\nlet c = 3</code></pre>", minute: 3),
+            Sample.item("sz4", "bob", "<pre><code>\((1...40).map { "line \($0)" }.joined(separator: "\n"))</code></pre>", minute: 4),
+            Sample.item("sz5", "bob", "", minute: 5, kind: .image) {
+                $0.filePath = "/files/sizer-loaded-480x320.png"; $0.imageWidth = 480; $0.imageHeight = 320
+            },
+            Sample.item("sz6", "bob", "", minute: 6, kind: .image) {
+                $0.filePath = "/files/sizer-failed-24x24.png"; $0.imageWidth = 24; $0.imageHeight = 24
+            },
+            Sample.item("sz7", "bob", "", minute: 7, kind: .image) {
+                $0.filePath = "/files/sizer-unknown.png"
+            },
+            Sample.item("sz8", "alice", "<p>Reactions</p>", minute: 8) {
+                $0.reactions = [
+                    Reaction(value: "/files/sizer-emoji-32x32.png", key: "cached_emoji", isCustom: true, userIDs: ["me"]),
+                    Reaction(value: "/files/sizer-missing-emoji.png", key: "very_long_uncached_custom_emoji_name", isCustom: true, userIDs: ["alice", "bob"]),
+                    Reaction(value: "👍", key: "👍", userIDs: ["me", "alice"]),
+                ]
+            },
+            Sample.item("sz9", "bob", "<p>Report</p>", minute: 9, kind: .file) { $0.filePath = "/private/files/Quarterly%20report.pdf" },
+            Sample.item("sz10", "me", "<p>Replying to that.</p>", minute: 10) {
+                $0.quote = .init(messageID: "sz1", authorID: "alice", preview: "Short text.")
+            },
+            Sample.item("sz11", "asha", "<p>Thread starter.</p>", minute: 11) { $0.isThread = true },
+            Sample.item("sz12", "alice", "", minute: 1500, kind: .system) { $0.plainText = "Alice joined." },
+        ]
+        let theater = Theater(items: items, unread: "sz8") { stage in
+            stage.threads = ["sz11": ThreadSummary(memberIDs: ["alice", "bob"], replyCount: 2)]
+        }
+        theater.controller.modelForChecks.actions?.loadData = { path in
+            if path.contains("failed") || path.contains("missing") { throw URLError(.cannotLoadFromNetwork) }
+            return try Sample.image(path)
+        }
+        let rows = theater.controller.rows
+        // Warm the sizer with a failed picture and a cached custom emoji before checking orders.
+        if let failedRow = rows.first(where: { $0.id == "message sz6" }) {
+            _ = theater.controller.measureForChecks(failedRow, width: 720, fresh: false)
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let orders: [[Int]] = [
+            Array(rows.indices),
+            Array(rows.indices.reversed()),
+            rows.indices.filter { $0.isMultiple(of: 2) } + rows.indices.filter { !$0.isMultiple(of: 2) },
+            rows.indices.filter { $0 % 3 == 0 } + rows.indices.filter { $0 % 3 == 1 } + rows.indices.filter { $0 % 3 == 2 },
+        ]
+        var mismatches = 0
+        for width in [CGFloat(720), CGFloat(380)] {
+            let fresh = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, theater.controller.measureForChecks($0, width: width, fresh: true)) })
+            for order in orders {
+                for index in order {
+                    let row = rows[index]
+                    let reused = theater.controller.measureForChecks(row, width: width, fresh: false)
+                    if reused != fresh[row.id] {
+                        mismatches += 1
+                        print("FAIL  reused sizer \(row.id) at \(Int(width))pt: got \(reused), fresh \(fresh[row.id] ?? -1)")
+                    }
+                }
+            }
+        }
+        expect("reused sizer mismatches across orders and widths", mismatches, is: 0)
+        // Confirm the check actually included day, unread, and message rows.
+        expect("reused sizer saw day line", rows.contains { if case .day = $0.content { true } else { false } }, is: true)
+        expect("reused sizer saw unread line", rows.contains { if case .unread = $0.content { true } else { false } }, is: true)
     }
 
     func manyRows() async {

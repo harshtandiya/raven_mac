@@ -218,6 +218,7 @@ extension SelfTest {
         await checkDropAndMemberGuard()
         await checkSharpThumbnailAfterConfirm()
         await checkFailedCardHeightAndStripCap()
+        await checkFileDraftPreviewsAndRedraws()
         await checkComposerNoJumpAndLayout()
         checkFileAccessibilityStrings()
     }
@@ -691,6 +692,50 @@ extension SelfTest {
         // Must show roughly half of row 3 (neither nearly complete nor empty gap).
         check("review 8: ten-file strip caps mid-row (height \(stripH), rowStep \(rowStep), intoRow \(intoRow))",
               intoRow >= 14 && intoRow <= singleH - 14)
+    }
+
+    private static func checkFileDraftPreviewsAndRedraws() async {
+        let session = syntheticSession()
+        let dm2 = session.channels["dm2"]!
+        let other = session.channels["design"]!
+        let url = URL(filePath: "/tmp/sample.pdf")
+        let ok = UploadedFile(name: "f", fileURL: "/private/files/report.pdf", fileName: "report.pdf", fileSize: 100)
+        func staged(_ name: String, _ status: StagedFile.Status) -> StagedFile {
+            StagedFile(id: UUID(), url: url, name: name, size: 1000, isImage: false, thumbnail: nil, orientedSize: nil, status: status, isTemporaryFile: false, uploadID: nil)
+        }
+
+        // Single file without text counts as a draft with the file's name as preview.
+        session.select("general")
+        session.drafts["dm2"] = .init(files: [staged("report.pdf", .uploading(progress: 0.1))])
+        check("redraws: single-file draft shows flag and file name",
+              session.hasDraft("dm2") && session.draftPreview("dm2") == "report.pdf")
+
+        // Upload progress updates must NOT redraw sidebar rows.
+        func hits(_ mutate: () -> Void) -> (ch: Int, dm: Int) {
+            let ch = OSAllocatedUnfairLock(initialState: 0)
+            let dm = OSAllocatedUnfairLock(initialState: 0)
+            withObservationTracking { _ = ChannelRow(session: session, channel: other).body } onChange: { ch.withLock { $0 += 1 } }
+            withObservationTracking { _ = DirectMessageRow(session: session, channel: dm2).body } onChange: { dm.withLock { $0 += 1 } }
+            mutate()
+            return (ch.withLock { $0 }, dm.withLock { $0 })
+        }
+        let p1 = hits { session.drafts["dm2"]?.files[0].status = .uploading(progress: 0.5) }
+        let p2 = hits { session.drafts["dm2"]?.files[0].status = .uploading(progress: 0.9) }
+        let done = hits { session.drafts["dm2"]?.files[0].status = .uploaded(ok) }
+        check("redraws: upload progress and finish do not redraw sidebar rows",
+              p1 == (0, 0) && p2 == (0, 0) && done == (0, 0))
+
+        // Multiple files without text show "3 files".
+        session.drafts["dm2"]?.files.append(staged("two.pdf", .uploaded(ok)))
+        session.drafts["dm2"]?.files.append(staged("three.pdf", .uploaded(ok)))
+        check("redraws: three-file draft shows '3 files' preview",
+              session.hasDraft("dm2") && session.draftPreview("dm2") == "3 files")
+
+        // Removing all files clears draft flag and preview.
+        session.drafts["dm2"]?.files.removeAll()
+        check("redraws: clearing files clears draft flag and preview",
+              !session.hasDraft("dm2") && session.draftPreview("dm2").isEmpty)
+        session.stop()
     }
 
     private static func checkDropAndMemberGuard() async {

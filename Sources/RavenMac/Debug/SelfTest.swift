@@ -66,6 +66,7 @@ enum SelfTest {
         ("checkNewChannel", checkNewChannel),
         ("checkSettings", checkSettings),
         ("checkBrowserLogin", checkBrowserLogin),
+        ("checkAvatarCache", checkAvatarCache),
     ]}
 
     /// `RAVEN_ONLY=settings,unread` leaves only the groups whose name has one of those words in it.
@@ -414,10 +415,10 @@ enum SelfTest {
         guard let content = window.contentView else { return }
         func settle() async { try? await Task.sleep(for: .milliseconds(300)) }
         func focused() -> String? { (window.firstResponder as? InputTextView)?.channelID }
-        await settle()
+        await wait(until: { focused() == main })
         check("views: opening a channel focuses its composer", focused() == main)
         session.openThread(root)
-        await settle()
+        await wait(until: { Set(inputs(in: content).map(\.channelID)) == [main, thread] && focused() == thread })
         check("views: two composers, the thread's has the focus", Set(inputs(in: content).map(\.channelID)) == [main, thread] && focused() == thread)
 
         check("views: each composer wraps at its own width",
@@ -449,7 +450,7 @@ enum SelfTest {
 
         // As the input method does it: marked text, then news from outside.
         session.drafts[main] = .init(text: "typed ")
-        await settle()
+        await wait(until: { (window.firstResponder as? NSTextView)?.string == "typed " })
         if let input = window.firstResponder as? NSTextView {
             input.setSelectedRange(NSRange(location: input.string.utf16.count, length: 0))
             input.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -459,28 +460,28 @@ enum SelfTest {
             await settle()
             check("views: a live update keeps text being composed", input.hasMarkedText() && input.string == composed)
             session.drafts[main] = nil
-            await settle()
+            await wait(until: { input.string.isEmpty && !input.hasMarkedText() })
             check("views: a send still empties the composer", input.string.isEmpty && !input.hasMarkedText())
         }
         session.drafts[thread] = nil
 
         // A window opened again: the composer used last, not the one asked for last.
         session.focusComposer(thread)
-        await settle()
+        await wait(until: { focused() == thread })
         if let input = inputs(in: content).first(where: { $0.channelID == main }) { window.makeFirstResponder(input) }
         let reopened = offscreenWindow(MainView(session: session), width: 1000, height: 600)
-        await settle()
+        await wait(until: { (reopened.firstResponder as? InputTextView)?.channelID == main })
         check("views: a new window focuses the composer used last", (reopened.firstResponder as? InputTextView)?.channelID == main)
         reopened.contentView = nil
         await settle()
 
         session.reply(to: reply(10, in: thread))
-        await settle()
+        await wait(until: { focused() == thread && session.drafts[thread]?.replyTo != nil })
         let escape = #selector(NSResponder.cancelOperation)
         (window.firstResponder as? NSTextView)?.doCommand(by: escape)
         check("views: Esc first drops the quoted reply", focused() == thread && session.drafts[thread]?.replyTo == nil && session.thread != nil)
         (window.firstResponder as? NSTextView)?.doCommand(by: escape)
-        await settle()
+        await wait(until: { session.thread == nil && focused() == main })
         check("views: then closes the thread, focus returns", session.thread == nil && focused() == main)
         session.stop()
         window.contentView = nil
@@ -500,7 +501,7 @@ enum SelfTest {
         session.drafts["dm1"] = .init(text: long)
         session.openThread(root)
         let window = offscreenWindow(MainView(session: session), width: 1000, height: 600)
-        try? await Task.sleep(for: .milliseconds(300))
+        await wait(until: { inputs(in: window.contentView!).count == 2 && inputs(in: window.contentView!).allSatisfy { $0.frame.width > 0 } })
         check("views: a wrapped draft beside a thread lays out", inputs(in: window.contentView!).count == 2)
         window.contentView = nil
         session.stop()
@@ -558,7 +559,7 @@ enum SelfTest {
         func composers() -> [InputTextView] { inputs(in: host) }
         let widths: [CGFloat] = [1600, 1400, 1200, 1100, 1000, 940, 900, minimum.width]
 
-        await pause(300)
+        await wait(until: { composers().count == 1 && !splits().isEmpty })
         for _ in 0..<5 {
             session.openThread(root)
             await pause()
@@ -568,7 +569,7 @@ enum SelfTest {
         // Past the closing animation: its end would close a thread opened during it.
         await pause(600)
         session.openThread(root)
-        await pause(600)
+        await wait(until: { composers().count == 2 && splits().count == 1 })
         // One split view: column 1 and the rest.
         check("window: channel and thread are laid out", composers().count == 2 && splits().count == 1)
         for width in widths + widths.reversed() { await resize(width) }
@@ -601,14 +602,14 @@ enum SelfTest {
             }
             // A drag past the limit may have closed the panel.
             session.openThread(root)
-            await pause(200)
+            await wait(until: { composers().count == 2 })
         }
 
         session.closeThread()
         await resize(minimum.width, minimum.height)
         await pause(600)
         session.openThread(root)
-        await pause(300)
+        await wait(until: { composers().count == 2 && composers().allSatisfy { $0.visibleRect.width > 150 } })
         check("window: a thread opens at the minimum width",
               composers().count == 2 && composers().allSatisfy { $0.visibleRect.width > 150 })
         print("      window: composer widths at \(Int(minimum.width)) points: \(composers().map { Int($0.visibleRect.width) })")
@@ -740,9 +741,13 @@ enum SelfTest {
 
     // MARK: Live server
 
-    static func wait(_ name: String, _ isTrue: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(15)
+    static func wait(until isTrue: () -> Bool, for timeout: Duration = .seconds(3)) async {
+        let deadline = ContinuousClock.now + timeout
         while !isTrue(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    static func wait(_ name: String, _ isTrue: () -> Bool) async {
+        await wait(until: isTrue, for: .seconds(15))
         check(name, isTrue())
     }
 
@@ -902,7 +907,8 @@ enum SelfTest {
     }
 
     private static func checkThread(_ alice: Session, _ bob: Session, room: String) async {
-        guard let root = alice.windows[room]?.items.last(where: { $0.message.isThread })?.message else {
+        // One that Bob started: he may not be in a thread another test left behind.
+        guard let root = alice.windows[room]?.items.last(where: { $0.message.isThread && $0.message.authorID == bob.me.id })?.message else {
             return check("the channel has a thread", false)
         }
         let draft = "selftest channel \(UUID().uuidString)", answer = "selftest thread \(UUID().uuidString)"
@@ -918,8 +924,14 @@ enum SelfTest {
 
         let posted = alice.notifier.postedIDs
         let mention = "<p><span class=\"mention\" data-type=\"userMention\" data-id=\"\(alice.me.id)\" data-label=\"Alice\">@Alice</span> selftest</p>"
-        guard let inRoom = try? await bob.client.send(html: mention, to: room),
-              let inThread = try? await bob.client.send(html: mention, to: root.id) else { return check("bob can write in both", false) }
+        let inRoom: Message, inThread: Message
+        do {
+            inRoom = try await bob.client.send(html: mention, to: room)
+            inThread = try await bob.client.send(html: mention, to: root.id)
+        } catch {
+            print("      thread \(root.id): \(error)")
+            return check("bob can write in both", false)
+        }
         for sent in [inRoom, inThread] {
             await wait("it reaches alice") { alice.items(in: sent.channelID).contains { $0.message.id == sent.id } }
             alice.didSee(sent)

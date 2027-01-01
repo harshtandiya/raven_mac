@@ -113,12 +113,12 @@ extension ProfileField where Value == Bool {
 }
 
 extension RavenClient {
-    /// `currentUser` and `profile` in one request: the login needs both before it can draw.
-    public func currentUserAndProfile() async throws -> (User, Profile) {
+    /// `currentUser`, `profile` and `pinned_channels` in one request: the login needs all three before it can draw.
+    public func currentUserState() async throws -> (user: User, profile: Profile, pinnedIDs: Set<String>) {
         do {
             let row = try decoded(await http.get("raven.api.raven_users.get_current_raven_user")) { $0 }
             guard let user = User(row), let profile = Profile(row) else { throw RavenError.badResponse }
-            return (user, profile)
+            return (user, profile, Self.pinnedIDs(in: row))
         } catch RavenError.server(403, _) {
             throw RavenError.notAuthorized
         } catch RavenError.server(let status, _) where status == 404 || status == 417 {
