@@ -1,48 +1,398 @@
 import RavenKit
 import SwiftUI
+import UniformTypeIdentifiers
 
+/// The Settings window (⌘,). What lives on the site is the same in Raven on the web.
 struct SettingsView: View {
     let model: AppModel
-    @AppStorage(Notifier.enabledKey) private var notificationsEnabled = true
-    @ViewState private var isAllowedBySystem = true
-    @ViewState private var isConfirmingLogOut = false
+    @AppStorage("settingsPane", store: LocalSettings.store) private var pane = SettingsPane.Kind.profile
+    @Environment(\.appearsActive) private var appearsActive
+
+    var body: some View {
+        TabView(selection: $pane) {
+            ForEach(SettingsPane.Kind.allCases, id: \.self) { kind in
+                Tab(kind.title, systemImage: kind.symbol, value: kind) {
+                    SettingsPane(kind: kind, model: model, session: model.session)
+                }
+            }
+        }
+        // When the window opens or comes back: the web may have changed something meanwhile.
+        .task(id: model.session.map(ObjectIdentifier.init)) { await model.session?.account.load() }
+        .onChange(of: appearsActive) {
+            if appearsActive { Task { await model.session?.account.load() } }
+        }
+    }
+}
+
+/// The content of one tab.
+struct SettingsPane: View {
+    enum Kind: String, CaseIterable {
+        case profile, general, channels, notifications, account
+
+        var title: String { rawValue.capitalized }
+        var symbol: String {
+            switch self {
+            case .profile: "person.crop.circle"
+            case .general: "gearshape"
+            case .channels: "number"
+            case .notifications: "bell.badge"
+            case .account: "key"
+            }
+        }
+    }
+
+    let kind: Kind
+    let model: AppModel
+    let session: Session?
 
     var body: some View {
         Form {
-            if let session = model.session {
-                Section("Account") {
-                    LabeledContent("Name", value: session.me.fullName)
-                    LabeledContent("Site", value: session.credentials.siteURL.host() ?? "")
-                    if let version = session.site.ravenVersion { LabeledContent("Raven version", value: version) }
-                    Button("Log Out…", role: .destructive) { isConfirmingLogOut = true }
-                        .confirmationDialog("Log out of Raven?", isPresented: $isConfirmingLogOut) {
-                            Button("Log Out", role: .destructive) { model.logOut() }
-                        } message: {
-                            Text(session.unsentCount > 0
-                                ? "Messages that were not sent will be lost. You need your API key and secret to log in again."
-                                : "You need your API key and secret to log in again.")
-                        }
-                }
-            } else {
-                Section("Account") { Text("Not logged in").foregroundStyle(.secondary) }
-            }
-            Section {
-                Toggle("Notify me about direct messages and mentions", isOn: $notificationsEnabled)
-                if notificationsEnabled, !isAllowedBySystem {
-                    LabeledContent("Notifications are off for Raven in System Settings.") {
-                        Button("Open System Settings") {
-                            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
-                        }
+            if let account = session?.account, let error = account.loadError, kind != .notifications {
+                Section {
+                    LabeledContent {
+                        Button("Try Again") { Task { await account.load() } }
+                    } label: {
+                        Label(error, systemImage: "exclamationmark.triangle")
                     }
                 }
-            } header: {
-                Text("Notifications")
+            }
+            switch kind {
+            case .profile:
+                if let session { ProfileSettings(session: session) } else { loggedOut }
+            case .general: GeneralSettings(account: session?.account)
+            case .channels:
+                if let account = session?.account { ChannelSettings(account: account) } else { loggedOut }
+            case .notifications: NotificationSettings(notifier: model.notifier)
+            case .account:
+                if let session { AccountSettings(model: model, session: session) } else { loggedOut }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460)
+        .frame(width: 500)
         .fixedSize(horizontal: false, vertical: true)
-        .task { isAllowedBySystem = await model.notifier.isAllowedBySystem() }
-        .onChange(of: notificationsEnabled) { if notificationsEnabled { model.notifier.requestPermission() } }
+    }
+
+    private var loggedOut: some View {
+        Section { Text("Log in to see these settings.").foregroundStyle(.secondary) }
+    }
+}
+
+/// The label of a control: its name, what it means, and why its last save failed.
+@ViewBuilder private func settingLabel(_ title: String, _ detail: String? = nil, error: String? = nil) -> some View {
+    Text(title)
+    if let detail { Text(detail) }
+    if let error { Text(error).foregroundStyle(.red) }
+}
+
+extension AccountStore {
+    /// Saves as soon as the control changes.
+    fileprivate func binding<Value>(_ field: ProfileField<Value>) -> Binding<Value> {
+        Binding { self.profile[keyPath: field.path] } set: { self.save(field, $0) }
+    }
+
+    fileprivate func toggle(_ field: ProfileField<Bool>, _ title: String, _ detail: String? = nil) -> some View {
+        Toggle(isOn: binding(field)) { settingLabel(title, detail, error: errors[field.name]) }
+    }
+}
+
+// MARK: - Profile
+
+private struct ProfileSettings: View {
+    let session: Session
+    @ViewState private var isChoosingPhoto = false
+
+    private var account: AccountStore { session.account }
+
+    var body: some View {
+        Section {
+            HStack(spacing: 14) {
+                AvatarView(user: session.me, name: session.me.fullName, size: 64) { try await session.client.data(at: $0) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Button("Change Photo…") { isChoosingPhoto = true }
+                        if account.profile.imagePath != nil { Button("Remove Photo") { account.removePhoto() } }
+                        if account.isSavingPhoto { ProgressView().controlSize(.small) }
+                    }
+                    .disabled(account.isSavingPhoto)
+                    Text("Everyone on the site can see your photo.").font(.callout).foregroundStyle(.secondary)
+                    if let error = account.errors[AccountStore.photoKey] {
+                        Text(error).font(.callout).foregroundStyle(.red)
+                    }
+                }
+            }
+            .fileImporter(isPresented: $isChoosingPhoto, allowedContentTypes: [.image]) { result in
+                switch result {
+                case .success(let file): account.setPhoto(from: file)
+                case .failure(let error): account.report(photoError: error)
+                }
+            }
+        }
+        Section {
+            field("Full name", .fullName)
+            field("Phone", .phone, prompt: "Shown on your profile")
+        }
+        Section {
+            Picker(selection: account.binding(.availability)) {
+                ForEach(Profile.Availability.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            } label: {
+                settingLabel("Availability", error: account.errors[ProfileField<Profile.Availability>.availability.name])
+            }
+            field("Status", .status, prompt: "What are you up to?")
+        }
+    }
+
+    private func field(_ title: String, _ field: ProfileField<String>, prompt: String = "") -> some View {
+        CommitField(title: title, prompt: prompt, value: account.profile[keyPath: field.path], error: account.errors[field.name]) {
+            account.save(field, typed: $0)
+        }
+    }
+}
+
+/// A text field that saves on Return, and when it or its window loses the keyboard.
+private struct CommitField: View {
+    let title: String
+    let prompt: String
+    let value: String
+    let error: String?
+    let save: (String) -> Void
+
+    /// Nil while nothing was typed, so a value that comes from the site shows.
+    @ViewState private var draft: String?
+    @FocusState private var isFocused: Bool
+    @Environment(\.appearsActive) private var appearsActive
+
+    var body: some View {
+        TextField(text: Binding { draft ?? value } set: { draft = AccountStore.limited($0) }, prompt: Text(prompt)) {
+            settingLabel(title, error: error)
+        }
+        .focused($isFocused)
+        .onSubmit(commit)
+        .onChange(of: isFocused) { if !isFocused { commit() } }
+        // Closing the window takes no focus away from the field.
+        .onChange(of: appearsActive) { if !appearsActive { commit() } }
+        .onDisappear(perform: commit)
+    }
+
+    private func commit() {
+        guard let typed = draft else { return }
+        draft = nil
+        if typed != value { save(typed) }
+    }
+}
+
+// MARK: - General
+
+private struct GeneralSettings: View {
+    /// Nil when logged out, and then only what stays on this Mac shows.
+    let account: AccountStore?
+    @AppStorage(LocalSettings.appearanceKey, store: LocalSettings.store) private var appearance = Appearance.automatic
+    @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
+
+    var body: some View {
+        Section {
+            Picker("Appearance", selection: $appearance) {
+                ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .onChange(of: appearance) { Appearance.apply() }
+            if let account {
+                Picker(selection: Binding { account.profile.is24Hour ?? false } set: { account.save(.timeFormat, $0) }) {
+                    Text("12-hour").tag(false)
+                    Text("24-hour").tag(true)
+                } label: {
+                    settingLabel("Time format", error: account.errors[ProfileField<Bool?>.timeFormat.name])
+                }
+            }
+        }
+        Section("Messages") {
+            Picker(selection: $returnAddsLine) {
+                Text("Sends the message").tag(false)
+                Text("Adds a new line").tag(true)
+            } label: {
+                settingLabel("Return key", returnAddsLine ? "⌘Return sends the message." : "Shift-Return adds a new line.")
+            }
+            QuickReactions()
+            account?.toggle(.readReceipts, "Send read receipts", "When off, you can't see other people's either.")
+        }
+        if let account {
+            Section {
+                account.toggle(.opensChannel, "Open the last channel automatically")
+                account.toggle(.opensDirectMessage, "Open the last direct message automatically")
+            }
+        }
+    }
+}
+
+/// The four emoji on the toolbar over a message. Typed, or picked in the system's palette.
+struct QuickReactions: View {
+    @AppStorage(LocalSettings.reactionsKey, store: LocalSettings.store) private var stored = LocalSettings.defaultReactions
+    @FocusState private var focused: Int?
+
+    var body: some View {
+        LabeledContent {
+            HStack(spacing: 6) {
+                ForEach(0..<4, id: \.self) { slot in
+                    TextField("Reaction \(slot + 1)", text: emoji(slot))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.center)
+                        .frame(width: 40)
+                        .focused($focused, equals: slot)
+                }
+                Button("Emoji & Symbols", systemImage: "face.smiling") {
+                    if focused == nil { focused = 0 }
+                    // After the field has the keyboard: the palette types into what has it.
+                    Task { NSApp.orderFrontCharacterPalette(nil) }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Emoji & Symbols")
+            }
+        } label: {
+            Text("Quick reactions")
+            Text("On the toolbar over a message.")
+            if stored != LocalSettings.defaultReactions {
+                Button("Use the Defaults") { stored = LocalSettings.defaultReactions }.buttonStyle(.link)
+            }
+        }
+    }
+
+    private func emoji(_ slot: Int) -> Binding<String> {
+        Binding { LocalSettings.reactions(stored)[slot] } set: { text in
+            if let next = LocalSettings.reactions(LocalSettings.reactions(stored), typing: text, into: slot) {
+                stored = next.joined(separator: " ")
+            }
+        }
+    }
+}
+
+// MARK: - Channels
+
+private struct ChannelSettings: View {
+    let account: AccountStore
+
+    var body: some View {
+        Section {
+            account.toggle(
+                .onlyRecentChannels, "Only channels with recent activity",
+                "Hides channels without a message in the last 30 days.")
+            account.toggle(.onlyJoinedChannels, "Only channels I have joined", "Hides public channels you have not joined.")
+        } footer: {
+            Text("As on the web, these apply in a workspace with \(ChatLogic.crowded) or more channels. Favourites, unread channels, Open channels and the one you are in always show.")
+                .foregroundStyle(.secondary)
+        }
+        Section {
+            Picker(selection: account.binding(.sortsByName)) {
+                Text("Name").tag(true)
+                Text("Recent activity").tag(false)
+            } label: {
+                settingLabel("Sort channels by", error: account.errors[ProfileField<Bool>.sortsByName.name])
+            }
+        }
+    }
+}
+
+// MARK: - Notifications
+
+private struct NotificationSettings: View {
+    let notifier: Notifier
+    @AppStorage(Notifier.enabledKey) private var isEnabled = true
+    @ViewState private var isAllowedBySystem = true
+
+    var body: some View {
+        Section {
+            Toggle("Notify me about direct messages and mentions", isOn: $isEnabled)
+            if isEnabled, !isAllowedBySystem {
+                LabeledContent("Notifications are off for Raven in System Settings.") {
+                    Button("Open System Settings") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+                    }
+                }
+            }
+        }
+        .task { isAllowedBySystem = await notifier.isAllowedBySystem() }
+        .onChange(of: isEnabled) { if isEnabled { notifier.requestPermission() } }
+    }
+}
+
+// MARK: - Account
+
+private struct AccountSettings: View {
+    let model: AppModel
+    let session: Session
+    @ViewState private var isConfirmingLogOut = false
+    @ViewState private var isConfirmingOthers = false
+    @ViewState private var isEndingOthers = false
+    /// What came of "Log Out Other Devices".
+    @ViewState private var othersResult: (text: String, isFailure: Bool)?
+
+    private var isBrowserLogin: Bool { session.credentials.oauth != nil }
+
+    var body: some View {
+        Section {
+            LabeledContent("Site", value: session.credentials.siteURL.host() ?? "")
+            LabeledContent("Name", value: session.me.fullName)
+            if let version = session.site.ravenVersion { LabeledContent("Raven version", value: version) }
+        }
+        Section {
+            LabeledContent {
+                Button("Change Password…") { NSWorkspace.shared.open(session.client.changePasswordURL) }
+            } label: {
+                settingLabel("Password", "Opens the site in your browser.")
+            }
+            LabeledContent {
+                if isEndingOthers { ProgressView().controlSize(.small) }
+                Button("Log Out Other Devices…") { isConfirmingOthers = true }
+                    .disabled(isEndingOthers)
+                    .confirmationDialog("Log out your other devices?", isPresented: $isConfirmingOthers) {
+                        Button(isBrowserLogin ? "Log Out All Devices" : "Log Out Other Devices", role: .destructive, action: logOutOthers)
+                    } message: {
+                        Text(isBrowserLogin
+                            ? "The Raven app is logged out on your phones and computers, and they stop getting notifications. This Mac is logged out too, because you logged in through the browser."
+                            : "The Raven app is logged out on your phones and computers, and they stop getting notifications. This Mac stays logged in, because it uses an API key. Web browsers stay logged in too.")
+                    }
+            } label: {
+                Text("Other devices")
+                if let othersResult {
+                    Text(othersResult.text).foregroundStyle(othersResult.isFailure ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                }
+            }
+            LabeledContent("This Mac") {
+                Button("Log Out…", role: .destructive) { isConfirmingLogOut = true }
+                    .confirmationDialog("Log out of Raven?", isPresented: $isConfirmingLogOut) {
+                        Button("Log Out", role: .destructive) { model.logOut() }
+                    } message: {
+                        Text(logOutMessage)
+                    }
+            }
+        }
+        Section {
+            LabeledContent {
+                Button("Open in Browser") { NSWorkspace.shared.open(session.client.webAppURL) }
+            } label: {
+                settingLabel("More settings on the web", "Users, workspaces, emoji, agents, webhooks and the rest.")
+            }
+        }
+    }
+
+    private var logOutMessage: String {
+        let again = isBrowserLogin
+            ? "You log in again through your browser."
+            : "You need your API key and secret to log in again."
+        return session.unsentCount > 0 ? "Messages that were not sent will be lost. \(again)" : again
+    }
+
+    private func logOutOthers() {
+        isEndingOthers = true
+        othersResult = nil
+        Task {
+            defer { isEndingOthers = false }
+            do {
+                try await session.account.logOutOtherDevices()
+                // The token of this login is gone with the others.
+                if isBrowserLogin { model.logOut() } else { othersResult = ("Your other devices are logged out.", false) }
+            } catch {
+                othersResult = ("Couldn't log them out. \(error.userText)", true)
+            }
+        }
     }
 }

@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) { model.start() }
 
+    func application(_ application: NSApplication, open urls: [URL]) { urls.forEach(model.openURL) }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -133,7 +135,9 @@ struct RootView: View {
         case .connecting:
             ProgressView("Connecting…").controlSize(.small)
         case .loggedOut(let message):
-            LoginView(message: message, previous: model.rejectedLogin, logIn: model.logIn)
+            LoginView(
+                message: message, previous: model.rejectedLogin, logIn: model.logIn, step: model.browserStep,
+                continueInBrowser: model.logInInBrowser, cancel: model.cancelBrowserLogin)
         case .failed(let message, let credentials):
             ContentUnavailableView {
                 Label("Can't Connect", systemImage: "wifi.exclamationmark")

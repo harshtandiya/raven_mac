@@ -1,5 +1,19 @@
 import Foundation
 
+extension Channel {
+    /// The name Raven gives a channel for what was typed: lower case, with hyphens for spaces. Empty for only spaces.
+    public static func serverName(_ typed: String) -> String {
+        typed.split(whereSeparator: \.isWhitespace).joined(separator: "-").lowercased()
+    }
+
+    /// Whether a name in the server's form may be used. It becomes part of the channel's id and web address, and the
+    /// server does not check it. Combining marks are in, or Hindi and many others could not be written.
+    public static func isAllowedName(_ name: String) -> Bool {
+        name.unicodeScalars.count <= 50
+            && name.wholeMatch(of: /[\p{L}\p{M}\p{Nd}_\-]+/.matchingSemantics(.unicodeScalar)) != nil
+    }
+}
+
 /// The calls behind workspaces, threads, notifications, saved messages and presence.
 extension RavenClient {
     /// The workspaces the user is in, in the user's own order, and apart from them those the user can join.
@@ -73,6 +87,18 @@ extension RavenClient {
         } catch RavenError.server(409, _) {
             // DuplicateEntryError.
         }
+    }
+
+    /// A new channel in a workspace, with me as its admin. The server refuses a name the workspace has already.
+    public func createChannel(_ name: String, kind: Channel.Kind, about: String, in workspace: String) async throws -> Channel {
+        let reply = try await http.post("frappe.client.insert", ["doc": [
+            "doctype": "Raven Channel", "channel_name": Channel.serverName(name), "type": kind.rawValue,
+            "workspace": workspace, "channel_description": about,
+        ]])
+        var channel = try decoded(reply, Channel.init)
+        // The document does not say it, and the server has just made me a member.
+        channel.isMember = true
+        return channel
     }
 
     public func leave(_ channelID: String) async throws {

@@ -64,6 +64,50 @@ struct PagesTests {
         #expect(calls("toggle.test")[0].body == ["channel_id": "b"])
     }
 
+    @Test(arguments: [
+        ("design", "design"), ("  Design Review ", "design-review"), ("a  b\tc\u{a0}d", "a-b-c-d"), ("Q3-Plan", "q3-plan"),
+        ("डिज़ाइन समीक्षा", "डिज़ाइन-समीक्षा"), ("ÉQUIPE Ünit", "équipe-ünit"), ("企画 会議", "企画-会議"), ("   ", ""), ("", ""),
+    ])
+    func aChannelNameIsLowerCaseWithHyphens(typed: String, expected: String) {
+        #expect(Channel.serverName(typed) == expected)
+    }
+
+    @Test(arguments: [
+        ("design-review_2", true), ("डिज़ाइन-समीक्षा", true), ("企画-会議", true), ("équipe-१२३", true),
+        (String(repeating: "a", count: 50), true), (String(repeating: "a", count: 51), false),
+        ("a/b", false), ("a.b", false), ("a?b#c", false), ("what's-new", false), ("party-🎉", false), ("a b", false), ("", false),
+    ])
+    func aChannelNameKeepsToLettersDigitsAndHyphens(name: String, isAllowed: Bool) {
+        #expect(Channel.isAllowedName(name) == isAllowed)
+    }
+
+    @Test func creatingAChannelSendsItsDocument() async throws {
+        let client = replying("create.test", #"""
+            {"name": "Acme-design-review", "channel_name": "design-review", "type": "Private", "workspace": "Acme",
+             "channel_description": "Crit & <notes>", "is_direct_message": 0, "is_archived": 0}
+            """#)
+        let channel = try await client.createChannel(" Design Review", kind: .private, about: "Crit & <notes>", in: "Acme")
+        #expect(channel == Channel(
+            id: "Acme-design-review", name: "design-review", kind: .private, workspace: "Acme", about: "Crit & <notes>"))
+        let call = try #require(calls("create.test").first)
+        #expect(call.method == "frappe.client.insert" && call.body == ["doc": [
+            "doctype": "Raven Channel", "channel_name": "design-review", "type": "Private", "workspace": "Acme",
+            "channel_description": "Crit & <notes>",
+        ]])
+    }
+
+    @Test func aTakenNameComesBackInTheServersWords() async {
+        StubProtocol.answer("taken.test") { _ in
+            .init(status: 417, body: #"{"_server_messages": "[\"{\\\"message\\\": \\\"A channel with this name already exists.\\\"}\"]"}"#)
+        }
+        // A secret of its own: the helper's one letter would be blanked out of the message.
+        let credentials = Credentials(siteURL: URL(string: "https://taken.test")!, apiKey: "key", apiSecret: "secret-9f2")
+        let client = RavenClient(credentials: credentials, session: StubProtocol.session)
+        await #expect(throws: RavenError.server(status: 417, message: "A channel with this name already exists.")) {
+            try await client.createChannel("general", kind: .public, about: "", in: "Acme")
+        }
+    }
+
     @Test func threadListsAskForTheRightThing() async throws {
         let client = replying("threads.test", "[]")
         _ = try await client.threads(.mine, search: "", unreadOnly: false, offset: 0, limit: 10)

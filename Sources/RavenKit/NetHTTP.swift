@@ -38,22 +38,36 @@ struct SiteHTTP: Sendable {
 
     func data(at path: String) async throws -> Data {
         guard let url = fileURL(path) else { throw RavenError.badResponse }
-        var request = URLRequest(url: url)
-        if Self.wantsSecret(url) { authorize(&request) }
-        return try await send(request)
+        return try await send(URLRequest(url: url), withSecret: Self.wantsSecret(url))
     }
 
-    /// Adds the secret only for this site's own origin, over TLS or on this Mac.
-    func authorize(_ request: inout URLRequest) {
-        guard let credentials, let url = request.url, let origin = url.origin,
-              origin == siteURL.origin || origin == credentials.liveURL.origin, url.isSafeForSecrets
-        else { return }
-        request.setValue("token \(credentials.apiKey):\(credentials.apiSecret)", forHTTPHeaderField: "Authorization")
+    /// Adds the secret only for this site's own origin, over TLS or on this Mac. A browser login passes the token
+    /// to send as `bearer`; without one, its request goes out bare.
+    func authorize(_ request: inout URLRequest, bearer: String? = nil) {
+        guard let credentials, mayCarrySecret(request.url) else { return }
+        if credentials.oauth == nil {
+            request.setValue("token \(credentials.apiKey):\(credentials.apiSecret)", forHTTPHeaderField: "Authorization")
+        } else if let bearer {
+            request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+        }
     }
 
-    func redacted(_ text: String) -> String {
-        guard let secret = credentials?.apiSecret, !secret.isEmpty else { return text }
-        return text.replacingOccurrences(of: secret, with: "•••")
+    private func mayCarrySecret(_ url: URL?) -> Bool {
+        guard let credentials, let url, let origin = url.origin, url.isSafeForSecrets else { return false }
+        // Tokens know their own site, and go nowhere else even if the address in the credentials says otherwise.
+        if let oauth = credentials.oauth, siteURL.origin != oauth.tokens.siteURL.origin { return false }
+        return origin == siteURL.origin || origin == credentials.liveURL.origin
+    }
+
+    /// `sent` is the request's own Authorization header: a token that has been renewed since must not show either.
+    func redacted(_ text: String, sent: String? = nil) -> String {
+        let tokens = credentials?.oauth?.tokens
+        let secrets = [
+            credentials?.apiSecret, tokens?.accessToken, tokens?.refreshToken,
+            sent?.split(whereSeparator: { $0 == " " || $0 == ":" }).last.map(String.init),
+        ]
+        return secrets.compactMap(\.self).filter { !$0.isEmpty }
+            .reduce(text) { $0.replacingOccurrences(of: $1, with: "•••") }
     }
 
     /// Like JavaScript's encodeURIComponent. URLComponents leaves "+" alone, and Frappe reads that as a space.
@@ -69,7 +83,6 @@ struct SiteHTTP: Sendable {
         guard let url = URL(string: text, relativeTo: siteURL)?.absoluteURL else { throw RavenError.badResponse }
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        authorize(&request)
         return request
     }
 
@@ -79,7 +92,27 @@ struct SiteHTTP: Sendable {
         return reply.fields["message"]
     }
 
-    private func send(_ request: URLRequest) async throws -> Data {
+    /// A browser login's token is renewed before it runs out, and once after a 401. Then the request goes out a
+    /// second time, which is safe even for a message: a 401 means the site did not take it.
+    private func send(_ request: URLRequest, withSecret: Bool = true) async throws -> Data {
+        var request = request
+        guard withSecret, let oauth = credentials?.oauth, mayCarrySecret(request.url) else {
+            if withSecret { authorize(&request) }
+            return try await perform(request)
+        }
+        let token = try await oauth.accessToken(replacing: nil, over: session)
+        authorize(&request, bearer: token)
+        do {
+            return try await perform(request)
+        } catch RavenError.notAuthorized {
+            let newer = try await oauth.accessToken(replacing: token, over: session)
+            guard newer != token else { throw RavenError.notAuthorized }
+            authorize(&request, bearer: newer)
+            return try await perform(request)
+        }
+    }
+
+    private func perform(_ request: URLRequest) async throws -> Data {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
@@ -90,11 +123,13 @@ struct SiteHTTP: Sendable {
         switch status {
         case 200..<300: return data
         case 401 where request.value(forHTTPHeaderField: "Authorization") != nil: throw RavenError.notAuthorized
-        default: throw RavenError.server(status: status, message: redacted(WireError.text(in: data, status: status)))
+        default:
+            let sent = request.value(forHTTPHeaderField: "Authorization")
+            throw RavenError.server(status: status, message: redacted(WireError.text(in: data, status: status), sent: sent))
         }
     }
 
-    private static func readable(_ error: any Error) -> any Error {
+    static func readable(_ error: any Error) -> any Error {
         guard let error = error as? URLError else { return error }
         switch error.code {
         case .cancelled:

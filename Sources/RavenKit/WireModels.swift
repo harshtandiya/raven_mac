@@ -8,7 +8,8 @@ extension SiteInfo {
             // Frappe's own default when the setting is empty.
             timeZone: TimeZone(identifier: row.string("system_timezone") ?? "Asia/Kolkata") ?? .gmt,
             ravenVersion: row.string("raven_version"),
-            frappeVersion: row.string("frappe_version")
+            frappeVersion: row.string("frappe_version"),
+            clientID: row.string("client_id")
         )
     }
 }

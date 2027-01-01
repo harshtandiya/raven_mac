@@ -10,7 +10,7 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 - Build and test only through `scripts/`. All caches stay in `.build/`, nothing is installed on the Mac.
 - `RavenKit` has no UI and no main-actor default. `RavenMac` is main-actor by default.
 - Message HTML and file names are untrusted. Never use a web view or `NSAttributedString(html:)`.
-- The API secret goes only to the site's own origin. It never goes into logs or errors.
+- The API secret and the OAuth tokens go only to the site's own origin. They never go into logs or errors.
 - Server timestamps stay raw strings. They sort correctly, and only the UI turns them into dates.
 
 ## Layout
@@ -37,6 +37,7 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 
 - **Own Socket.IO client.** Raven needs one namespace and plain JSON events. The Swift library is old and pulls in Starscream.
 - **`NSTableView` for the transcript.** It keeps the scroll position when older pages load. `LazyVStack` guesses heights and jumps.
+- **Browser login.** Raven's mobile flow: OAuth code with PKCE in `ASWebAuthenticationSession`, never a web view. All copies of `Credentials` share one `OAuthLogin`, so the app refreshes once; Frappe rotates the refresh token. The socket server checks each new room with the token of the handshake, so the first room joined after a refresh opens a new connection.
 - **Ad-hoc signing.** There is no certificate on this Mac. After a rebuild, macOS asks once before the app can read its Keychain item. Debug builds can take a login from the environment to avoid that.
 - **`@ViewState` instead of `@State`.** In the macOS 27 SDK `@State` is a macro whose plugin ships only with Xcode. `ViewState` in `App.swift` is an alias for the old property wrapper.
 - **Columns.** Only column 1 is a `NavigationSplitView` column. The list, the conversation and a thread beside it are in the detail, side by side. A thread in the Threads area takes column 3 instead (`selectedID` is nil). Column 1 folds away when a thread does not fit and comes back when it does. The spec is `docs/two-tier.md`.

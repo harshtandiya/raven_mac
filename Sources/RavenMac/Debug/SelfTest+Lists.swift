@@ -102,6 +102,7 @@ extension SelfTest {
                 } else {
                     print("skip threads filter: no accent blue, no screen capture")
                 }
+                await checkOtherThreads(session, picker, in: window, threads, suffix)
             } else {
                 check("threads filter: there is a search field and a segmented control", false)
             }
@@ -109,6 +110,24 @@ extension SelfTest {
             window.contentView = nil
             session.stop()
         }
+    }
+
+    /// VoiceOver's press, which needs no made-up mouse: one control, two choices, and it says which is picked.
+    private static func checkOtherThreads(
+        _ session: Session, _ picker: NSSegmentedControl, in window: NSWindow, _ threads: [ThreadItem], _ suffix: String
+    ) async {
+        func choices() -> [NSObject] { (picker.cell?.accessibilityChildren() ?? []).compactMap { $0 as? NSObject } }
+        func picked() -> [Int?] { choices().map { ($0.value(forKey: "accessibilityValue") as? NSNumber)?.intValue } }
+        check("threads filter: two choices, and the first is said to be picked (\(suffix))",
+              choices().count == 2 && picked() == [1, 0])
+        guard choices().count == 2 else { return }
+        _ = choices()[1].perform(NSSelectorFromString("accessibilityPerformPress"))
+        // The list changes with the press, not after any motion.
+        check("threads filter: a press lists the other threads at once (\(suffix))", session.threadScope == .other)
+        session.threadList.seed(threads)
+        try? await Task.sleep(for: .milliseconds(500))
+        check("threads filter: and the second is said to be picked (\(suffix))", picked() == [0, 1])
+        if let bitmap = capture(window) { save(bitmap, as: "lists-threads-other-\(suffix)") }
     }
 
     /// "Not Joined" opens and folds on a click.

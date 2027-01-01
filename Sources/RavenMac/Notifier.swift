@@ -16,6 +16,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     override init() {
         super.init()
+        // The appearance from Settings, before the first window. This is the first thing of ours that runs at launch.
+        Appearance.apply()
         center?.delegate = self
         UserDefaults.standard.register(defaults: [Self.enabledKey: true])
     }

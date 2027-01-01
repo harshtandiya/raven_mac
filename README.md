@@ -52,7 +52,7 @@ scripts/swift.sh test
 
 The app is signed ad hoc. After a rebuild, macOS can ask you again to allow access to the Keychain.
 
-To log in, use the address of your Frappe site, an API key and an API secret. The site must use https, except on localhost.
+To log in, type the address of your Frappe site and press Continue. You log in on the site's own page, in your browser. A site with an older Raven asks for an API key and API secret instead, and you can choose that yourself. The site must use https, except on localhost.
 
 ## More
 

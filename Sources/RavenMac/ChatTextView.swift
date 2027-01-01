@@ -34,9 +34,10 @@ struct ChatTextView: NSViewRepresentable {
         }
 
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
-            let isShiftReturn = selector == #selector(NSResponder.insertNewline)
-                && NSApp.currentEvent?.modifierFlags.contains(.shift) == true
-            if isShiftReturn {
+            // Shift-Return adds a line, and Return does too when Settings says so. ⌘Return then sends.
+            let addsLine = selector == #selector(NSResponder.insertNewline)
+                && (LocalSettings.returnAddsLine || NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+            if addsLine {
                 view.insertNewlineIgnoringFieldEditor(nil)
                 return true
             }
@@ -127,6 +128,13 @@ final class InputTextView: NSTextView {
     var wantsFocus: () -> Bool = { false }
     /// The session asked for this input by name: a click, ⌘K, ⌥↑ and ⌥↓ do.
     var isAskedFor = false
+
+    /// ⌘Return sends, whatever Return does.
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.contains(.command), event.keyCode == 36 || event.keyCode == 76, !hasMarkedText(),
+              let input = delegate as? ChatTextView.Coordinator else { return super.keyDown(with: event) }
+        _ = input.parent.onCommand(#selector(NSResponder.insertNewline(_:)))
+    }
 
     // Only the input in use: two of them can appear at once.
     override func viewDidMoveToWindow() {

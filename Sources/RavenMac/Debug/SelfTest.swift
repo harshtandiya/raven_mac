@@ -37,6 +37,7 @@ enum SelfTest {
                 await checkThreads()
                 await checkThreadViews()
                 checkAreas()
+                await checkUnread()
                 await checkLists()
                 await checkColumns()
                 await checkStateFixes()
@@ -48,6 +49,9 @@ enum SelfTest {
                 await checkInput()
                 await checkMessages()
                 await checkPanePolish()
+                await checkNewChannel()
+                await checkSettings()
+                await checkBrowserLogin()
             }
             print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
             exit(failures == 0 ? 0 : 1)
@@ -632,7 +636,7 @@ enum SelfTest {
         }
         return Session(
             credentials: Credentials(siteURL: URL(string: "http://127.0.0.1:9")!, apiKey: "", apiSecret: ""),
-            site: SiteInfo(siteName: "chat.example.com", timeZone: .gmt), me: users[0], users: users, channels: channels,
+            site: SiteInfo(siteName: "chat.example.com", timeZone: .gmt, ravenVersion: "3.0.0"), me: users[0], users: users, channels: channels,
             unread: ["design": 3, "dm2": 120, "random": 9], notifier: Notifier(), client: client
         )
     }
@@ -737,6 +741,9 @@ enum SelfTest {
         await checkThreadsLive(aliceLogin, bobLogin, room: room)
         await checkFirstMessage(alice, bob, dm: dm)
         await checkLogin(aliceLogin)
+        await checkNewChannelLive(aliceLogin, bobLogin)
+        await checkSettingsLive(aliceLogin)
+        await checkBrowserLoginLive(aliceLogin, bobLogin)
         for channel in [dm, room] {
             await deleteTestMessages(of: alice, in: channel)
             await deleteTestMessages(of: bob, in: channel)

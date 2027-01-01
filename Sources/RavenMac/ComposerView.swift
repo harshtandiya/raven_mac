@@ -6,6 +6,7 @@ struct ComposerView: View {
     let channelID: String
     /// The input with the keyboard. By channel, since this view outlives a switch.
     @ViewState private var focusedID: String?
+    @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
 
     var body: some View {
         Group {
@@ -58,7 +59,7 @@ struct ComposerView: View {
                 // Disabled, AppKit only dims the tint: dimmed black is a heavy block that looks pressed.
                 .tint(session.canSend(in: channelID) ? Theme.button : Theme.fill)
                 .disabled(!session.canSend(in: channelID))
-                .help("Send (Return)")
+                .help(returnAddsLine ? "Send (⌘Return)" : "Send (Return)")
             }
         }
     }

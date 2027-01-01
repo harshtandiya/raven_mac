@@ -81,7 +81,7 @@ private struct SystemMessage: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(date, format: .dateTime.hour().minute()).monospacedDigit().fixedSize()
+            Text(Clock.shared.time(date)).monospacedDigit().fixedSize()
             Text(text)
         }
         .font(.system(size: 12))
@@ -158,9 +158,9 @@ private struct MessageRow: View {
                     .padding(.horizontal, 4).padding(.vertical, 1)
                     .background(Theme.fill, in: .rect(cornerRadius: 4))
             }
-            Text(date, format: .dateTime.hour().minute())
+            Text(Clock.shared.time(date))
                 .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
-                .help(date.formatted(date: .complete, time: .standard))
+                .help(date.formatted(Date.FormatStyle(date: .complete, time: .standard, locale: Clock.shared.locale)))
         }
     }
 
@@ -226,7 +226,7 @@ private struct MessageRow: View {
         case .sending: ", sending"
         case .failed: ", not sent"
         }
-        return "\(name), \(date.formatted(date: .omitted, time: .shortened))\(state). \(message.plainText.prefix(300))"
+        return "\(name), \(Clock.shared.time(date))\(state). \(message.plainText.prefix(300))"
     }
 }
 
@@ -256,7 +256,7 @@ private struct GutterTime: View {
 
     var body: some View {
         if model.hoveredID == rowID {
-            Text(date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
+            Text(date.formatted(Date.FormatStyle(locale: Clock.shared.locale).hour(.defaultDigits(amPM: .omitted)).minute()))
                 .font(.system(size: 11)).monospacedDigit().foregroundStyle(.tertiary).fixedSize()
                 .frame(width: 32)
                 .padding(.top, 3)
@@ -271,7 +271,7 @@ struct HoverToolbar: View {
     let canCreateThread: Bool
     let model: TranscriptModel
 
-    private static let quickReactions = ["👍", "✅", "👀", "🎉"]
+    @AppStorage(LocalSettings.reactionsKey, store: LocalSettings.store) private var quickReactions = LocalSettings.defaultReactions
     private static let moreReactions = [
         "❤️", "😂", "🙏", "🙌", "👏", "🔥", "💯", "🚀", "😄", "😊", "😍", "🤔", "😅", "😢", "😮", "👎", "💪", "➕", "⭐️",
     ]
@@ -280,7 +280,7 @@ struct HoverToolbar: View {
         if let message {
             let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             HStack(spacing: 1) {
-                ForEach(Self.quickReactions, id: \.self) { emoji in
+                ForEach(LocalSettings.reactions(quickReactions), id: \.self) { emoji in
                     ToolbarButton(title: "React with \(emoji)", action: { model.react(message, emoji) }) { Text(emoji) }
                 }
                 ToolbarButton(title: "Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }

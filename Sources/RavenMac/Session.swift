@@ -21,8 +21,9 @@ final class Session {
 
     let credentials: Credentials
     let site: SiteInfo
-    let me: User
-    private(set) var users: [String: User]
+    /// Settings can change my name and photo.
+    var me: User
+    var users: [String: User]
     var channels: [String: Channel] = [:] {
         didSet {
             channelNames = channels.mapValues { title(of: $0) }
@@ -30,12 +31,16 @@ final class Session {
         }
     }
     private(set) var channelNames: [String: String] = [:]
-    var unread: [String: Int] { didSet { updateBadge() } }
+    var unread: [String: Int] { didSet { updateBadge(); holdUnread() } }
     /// Unread mentions by channel or thread id.
-    var mentions: [String: Set<String>] = [:] { didSet { updateBadge() } }
+    var mentions: [String: Set<String>] = [:] { didSet { updateBadge(); holdUnread() } }
 
     /// The conversation in column 3. Nil when column 3 is empty or shows a thread on its own.
-    private(set) var selectedID: String?
+    private(set) var selectedID: String? { didSet { if oldValue != selectedID { releaseUnread() } } }
+    /// The places column 2 keeps for the open channel and for those stepped past.
+    var unreadHolds: [String: SidebarHold] = [:]
+    /// The row the open channel had when it was opened.
+    var openPlace: SidebarPlace?
     /// A thread: beside `selectedID`, or in column 3 when that is nil.
     private(set) var thread: OpenThread?
     /// A click opened it, so its card may come in with motion.
@@ -45,6 +50,7 @@ final class Session {
     var area = Area.directMessages {
         didSet {
             rememberArea()
+            if oldValue != area { releaseUnread() }
             // Its field is empty when the area comes back.
             if oldValue == .threads, area != .threads { threadSearch = "" }
         }
@@ -52,7 +58,7 @@ final class Session {
     var workspaces: [Workspace] = []
     /// Public ones I am not in. Kept apart, so none of them can look joined.
     var joinableWorkspaces: [Workspace] = []
-    var pinnedIDs: Set<String> = []
+    var pinnedIDs: Set<String> = [] { didSet { if oldValue != pinnedIDs { keepPlace() } } }
     /// Who is in a channel, for the faces in its header.
     var memberIDs: [String: [String]] = [:]
     var threadSummaries: [String: ThreadSummary] = [:]
@@ -129,6 +135,8 @@ final class Session {
 
     @ObservationIgnored let client: RavenClient
     @ObservationIgnored let notifier: Notifier
+    /// My settings on the site.
+    let account: AccountStore
     /// The running loads of a conversation, for those who wait for them.
     @ObservationIgnored private var loadTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var olderTasks: [String: Task<Void, Never>] = [:]
@@ -169,7 +177,8 @@ final class Session {
 
     init(
         credentials: Credentials, site: SiteInfo, me: User, users: [User], channels: [Channel],
-        unread: [String: Int], mentions: [String: [String: String]] = [:], notifier: Notifier, client: RavenClient? = nil
+        unread: [String: Int], mentions: [String: [String: String]] = [:], notifier: Notifier, client: RavenClient? = nil,
+        profile: Profile? = nil
     ) {
         self.credentials = credentials
         self.site = site
@@ -178,6 +187,9 @@ final class Session {
         self.unread = unread
         self.notifier = notifier
         self.client = client ?? RavenClient(credentials: credentials)
+        account = AccountStore(
+            profile: profile ?? Profile(id: me.id, fullName: me.fullName, imagePath: me.imagePath), client: self.client)
+        account.onChange = { [weak self] in self?.noteProfile($0) }
         setChannels(channels)
         addMentions(mentions)
     }
@@ -185,7 +197,7 @@ final class Session {
     static func open(_ credentials: Credentials, notifier: Notifier) async throws -> Session {
         let client = RavenClient(credentials: credentials)
         async let site = RavenClient.siteInfo(for: credentials.siteURL)
-        async let me = client.currentUser()
+        async let me = client.currentUserAndProfile()
         async let users = client.users()
         async let channels = client.channels()
         async let unread = client.unreadCounts()
@@ -193,8 +205,8 @@ final class Session {
         async let mentions = try? client.unreadMentions()
         // The site comes first: its error says more than the failed calls that follow from it.
         return try await Session(
-            credentials: credentials, site: site, me: me, users: users, channels: channels,
-            unread: unread, mentions: mentions ?? [:], notifier: notifier
+            credentials: credentials, site: site, me: me.0, users: users, channels: channels,
+            unread: unread, mentions: mentions ?? [:], notifier: notifier, profile: me.1
         )
     }
 

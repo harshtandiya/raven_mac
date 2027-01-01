@@ -8,7 +8,7 @@ extension SelfTest {
     static func checkAreas() {
         let session = syntheticSession()
         session.show(.workspace("Acme"))
-        check("areas: a workspace opens its first channel", session.selectedID == "design")
+        check("areas: a workspace opens its first channel with nothing unread", session.selectedID == "general")
         session.select("general")
         session.show(.directMessages)
         check("areas: DMs open the newest conversation", session.selectedID == "dm4")

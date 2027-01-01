@@ -13,16 +13,32 @@ final class AppModel {
         case ready(Session)
     }
 
+    /// Where a browser login stands. Kept here, so closing the window does not lose a login that waits.
+    enum BrowserStep: Equatable {
+        case idle, checking, waiting, finishing
+        /// The site has no client for this app.
+        case unsupported
+        case failed(String)
+    }
+
     private(set) var phase = Phase.connecting
     var session: Session? { if case .ready(let session) = phase { session } else { nil } }
     /// The login the site turned down, so the form can start with its addresses.
     private(set) var rejectedLogin: Credentials?
+    private(set) var browserStep = BrowserStep.idle
+    /// The wait for the browser, while there is one.
+    @ObservationIgnored private(set) var browser: BrowserLogin?
+    @ObservationIgnored private var browserTask: Task<Void, Never>?
+    /// The tokens of the current browser login. What an earlier one still does is ignored.
+    @ObservationIgnored private var oauth: OAuthLogin?
 
     /// Set by the main window. Opens it again after the user closed it.
     @ObservationIgnored var openMainWindow: () -> Void = {}
     @ObservationIgnored let notifier = Notifier()
     /// A clicked notification can start the app, before there is a session to show it in.
     @ObservationIgnored private var channelToOpen: String?
+    /// For the session that is still opening.
+    @ObservationIgnored private var pendingNotice: String?
     /// Goes up with every login and logout. An answer that belongs to an earlier one is dropped.
     @ObservationIgnored private var generation = 0
 
@@ -47,14 +63,16 @@ final class AppModel {
         let started = nextGeneration()
         session?.stop()
         phase = .connecting
+        watch(credentials)
         do {
             let session = try await Session.open(credentials, notifier: notifier)
             if started == generation { begin(session) }
         } catch {
             guard started == generation else { return }
             if error as? RavenError == .notAuthorized { rejectedLogin = credentials }
+            let what = credentials.oauth == nil ? "key" : "login"
             phase = error as? RavenError == .notAuthorized
-                ? .loggedOut(message: "The site no longer accepts your key. Please log in again.")
+                ? .loggedOut(message: "The site no longer accepts your \(what). Please log in again.")
                 : .failed(message: error.userText, credentials)
         }
     }
@@ -62,6 +80,7 @@ final class AppModel {
     /// Checks a new login and saves it. Throws text for the login form.
     func logIn(_ credentials: Credentials) async throws {
         let started = nextGeneration()
+        watch(credentials)
         let session = try await Session.open(credentials, notifier: notifier)
         guard started == generation else { return }
         begin(session)
@@ -74,8 +93,115 @@ final class AppModel {
         notifier.requestPermission()
     }
 
-    func logOut() {
+    /// Asks the site for its login client, sends the user to the browser and logs in with what comes back.
+    func logInInBrowser(_ siteURL: URL, socketURL: URL?) {
+        cancelBrowserLogin()
+        browserStep = .checking
+        browserTask = Task {
+            do {
+                try await browserLogin(siteURL, socketURL: socketURL)
+            } catch {
+                // A cancelled one says nothing: the form may already belong to the next.
+                if !Task.isCancelled { browserStep = .failed(error.userText) }
+            }
+        }
+    }
+
+    /// Also takes away what the last try left in the form.
+    func cancelBrowserLogin() {
+        browserTask?.cancel()
+        browser?.finish(.success(nil))
+        browser = nil
+        browserStep = .idle
+    }
+
+    /// The link in a login email opens in a normal browser tab, outside the browser session, and the site then sends
+    /// that tab to our address. Anything else that arrives here is ignored.
+    func openURL(_ url: URL) {
+        guard browserStep == .waiting, let browser, browser.request.isAnswered(by: url) else { return }
+        browser.finish(.success(url))
+        guard !isTestRun else { return }
+        openMainWindow()
+        NSApplication.shared.activate()
+    }
+
+    private func browserLogin(_ siteURL: URL, socketURL: URL?) async throws {
+        let site = try await RavenClient.siteInfo(for: siteURL)
+        try Task.checkCancellation()
+        guard let clientID = site.clientID, let request = OAuth.Request(siteURL: siteURL, clientID: clientID) else {
+            browserStep = .unsupported
+            return
+        }
+        let browser = BrowserLogin(request)
+        self.browser = browser
+        browserStep = .waiting
+        let url = try await browser.callback(opening: !isTestRun)
+        try Task.checkCancellation()
+        self.browser = nil
+        guard let url else {
+            browserStep = .idle
+            return
+        }
+        let failure: String
+        switch request.answer(in: url) {
+        case .code(let code):
+            browserStep = .finishing
+            let credentials = Credentials(tokens: try await request.tokens(for: code), socketURL: socketURL)
+            do {
+                try Task.checkCancellation()
+                try await logIn(credentials)
+            } catch {
+                // Nothing keeps these tokens. In a task of its own: a cancelled one could not reach the site.
+                Task { await credentials.oauth?.revoke() }
+                throw error
+            }
+            if !Task.isCancelled { browserStep = .idle }
+            return
+        case .denied: failure = "You didn't allow the login in the browser."
+        case .wrongState, .foreign: failure = "The browser answered a different login. Try again."
+        case .noCode: failure = "The site sent no login code. Try again."
+        }
+        browserStep = .failed(failure)
+    }
+
+    /// A browser login renews its tokens by itself. This stores each new pair and acts when the site ends the login.
+    private func watch(_ credentials: Credentials) {
+        oauth = credentials.oauth
+        guard let login = credentials.oauth else { return }
+        let socketURL = credentials.socketURL
+        login.setHooks(.init(
+            save: { [weak self, weak login] tokens in try await self?.store(tokens, of: login, socketURL: socketURL) },
+            saveFailed: { [weak self, weak login] in await self?.storingFailed(login) },
+            refused: { [weak self, weak login] in await self?.loginEnded(login, socketURL: socketURL) }))
+    }
+
+    /// On the main actor, like `logOut`: a pair that arrives after it is not written back to the Keychain.
+    private func store(_ tokens: OAuthTokens, of login: OAuthLogin?, socketURL: URL?) async throws {
+        guard let login, login === oauth, !isTestRun else { return }
+        try await CredentialStore.save(Credentials(tokens: tokens, socketURL: socketURL))
+    }
+
+    private func storingFailed(_ login: OAuthLogin?) {
+        guard let login, login === oauth else { return }
+        let notice = "Couldn't save your login in the Keychain. You will have to log in again next time."
+        if let session { session.show(notice: notice) } else { pendingNotice = notice }
+    }
+
+    private func loginEnded(_ login: OAuthLogin?, socketURL: URL?) {
+        guard let login, login === oauth else { return }
+        let site = login.tokens.siteURL
+        logOut(message: "Your login on \(site.host() ?? site.absoluteString) has ended. Please log in again.")
+        // For the form: the addresses, and that it was a browser login.
+        rejectedLogin = Credentials(tokens: login.tokens, socketURL: socketURL)
+    }
+
+    func logOut(message: String? = nil) {
         let started = nextGeneration()
+        let ended = oauth
+        oauth = nil
+        ended?.end()
+        cancelBrowserLogin()
+        pendingNotice = nil
         session?.stop()
         UserDefaults.standard.removeObject(forKey: Session.lastChannelKey)
         UserDefaults.standard.removeObject(forKey: Session.lastAreaKey)
@@ -83,13 +209,17 @@ final class AppModel {
         URLCache.shared.removeAllCachedResponses()
         AvatarCache.clear()
         TranscriptCache.clear()
-        phase = .loggedOut(message: nil)
-        guard !isTestRun else { return }
+        phase = .loggedOut(message: message)
+        // Gone from this Mac first, then from the site.
         Task {
-            do { try await CredentialStore.delete() } catch {
-                guard started == generation else { return }
-                phase = .loggedOut(message: "Your login is still in the Keychain. Remove the item \"Raven\" in Keychain Access.")
+            if !isTestRun {
+                do { try await CredentialStore.delete() } catch {
+                    if started == generation {
+                        phase = .loggedOut(message: "Your login is still in the Keychain. Remove the item \"Raven\" in Keychain Access.")
+                    }
+                }
             }
+            await ended?.revoke()
         }
     }
 
@@ -105,6 +235,8 @@ final class AppModel {
         session.start()
         if let channelToOpen { session.open(channelToOpen) }
         channelToOpen = nil
+        if let pendingNotice { session.show(notice: pendingNotice) }
+        pendingNotice = nil
     }
 
     private func showChannel(_ id: String) {

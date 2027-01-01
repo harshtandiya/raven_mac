@@ -147,14 +147,37 @@ struct PendingSend {
     }
 }
 
+/// Where the open channel is shown, or one that was stepped past: fixed, whatever arrives or is read there.
+/// `outside` is its usual group, the others the Unread group.
+enum SidebarHold: Comparable { case outside, unread, mentioned }
+
+/// A row of column 2.
+struct SidebarPlace: Equatable {
+    var kind: SidebarSection.Kind
+    var index: Int
+}
+
+/// What the Channels settings ask of a workspace's list.
+struct ChannelListing {
+    var onlyJoined = false
+    /// A server date. A channel with no message since then is left out.
+    var since: String?
+    var byName = true
+    /// The channel on screen. It is never left out.
+    var open: String?
+    /// Where the open channel was when I opened it. By activity it would move, and it stays there.
+    var place: SidebarPlace?
+}
+
 /// A part of a workspace's channel list.
 struct SidebarSection: Identifiable {
-    enum Kind: Hashable { case favourites, channels, notJoined }
+    enum Kind: Hashable { case unread, favourites, channels, notJoined }
     var kind: Kind
     var channels: [Channel]
     var id: Kind { kind }
     var title: String {
         switch kind {
+        case .unread: "Unread"
         case .favourites: "Favourites"
         case .channels: "Channels"
         case .notJoined: "Not Joined"
@@ -199,17 +222,66 @@ enum ChatLogic {
         return direct.values.reduce(0, +) + elsewhere.values.reduce(0) { $0 + $1.count }
     }
 
-    /// One workspace: pinned channels, the others, and those the user has not joined. By name, empty parts left out.
-    static func sections(_ channels: [Channel], workspace: String, pinned: Set<String>, name: (Channel) -> String) -> [SidebarSection] {
-        let rooms = channels
+    /// What puts a channel in the Unread group. A muted one needs a mention of me.
+    static func isUnread(_ channel: Channel, unread: [String: Int], mentions: [String: Set<String>]) -> Bool {
+        mentions[channel.id]?.isEmpty == false || !channel.isMuted && unread[channel.id, default: 0] > 0
+    }
+
+    /// As in the web app, a workspace with fewer channels than this has nothing to tidy away.
+    static let crowded = 15
+
+    /// One workspace: unread channels, pinned ones, the others, and those the user has not joined. Empty parts
+    /// left out, each channel in one part. In the order of `listing`, and in Unread the ones with a mention first.
+    /// `held` are channels that stay where they are, in Unread or out of it, read or not.
+    /// The filters of `listing` leave Unread, Favourites, Open channels and the open one alone.
+    static func sections(
+        _ channels: [Channel], workspace: String, pinned: Set<String>, unread: [String: Int] = [:],
+        mentions: [String: Set<String>] = [:], held: [String: SidebarHold] = [:], listing: ChannelListing = .init(),
+        name: (Channel) -> String
+    ) -> [SidebarSection] {
+        var rooms = channels
             .filter { !$0.isDirectMessage && ($0.workspace ?? "") == workspace }
             .sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+        if !listing.byName {
+            // The latest message first. Equal ones keep their order by name.
+            rooms = rooms.enumerated().sorted { a, b in
+                let (first, second) = (a.element.lastMessageAt ?? "", b.element.lastMessageAt ?? "")
+                return first == second ? a.offset < b.offset : first > second
+            }.map(\.element)
+        }
+        let isCrowded = rooms.count >= crowded
+        func isShown(_ channel: Channel) -> Bool {
+            guard isCrowded, channel.kind != .open, channel.id != listing.open, !pinned.contains(channel.id) else { return true }
+            if listing.onlyJoined, !channel.isMember { return false }
+            guard let since = listing.since, let last = channel.lastMessageAt else { return true }
+            return last >= since
+        }
         let joined = rooms.filter { $0.isMember || $0.kind == .open }
-        return [
-            SidebarSection(kind: .favourites, channels: joined.filter { pinned.contains($0.id) }),
-            SidebarSection(kind: .channels, channels: joined.filter { !pinned.contains($0.id) }),
-            SidebarSection(kind: .notJoined, channels: rooms.filter { !$0.isMember && $0.kind != .open }),
-        ].filter { !$0.channels.isEmpty }
+        func mentionsMe(_ channel: Channel) -> Bool { mentions[channel.id]?.isEmpty == false || held[channel.id] == .mentioned }
+        let waiting = joined.filter { channel in
+            held[channel.id].map { $0 != .outside } ?? isUnread(channel, unread: unread, mentions: mentions)
+        }
+        let waitingIDs = Set(waiting.map(\.id))
+        let read = joined.filter { !waitingIDs.contains($0.id) }
+        var sections = [
+            SidebarSection(kind: .unread, channels: waiting.filter(mentionsMe) + waiting.filter { !mentionsMe($0) }),
+            SidebarSection(kind: .favourites, channels: read.filter { pinned.contains($0.id) }),
+            SidebarSection(kind: .channels, channels: read.filter { !pinned.contains($0.id) && isShown($0) }),
+            SidebarSection(kind: .notJoined, channels: rooms.filter { !$0.isMember && $0.kind != .open && isShown($0) }),
+        ]
+        if !listing.byName, let place = listing.place,
+           let part = sections.firstIndex(where: { $0.kind == place.kind }),
+           let from = sections[part].channels.firstIndex(where: { $0.id == listing.open }) {
+            let channel = sections[part].channels.remove(at: from)
+            var index = min(place.index, sections[part].channels.count)
+            // Mentions stay on top of Unread, also around the open channel.
+            if place.kind == .unread {
+                let above = sections[part].channels.count(where: mentionsMe)
+                index = mentionsMe(channel) ? min(index, above) : max(index, above)
+            }
+            sections[part].channels.insert(channel, at: index)
+        }
+        return sections.filter { !$0.channels.isEmpty }
     }
 
     /// Newest first.

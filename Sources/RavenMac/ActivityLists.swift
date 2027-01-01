@@ -81,7 +81,7 @@ struct Place {
 func listDate(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
     switch days {
-    case 0: return date.formatted(date: .omitted, time: .shortened)
+    case 0: return Clock.shared.time(date)
     case 1: return "Yesterday"
     case 2...6: return date.formatted(.dateTime.weekday(.wide))
     default:
@@ -113,6 +113,14 @@ func previewText(_ message: Message) -> String {
     return text.isEmpty ? "Attachment" : text
 }
 
+private extension View {
+    /// The system's switch with a glass thumb that slides, and its motion and keys. Before macOS 27 there is only
+    /// the segmented one, gray where AppKit would use the accent.
+    @ViewBuilder func glassSwitch() -> some View {
+        if #available(macOS 27, *) { pickerStyle(.tabs) } else { pickerStyle(.segmented).tint(Theme.button) }
+    }
+}
+
 struct ThreadList: View {
     let session: Session
 
@@ -125,12 +133,11 @@ struct ThreadList: View {
                 Text("Participating").tag(ThreadScope.mine)
                 Text("Other").tag(ThreadScope.other)
             }
-            .pickerStyle(.segmented)
+            .glassSwitch()
             .labelsHidden()
-            // As tall and as wide as the search field above it, and gray where AppKit would use the accent.
+            // As tall and as wide as the search field above it.
             .controlSize(.large)
             .buttonSizing(.flexible)
-            .tint(Theme.button)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             List(selection: selection) {

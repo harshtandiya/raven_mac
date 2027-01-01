@@ -103,6 +103,10 @@ public actor RealtimeConnection {
     private var sleeper: Task<Void, Never>?
     private var watchdog: Task<Void, Never>?
     private var socket: URLSessionWebSocketTask?
+    /// The browser login's token this socket was opened with.
+    private var socketToken: String?
+    /// The socket was closed on purpose, to open the next one at once.
+    private var isRenewing = false
     /// How long the server may stay silent. From its handshake.
     private var patience = Duration.seconds(45)
     private var failures = 0
@@ -167,7 +171,14 @@ public actor RealtimeConnection {
     /// Receive live messages of this channel. Kept across reconnects.
     public func subscribe(to channelID: String) {
         guard channelIDs.insert(channelID).inserted, isJoined else { return }
-        emit("doc_subscribe", "Raven Channel", channelID)
+        // The server checks each new room with the token of the handshake, and says nothing when it refuses.
+        // Once that token is spent, only a new connection gets the room.
+        if let oauth = client.credentials.oauth, let socketToken, !oauth.isCurrent(socketToken) {
+            isRenewing = true
+            socket?.cancel()
+        } else {
+            emit("doc_subscribe", "Raven Channel", channelID)
+        }
     }
 
     public func unsubscribe(from channelID: String) {
@@ -190,6 +201,10 @@ public actor RealtimeConnection {
                 return
             }
             guard !Task.isCancelled else { return }
+            if isRenewing {
+                isRenewing = false
+                continue
+            }
             if case .absent = outcome { absences += 1 } else { absences = 0 }
             if absences == Self.triesBeforeUnreachable { continuation.yield(.unreachable(address: socketNames)) }
             // Take turns until one has let us in, then stay with that one.
@@ -220,7 +235,19 @@ public actor RealtimeConnection {
     // MARK: One connection
 
     private func connect() async -> Outcome {
-        guard let request = upgradeRequest() else { return .rejected("The socket address is not secure.") }
+        var bearer: String?
+        if let oauth = client.credentials.oauth {
+            do {
+                bearer = try await oauth.accessToken(replacing: nil, over: http.session)
+            } catch RavenError.notAuthorized {
+                return .rejected("Your login has ended.")
+            } catch {
+                return .dropped
+            }
+            guard !Task.isCancelled else { return .dropped }
+        }
+        socketToken = bearer
+        guard let request = upgradeRequest(bearer: bearer) else { return .rejected("The socket address is not secure.") }
         let socket = http.session.webSocketTask(with: request)
         socket.maximumMessageSize = 16 << 20
         self.socket = socket
@@ -239,7 +266,10 @@ public actor RealtimeConnection {
         } catch {
             let status = (socket.response as? HTTPURLResponse)?.statusCode
             if status == 404 || (error as? URLError)?.code == .cannotConnectToHost { return .absent }
-            return status == 401 || status == 403 ? .rejected("The server refused the login.") : .dropped
+            guard status == 401 || status == 403 else { return .dropped }
+            // A token can be renewed, so the site itself has to say whether this login is over.
+            let reason = "The server refused the login."
+            return bearer == nil ? .rejected(reason) : .refused(reason)
         }
     }
 
@@ -314,13 +344,13 @@ public actor RealtimeConnection {
         socket.send(.string(text)) { _ in }
     }
 
-    private func upgradeRequest() -> URLRequest? {
+    private func upgradeRequest(bearer: String?) -> URLRequest? {
         guard let socketURL = socketURLs.first, let origin = http.siteURL.origin else { return nil }
         // The watchdog decides when a quiet socket is dead, not URLSession.
         var request = URLRequest(url: socketURL, timeoutInterval: 86_400)
         request.setValue(origin, forHTTPHeaderField: "Origin")
         request.setValue(siteName, forHTTPHeaderField: "X-Frappe-Site-Name")
-        http.authorize(&request)
+        http.authorize(&request, bearer: bearer)
         return request
     }
 

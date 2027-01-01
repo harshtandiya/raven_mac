@@ -81,7 +81,9 @@ struct ListColumn: View {
             Button("Mark All as Read", systemImage: "checkmark.circle", action: session.markAllNotificationsRead)
                 .help("Mark all as read")
                 .disabled(session.unreadNotificationCount == 0)
-        case .saved, .workspace:
+        case .workspace(let id):
+            NewChannelButton(session: session, workspace: id).id(id)
+        case .saved:
             EmptyView()
         }
     }

@@ -46,8 +46,51 @@ extension Session {
         channel.isDirectMessage ? .directMessages : .workspace(channel.workspace ?? "")
     }
 
+    /// As column 2 shows them.
     func sections(of workspace: String) -> [SidebarSection] {
-        ChatLogic.sections(Array(channels.values), workspace: workspace, pinned: pinnedIDs) { channelNames[$0.id] ?? $0.name }
+        sections(of: workspace, held: unreadHolds.filter { $0.key == selectedID })
+    }
+
+    private func sections(of workspace: String, held: [String: SidebarHold]) -> [SidebarSection] {
+        let profile = account.profile
+        let monthAgo = profile.onlyRecentChannels
+            ? String(ServerTime.string(from: .now - 30 * 24 * 3600, in: site.timeZone).prefix(10)) : nil
+        let listing = ChannelListing(
+            onlyJoined: profile.onlyJoinedChannels, since: monthAgo,
+            byName: profile.sortsByName, open: selectedID,
+            // Not while stepping has held others: its row was counted without them.
+            place: held.keys.allSatisfy { $0 == selectedID } ? openPlace : nil)
+        return ChatLogic.sections(
+            Array(channels.values), workspace: workspace, pinned: pinnedIDs, unread: unread, mentions: mentions, held: held,
+            listing: listing
+        ) { channelNames[$0.id] ?? $0.name }
+    }
+
+    /// Notes the row of the open channel, for a list sorted by activity.
+    func keepPlace() {
+        openPlace = nil
+        guard let id = selectedID, let channel = channels[id], !channel.isDirectMessage else { return }
+        for section in sections(of: channel.workspace ?? "") {
+            if let index = section.channels.firstIndex(where: { $0.id == id }) {
+                openPlace = SidebarPlace(kind: section.kind, index: index)
+            }
+        }
+    }
+
+    /// The open channel stays where it was when I opened it, in Unread or out of it.
+    func holdUnread() {
+        guard let id = selectedID, let channel = channels[id] else { return }
+        let now: SidebarHold = mentions[id]?.isEmpty == false ? .mentioned
+            : ChatLogic.isUnread(channel, unread: unread, mentions: mentions) ? .unread : .outside
+        // Inside Unread a first mention still moves it up.
+        unreadHolds[id] = unreadHolds[id].map { $0 == .outside ? $0 : max($0, now) } ?? now
+    }
+
+    /// I went to another conversation or area: what was held goes where it belongs.
+    func releaseUnread() {
+        unreadHolds = [:]
+        holdUnread()
+        keepPlace()
     }
 
     var directMessages: [Channel] { ChatLogic.directMessages(Array(channels.values)) }
@@ -56,7 +99,10 @@ extension Session {
     private var steppableIDs: [String] {
         switch area {
         case .directMessages: directMessages.map(\.id)
-        case .workspace(let id): sections(of: id).filter { $0.kind != .notJoined }.flatMap(\.channels).map(\.id)
+        // What I stepped past counts as still in Unread here, or ⌥↓ would come to it again further down.
+        // ponytail: it keeps that place until a click or another area, also through a long pause.
+        case .workspace(let id):
+            sections(of: id, held: unreadHolds).filter { $0.kind != .notJoined }.flatMap(\.channels).map(\.id)
         case .threads: threadList.items.map(\.id)
         case .notifications: notificationList.items.map(\.id)
         case .saved: savedList.items.map(\.id)
@@ -74,7 +120,10 @@ extension Session {
             }
         let id = current.flatMap(ids.firstIndex).map { ids[min(max($0 + step, 0), ids.count - 1)] } ?? ids[0]
         switch area {
-        case .directMessages, .workspace: select(id)
+        case .directMessages, .workspace:
+            let passed = unreadHolds.filter { $0.value != .outside }
+            select(id)
+            unreadHolds.merge(passed) { max($0, $1) }
         case .threads: threadList.items.first { $0.id == id }.map { openFromList($0) }
         case .notifications: notificationList.items.first { $0.id == id }.map { open($0) }
         case .saved: savedList.items.first { $0.id == id }.map { open($0) }
@@ -105,10 +154,23 @@ extension Session {
         select(id)
     }
 
-    /// The conversation last open here, or the top of the list.
+    /// Settings decides whether coming to an area, or starting, opens a conversation there.
+    private func opensByItself(_ area: Area) -> Bool {
+        area == .directMessages ? account.profile.opensDirectMessage : account.profile.opensChannel
+    }
+
+    /// The top of the list. In a workspace the first channel with nothing waiting: coming there must not read one.
+    private var firstToOpen: String? {
+        let ids = steppableIDs
+        guard case .workspace = area else { return ids.first }
+        return ids.first { unread[$0, default: 0] == 0 && mentions[$0]?.isEmpty != false } ?? ids.first
+    }
+
+    /// The conversation last open here, or the top of the list. With that off, only the one that is still open.
     private func restoreConversation(focus: Bool = true) {
         let known = { (id: String?) in id.flatMap { id in self.channels[id].map { self.areaOf($0) == self.area } == true ? id : nil } }
-        if let id = known(lastSelected[area]) ?? known(selectedID) ?? steppableIDs.first {
+        let opens = opensByItself(area)
+        if let id = (opens ? known(lastSelected[area]) : nil) ?? known(selectedID) ?? (opens ? firstToOpen : nil) {
             closeThread()
             select(id, focus: focus)
         } else {
@@ -127,7 +189,7 @@ extension Session {
         case .threads: area = .threads
         case .notifications, .saved:
             area = stored ?? first
-            if let last { select(last.id) }
+            if let last, opensByItself(areaOf(last)) { select(last.id) }
         case .workspace(let id) where !workspaceList.contains { $0.id == id }:
             area = first
             restoreConversation()

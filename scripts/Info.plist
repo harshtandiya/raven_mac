@@ -10,6 +10,17 @@
 	<string>local.raven-mac</string>
 	<key>CFBundleName</key>
 	<string>Raven</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>local.raven-mac.oauth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>raven.thecommit.company</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

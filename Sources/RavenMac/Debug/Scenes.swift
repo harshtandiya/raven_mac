@@ -23,6 +23,20 @@ struct UIScene {
 
     static let all: [UIScene] = [
         app("channel", "a channel, no thread") { session, _, _ in session.go(to: "general") },
+        app("unread", "the Unread group, with the open channel read and still in it") { session, _, _ in
+            for (name, isMuted) in [("bugs", false), ("marketing", false), ("releases", false), ("support", true)] {
+                session.channels[name] = Channel(
+                    id: name, name: name, workspace: "Acme", isMuted: isMuted, lastMessageAt: "2026-12-31 09:30:00")
+            }
+            session.pinnedIDs = ["general", "bugs"]
+            session.unread["releases"] = 4
+            session.mentions["support"] = ["y"]
+            var news = SelfTest.message(1, by: "u1", "Version 2.4 is out.")
+            news.channelID = "releases"
+            session.seed([news], in: "releases")
+            session.go(to: "releases")
+            session.markAsRead("releases")
+        },
         app("channel-thread", "a channel with a thread open") { session, root, _ in
             session.go(to: "general")
             session.openThread(root)
@@ -85,12 +99,35 @@ struct UIScene {
         app("focused-list", "the keyboard is in column 2", focus: 2) { session, _, _ in session.go(to: "dm1") },
         app("focused-areas", "the keyboard is in column 1", focus: 1) { session, _, _ in session.go(to: "dm1") },
 
-        view("login", "the login form", width: 640, height: 560) { LoginView(message: nil) { _ in } },
+        view("login", "login, before the site is known", width: 640, height: 560) { LoginView(message: nil) { _ in } },
+        login("login-checking", "asking the site", .checking),
+        login("login-waiting", "the browser has the login", .waiting),
+        login("login-finishing", "the browser is back", .finishing),
+        login("login-failed", "a site that cannot be reached", .failed("Can't reach the site. Check the address and your connection.")),
+        login("login-ended", "the site ended the login", message: "Your login on chat.example.com has ended. Please log in again."),
+        login("login-unsupported", "a site without browser login", .unsupported),
+        view("login-key", "the API key form", width: 640, height: 560) {
+            LoginView(message: nil, previous: Credentials(siteURL: URL(string: "https://chat.example.com")!, apiKey: "", apiSecret: "")) { _ in }
+        },
         view("login-error", "login after a rejected key", width: 640, height: 560) {
-            LoginView(message: "The site no longer accepts your key. Please log in again.") { _ in }
+            LoginView(
+                message: "The site no longer accepts your key. Please log in again.",
+                previous: Credentials(siteURL: URL(string: "http://raven-mac.localhost:8018")!, apiKey: "", apiSecret: "")) { _ in }
         },
         view("sidebar", "column 2 alone", width: 252, height: 480) {
             ListColumn(session: SelfTest.syntheticSession(), isUnderTitleBar: true)
+        },
+        view("new-channel", "the form for a new channel", width: 320, height: 260) { SelfTest.newChannelView() },
+        view("new-channel-filled", "a name that changes, private", width: 320, height: 280) {
+            SelfTest.newChannelView(name: "Design Review", kind: .private, about: "Weekly crit")
+        },
+        view("new-channel-taken", "a name that is taken", width: 320, height: 320) {
+            SelfTest.newChannelView(name: "general", failure: "A channel with this name already exists in this workspace.")
+        },
+        view("new-channel-long", "a name that is too long", width: 320, height: 300) {
+            SelfTest.newChannelView(
+                name: "डिज़ाइन समीक्षा and the very long planning of everything for the release of next year", kind: .open,
+                about: "A description that goes on for much longer than the field can show at once")
         },
         view("switcher", "⌘K", width: 540, height: 480) { AnyView(QuickSwitcher(session: SelfTest.syntheticSession()).padding(40)) },
         view("switcher-query", "⌘K with a search", width: 540, height: 200) {
@@ -119,6 +156,21 @@ struct UIScene {
             session.handle(.unreachable(address: "raven-mac.localhost:9018"))
             return StatusBar(session: session)
         },
+
+        view("settings-profile", "Settings, Profile", width: 500, height: 410) { SelfTest.settingsPane(.profile) },
+        view("settings-general", "Settings, General", width: 500, height: 520) { SelfTest.settingsPane(.general) },
+        view("settings-channels", "Settings, Channels", width: 500, height: 270) { SelfTest.settingsPane(.channels) },
+        view("settings-notifications", "Settings, Notifications", width: 500, height: 90) { SelfTest.settingsPane(.notifications) },
+        view("settings-account", "Settings, Account", width: 500, height: 370) { SelfTest.settingsPane(.account) },
+        view("settings-failed", "saves that failed, and a very long name", width: 500, height: 520) {
+            SelfTest.settingsPane(.profile, isFailing: true)
+        },
+        view("settings-logged-out", "Settings, General, not logged in", width: 500, height: 210) {
+            SelfTest.settingsPane(.general, isLoggedOut: true)
+        },
+        view("settings-account-logged-out", "Settings, Account, not logged in", width: 500, height: 90) {
+            SelfTest.settingsPane(.account, isLoggedOut: true)
+        },
     ]
 
     /// The whole window, over a session with something in every list.
@@ -144,6 +196,18 @@ struct UIScene {
                 window.contentView = nil
                 session.stop()
             }
+        }
+    }
+
+    /// The login screen with the address filled in, as a browser login has it.
+    private static func login(
+        _ name: String, _ note: String, _ step: AppModel.BrowserStep = .idle, message: String? = nil
+    ) -> UIScene {
+        view(name, note, width: 640, height: 560) {
+            let tokens = OAuthTokens(
+                siteURL: URL(string: "https://chat.example.com")!, clientID: "", accessToken: "", refreshToken: nil,
+                expiresAt: .now)
+            return LoginView(message: message, previous: Credentials(tokens: tokens), logIn: { _ in }, step: step)
         }
     }
 

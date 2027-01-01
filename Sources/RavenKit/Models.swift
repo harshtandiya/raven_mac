@@ -1,18 +1,26 @@
 import Foundation
 
-/// How to reach a Raven site. The secret never goes into logs or error messages.
+/// How to reach a Raven site, with an API key or with the tokens of a browser login.
+/// Secrets and tokens never go into logs or error messages.
 public struct Credentials: Codable, Sendable, Equatable {
     public var siteURL: URL
     public var apiKey: String
     public var apiSecret: String
     /// Only for a local bench, where the socket server has its own port. `nil` means the site origin.
     public var socketURL: URL?
+    /// Set for a browser login, and then the key and secret are empty. Logins saved before there was one have none.
+    public private(set) var oauth: OAuthLogin?
 
     public init(siteURL: URL, apiKey: String, apiSecret: String, socketURL: URL? = nil) {
         self.siteURL = siteURL
         self.apiKey = apiKey
         self.apiSecret = apiSecret
         self.socketURL = socketURL
+    }
+
+    public init(tokens: OAuthTokens, socketURL: URL? = nil) {
+        self.init(siteURL: tokens.siteURL, apiKey: "", apiSecret: "", socketURL: socketURL)
+        oauth = OAuthLogin(tokens)
     }
 
     /// Where the live server is. A bench on this Mac serves it on a port of its own, 1000 above the site's
@@ -34,12 +42,17 @@ public struct SiteInfo: Sendable, Equatable {
     public var timeZone: TimeZone
     public var ravenVersion: String?
     public var frappeVersion: String?
+    /// For the browser login. nil when the site has no client this app can use.
+    public var clientID: String?
 
-    public init(siteName: String, timeZone: TimeZone, ravenVersion: String? = nil, frappeVersion: String? = nil) {
+    public init(
+        siteName: String, timeZone: TimeZone, ravenVersion: String? = nil, frappeVersion: String? = nil, clientID: String? = nil
+    ) {
         self.siteName = siteName
         self.timeZone = timeZone
         self.ravenVersion = ravenVersion
         self.frappeVersion = frappeVersion
+        self.clientID = clientID
     }
 }
 
