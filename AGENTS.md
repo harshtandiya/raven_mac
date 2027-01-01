@@ -76,6 +76,7 @@ A check waits for a state, never for a time, and does not depend on which group 
   line inside `#if DEBUG`, and its name ends in `ForChecks`. Nothing marked `TEMP:` may stay.
 - **Never start the debug binary without a test variable**, and never put a window on the owner's screen,
   take focus or use the mouse. The scripts set the variables. Every run has a time limit.
+  The one exception is `scripts/fullscreen.sh`, and only after the owner said yes: nothing else shows real full screen.
 - **The owner's real account is logged in** to Raven and Raven Dev. Never click, type or send there, never read the
   Keychain. Do not open either app: that can mark messages as read. Say that a build is ready, the owner opens it.
 - **Test only against `.local/server.sh`** (`raven-mac.localhost:8018`). Never another site. Never print keys.

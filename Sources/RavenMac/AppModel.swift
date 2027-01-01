@@ -55,7 +55,14 @@ final class AppModel {
     /// Goes up with every login and logout. An answer that belongs to an earlier one is dropped.
     @ObservationIgnored private var generation = 0
 
+    #if DEBUG
+    func showForChecks(_ session: Session) { phase = .ready(session) }
+    #endif
+
     func start() {
+        #if DEBUG
+        if FullScreenRun.isOn { return FullScreenRun.startForChecks(self) }
+        #endif
         notifier.onOpenChannel = { [weak self] in self?.showChannel($0) }
         watchSystem()
         let started = nextGeneration()

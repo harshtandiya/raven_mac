@@ -5,7 +5,7 @@ import Synchronization
 
 /// Login from the environment. Keeps test runs away from the Keychain and from system dialogs.
 nonisolated enum TestMode {
-    static let isOn = ["RAVEN_TEST_SERVER", "RAVEN_TEST_JSON", "RAVEN_SELFTEST", "RAVEN_UI"].contains { environment[$0] != nil }
+    static let isOn = ["RAVEN_TEST_SERVER", "RAVEN_TEST_JSON", "RAVEN_SELFTEST", "RAVEN_UI", "RAVEN_FULLSCREEN"].contains { environment[$0] != nil }
     static let credentials = credentials(for: environment["RAVEN_TEST_USER"] ?? "alice")
     private static var environment: [String: String] { ProcessInfo.processInfo.environment }
 

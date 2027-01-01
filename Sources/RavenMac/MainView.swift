@@ -33,6 +33,7 @@ struct MainView: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         // In full screen the system draws the toolbar as an opaque strip, over the cards that reach up under it.
         .windowToolbarFullScreenVisibility(.onHover)
+        .modifier(RoomForTitleBar())
         // No background of its own behind the split view: the sidebar shows the system's material.
         .containerBackground(Theme.canvas, for: .window)
         .background(TypeAnywhere(session: session))
