@@ -121,9 +121,15 @@ final class AttachmentStore {
         switch error as? RavenError {
         case .server(404, _): "This file is no longer on the site."
         case .server(403, _), .notAuthorized: "You don't have access to this file."
+        // Short enough for a card.
+        case .offline: "Can't reach the site."
         default: error.userText
         }
     }
+
+    #if DEBUG
+    func setForChecks(_ state: State, for file: Attachment) { states[file.key] = state }
+    #endif
 
     /// A problem after the download, such as a full disk, shows on the same card.
     func report(_ reason: String, for file: Attachment) { states[file.key] = .failed(reason) }

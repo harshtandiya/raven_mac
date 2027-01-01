@@ -74,29 +74,14 @@ struct StagedFileCard: View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         CappedWidth(limit: 248) {
             HStack(spacing: 8) {
-                Button(action: onPreview) {
-                    HStack(spacing: 8) {
-                        preview
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(file.name)
-                                .font(.system(size: 12, weight: .medium))
-                                .lineLimit(1)
-                                .truncationMode(.middle)
-                                .help(file.name)
-                            Text(statusText)
-                                .font(.system(size: 11))
-                                .foregroundStyle(file.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                                .lineLimit(file.isFailed ? 2 : 1)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .help(file.errorText ?? Session.formatFileSize(file.size))
-                        }
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    }
-                    .contentShape(.rect)
+                // Not a button for a file that has no preview, and not a dimmed one.
+                if AttachmentRules.canQuickLook(file.name) {
+                    Button(action: onPreview) { summary.contentShape(.rect) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Quick Look \(file.name)")
+                } else {
+                    summary
                 }
-                .buttonStyle(.plain)
-                .disabled(!AttachmentRules.canQuickLook(file.name))
-                .accessibilityLabel("Quick Look \(file.name)")
                 controls
             }
             .padding(8)
@@ -107,12 +92,34 @@ struct StagedFileCard: View {
         .accessibilityLabel(accessibilityText)
     }
 
+    private var summary: some View {
+        HStack(spacing: 8) {
+            preview
+            VStack(alignment: .leading, spacing: 2) {
+                Text(file.name)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(file.name)
+                Text(statusText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(file.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .lineLimit(file.isFailed ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(file.errorText ?? Session.formatFileSize(file.size))
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     @ViewBuilder private var preview: some View {
         if let thumb = file.thumbnail {
             Image(decorative: thumb, scale: 1)
                 .resizable()
                 // A picture fills the square; a page shows whole.
                 .aspectRatio(contentMode: file.isImage ? .fill : .fit)
+                // White paper on a pale card has no edge of its own.
+                .overlay { if !file.isImage { Rectangle().strokeBorder(Theme.border) } }
                 .frame(width: 28, height: 28)
                 .clipShape(.rect(cornerRadius: file.isImage ? 6 : 2, style: .continuous))
                 .accessibilityHidden(true)

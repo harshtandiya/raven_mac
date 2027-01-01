@@ -175,7 +175,7 @@ extension SelfTest {
         for (status, error, want, label) in [
             (403, URLError.Code?.none, "You don't have access to this file.", "403"),
             (404, nil, "This file is no longer on the site.", "404"),
-            (0, .notConnectedToInternet, "Can't reach the site. Check the address and your connection.", "offline"),
+            (0, .notConnectedToInternet, "Can't reach the site.", "offline"),
         ] {
             let bad = Attachment(path: "/private/files/\(label).txt", name: "\(label).txt", id: label)
             FilesFakeSite.handle("\(label).txt") { _ in .init(status: status, json: error == nil ? "{}" : nil, error: error) }
@@ -606,6 +606,93 @@ extension SelfTest {
         check("attachments: VoiceOver offers Quick Look and Save As…", actionNames.isSuperset(of: ["Quick Look", "Save As…"]))
         window.contentView = nil
         card.contentView = nil
+    }
+
+    // MARK: Scenes
+
+    private static func sceneTranscript(_ messages: [Message], _ session: Session, states: [Int: AttachmentStore.State] = [:]) -> TranscriptView {
+        for (index, state) in states {
+            session.attachments.setForChecks(state, for: Attachment(messages[index])!)
+        }
+        var actions = TranscriptActions(
+            loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
+            openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in }, loadData: { _ in SelfTest.sampleBannerPNG() },
+            createThread: { _ in }, threadAppeared: { _ in })
+        actions.files = session.attachments
+        return TranscriptView(
+            channelID: "general", items: messages.map { TranscriptItem(message: $0, id: $0.id) }, users: session.users,
+            channelNames: session.channelNames, currentUserID: session.me.id, timeZone: .gmt, hasOlder: false,
+            isLoadingOlder: false, firstUnreadID: nil, threads: [:], onlineIDs: [], canCreateThread: false, actions: actions)
+    }
+
+    private static func sceneFiles(_ names: [String]) -> [Message] {
+        names.enumerated().map { index, name in
+            var message = sent("s\(index)", "/private/files/\(name)", kind: name.hasSuffix(".png") ? .image : .file)
+            message.createdAt = String(format: "2026-12-31 10:%02d:00.000000", index)
+            message.fileSize = 1_240_000 / (index + 1)
+            if message.kind == .image { (message.imageWidth, message.imageHeight) = (600, 240) }
+            return message
+        }
+    }
+
+    static func attachmentCardsScene() -> some View {
+        sceneTranscript(
+            sceneFiles([
+                "Report.pdf", "Budget.xlsx", "Specs.docx", "Rows.csv", "Photos.zip", "Notes.md", "Demo.mp4", "LICENSE",
+                "Blob.zzzunknown", "Backup.TAR.GZ", "नमस्ते-a-very-long-file-name-that-has-to-be-cut-in-the-middle-of-it.pdf",
+            ]), syntheticSession())
+    }
+
+    static func attachmentStatesScene() -> some View {
+        sceneTranscript(
+            sceneFiles(["Video.mp4", "Gone.pdf", "Locked.docx", "Photo.png", "Missing.png"]), syntheticSession(),
+            states: [
+                0: .downloading(progress: 0.43, isShown: true), 1: .failed("This file is no longer on the site."),
+                2: .failed("Can't reach the site."),
+                3: .downloading(progress: 0.7, isShown: true), 4: .failed("You don't have access to this file."),
+            ])
+    }
+
+    static func attachmentNarrowScene() -> some View {
+        let session = syntheticSession()
+        let messages = sceneFiles(["Quarterly-Report-final-v7.pdf", "नमस्ते दुनिया 👋.xlsx", "Big-video.mp4", "Diagram.png"])
+        return VStack(spacing: 0) {
+            ThreadRoot(session: session, message: messages[0])
+            Divider()
+            sceneTranscript(
+                Array(messages.dropFirst()), session, states: [1: .downloading(progress: 0.08, isShown: true)])
+        }
+        .background(Theme.card)
+    }
+
+    /// Real first pages, as the system draws them.
+    static func attachmentStagedScene() async -> some View {
+        let dir = folder()
+        let session = attachmentSession(root: dir.appending(path: "cache"))
+        session.seed([], in: "general")
+        session.select("general")
+        FilesFakeSite.handle("upload_file") { _ in
+            .init(status: 200, json: #"{"message":{"name":"f","file_url":"/private/files/f","file_name":"f","file_size":1}}"#)
+        }
+        let pdf = dir.appending(path: "Quarterly report.pdf"), movie = dir.appending(path: "Demo.mp4")
+        samplePDF(at: pdf)
+        await sampleMovie(at: movie)
+        var urls = [pdf, movie]
+        for name in ["notes.txt", "archive.zip", "broken.pdf", "setup.dmg"] {
+            let url = dir.appending(path: name)
+            try? Data((name == "notes.txt" ? "Release notes\n\n- icons\n- preview\n- drag out\n" : "%PDF nothing").utf8).write(to: url)
+            urls.append(url)
+        }
+        session.stageFiles(urls, in: "general")
+        await wait(until: {
+            let files = session.drafts["general"]?.files ?? []
+            return files.filter { $0.thumbnail != nil }.count >= 3 && files.allSatisfy(\.isUploaded)
+        }, for: .seconds(8))
+        return VStack(spacing: 0) {
+            Spacer()
+            ComposerView(session: session, channelID: "general")
+        }
+        .background(Theme.card)
     }
 }
 #endif

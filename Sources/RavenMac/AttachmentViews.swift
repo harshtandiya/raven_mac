@@ -71,7 +71,7 @@ struct FileCard: View {
                     Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(name)
                     AttachmentStatus(state: state, otherwise: subtitle)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 0)
             }
             .contentShape(.rect)
             .overlay { if let target { AttachmentSource(target: target) { target.activate(in: $0) } } }
@@ -124,7 +124,8 @@ struct AttachmentStatus: View {
 
     static func text(_ state: AttachmentStore.State?, otherwise: String) -> String {
         switch state {
-        case .downloading(let progress, true): "Downloading… \(Int((progress * 100).rounded()))%"
+        // The number first: a narrow card cuts the end.
+        case .downloading(let progress, true): "\(Int((progress * 100).rounded()))% downloaded"
         case .failed(let reason): reason
         default: otherwise
         }
