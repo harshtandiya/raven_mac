@@ -180,6 +180,86 @@ struct UIScene {
         view("settings-account-logged-out", "Settings, Account, not logged in", width: 500, height: 90) {
             SelfTest.settingsPane(.account, isLoggedOut: true)
         },
+
+        view("poll-single", "unvoted single-choice poll", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(totalVotes: 0, myVoteIDs: [], votesByOption: [:])))
+        },
+        view("poll-multi", "unvoted multi-choice poll with max_choices", width: 440, height: 240) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(
+                options: [
+                    PollOption(id: "o1", text: "Goa", votes: 0, index: 1),
+                    PollOption(id: "o2", text: "Coorg", votes: 0, index: 2),
+                    PollOption(id: "o3", text: "Stay in office", votes: 0, index: 3),
+                ],
+                isMultiChoice: true, maxChoices: 2, totalVotes: 0, myVoteIDs: [], votesByOption: [:]
+            )))
+        },
+        view("poll-voted", "voted poll with results and avatars", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll()))
+        },
+        view("poll-closed", "closed poll", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(isClosed: true, myVoteIDs: [])))
+        },
+        view("poll-anonymous", "voted anonymous poll", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(isAnonymous: true, votesByOption: [:])))
+        },
+        view("poll-long", "long question, Hindi, emoji, 1000 votes", width: 440, height: 320) {
+            SelfTest.pollSceneView(
+                message: SelfTest.samplePollMessage(
+                    question: "अगली टीम आउटिंग कहाँ रखी जाए? Please pick the destination that works best for everyone across offices 🌍",
+                    options: ["गोवा समुद्र तट और होटल बुकिंग 🏖️", "कूर्ग कॉफ़ी एस्टेट यात्रा और ट्रेकिंग ☕️", "Stay in office with biryani lunch"]
+                ),
+                state: .loaded(SelfTest.samplePoll(
+                    question: "अगली टीम आउटिंग कहाँ रखी जाए? Please pick the destination that works best for everyone across offices 🌍",
+                    options: [
+                        PollOption(id: "o1", text: "गोवा समुद्र तट और होटल बुकिंग 🏖️", votes: 670, index: 1),
+                        PollOption(id: "o2", text: "कूर्ग कॉफ़ी एस्टेट यात्रा और ट्रेकिंग ☕️", votes: 330, index: 2),
+                        PollOption(id: "o3", text: "Stay in office with biryani lunch", votes: 420, index: 3),
+                    ],
+                    isMultiChoice: true, totalVotes: 1000, myVoteIDs: ["o1"],
+                    votesByOption: ["o1": ["u0", "u1", "u2", "u3", "u4"], "o2": ["u1"], "o3": ["u2"]]
+                ))
+            )
+        },
+        view("poll-narrow", "poll inside a narrow thread column", width: 280, height: 250) {
+            SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(
+                options: [
+                    PollOption(id: "o1", text: "Goa beach retreat", votes: 1, index: 1),
+                    PollOption(id: "o2", text: "Coorg hills", votes: 1, index: 2),
+                    PollOption(id: "o3", text: "Stay in office", votes: 0, index: 3),
+                ],
+                isMultiChoice: true, endDate: "2027-02-01 18:00:00", totalVotes: 2
+            )))
+        },
+        view("poll-loading", "poll loading skeleton", width: 440, height: 220) {
+            SelfTest.pollSceneView(state: .loading)
+        },
+        view("poll-failed", "poll fetch failed", width: 440, height: 170) {
+            SelfTest.pollSceneView(state: .failed("Can't reach the site. Check the address and your connection."))
+        },
+        view("poll-refused", "voted poll with refused-vote notice", width: 440, height: 250) {
+            SelfTest.pollSceneView(
+                state: .loaded(SelfTest.samplePoll()),
+                notice: "You have already voted in this poll."
+            )
+        },
+        view("poll-form-empty", "Create Poll form empty", width: 340, height: 340) {
+            SelfTest.createPollSceneView()
+        },
+        view("poll-form-filled", "Create Poll form filled", width: 340, height: 380) {
+            SelfTest.createPollSceneView(
+                question: "Where should we have lunch?",
+                options: ["Pizza", "Tacos", "Sushi"],
+                isMultiChoice: true, isAnonymous: true
+            )
+        },
+        view("poll-form-refused", "Create Poll form refused", width: 340, height: 400) {
+            SelfTest.createPollSceneView(
+                question: "Lunch?",
+                options: ["Pizza", "Tacos"],
+                failure: "You do not have permission to access this channel"
+            )
+        },
     ]
 
     /// The whole window, over a session with something in every list.

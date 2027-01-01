@@ -147,4 +147,11 @@ Plus `Theme.avatar(for name: String) -> (fill: Color, ink: Color)` with the pale
 | Transcript | `Theme.swift`, `AvatarView.swift`, `Sources/RavenMac/Transcript/` |
 | Shell | every other file in `Sources/RavenMac/`, `scripts/`, `docs/ARCHITECTURE.md` |
 
-Out of scope now: polls, link previews, voice, attachments, edit, delete, pin, search page.
+Out of scope now: link previews, voice, attachments, edit, delete, pin, search page.
+
+## Polls
+
+- Poll cards render inline in channels, DMs and threads (and in `ThreadRoot` when a thread hangs on a poll), with Create Poll in the composer popover, Retract Vote (when I voted and open) and Close Poll… (when mine and open, with confirmation alert) in the context menu and More menu.
+- Non-members see read-only results. Multiple-choice polls respect `max_choices`; `end_date` displays when set. Previews in quotes, lists and notifications format as `"Poll: <question>"`.
+- `RealtimeEvent` adds `pollUpdated(channelID:messageID:pollID:)` for `poll_update`.
+- `Message` adds optional `pollID: String?`; `Poll` and `PollOption` live in `RavenKit/Models.swift`.
