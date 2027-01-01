@@ -47,6 +47,7 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 - **Focus.** Only a click, ⌘K and ⌥↑/⌥↓ ask for the composer. A row picked any other way keeps the list focused, so arrow keys and type select go on working.
 - **Row text color.** In a focused `List`, AppKit marks the selected row as emphasized and SwiftUI then draws `.primary` white, on our pale fill. `backgroundProminence` does not stop it. Rows are drawn with `NSColor.textColor`.
 - **`PagedList`.** Threads, Notifications and Saved share one pager. A reload drops the answers of earlier requests. Their search covers loaded rows only, except Threads, which the server searches.
+- **Who reacted.** `.help` on a reaction chip showed nothing in the real app (why is not known), so `ReactionCard.swift` shows an `NSPopover` of its own. The checks stop at "show this card over this chip": AppKit moves a popover onto a screen even when its window is off every screen.
 - **Presence.** "Away" is reported after two minutes without the window, not at once. The server forgets an active user after 15 minutes, so "active" repeats every 10. A failed "active" report is sent again on reconnect.
 - **Self-test pictures.** `cacheDisplay` cannot draw glass or vibrancy. A debug build captures its own off-screen window through the window server, only when screen capture is already allowed.
 - **Self-test for state.** `SelfTest+Fixes.swift` answers REST calls from a `URLProtocol`, so races and failures can be ordered by hand.

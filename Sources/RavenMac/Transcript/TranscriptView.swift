@@ -132,6 +132,8 @@ final class TranscriptModel {
     /// The row a reveal marks, until the mark fades.
     var flashedID: String?
     @ObservationIgnored var actions: TranscriptActions?
+    /// The controller's. The chips tell it when they change or go.
+    @ObservationIgnored weak var card: ReactionCardPresenter?
 
     var hoveredID: String?
     /// Chips that just came or changed their count on a row on screen. Only these move.

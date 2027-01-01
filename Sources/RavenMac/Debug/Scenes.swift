@@ -136,6 +136,15 @@ struct UIScene {
         view("more-workspaces", "workspaces that can be joined", width: 280, height: 58) {
             JoinableList(session: SelfTest.filledSession().0) {}
         },
+        view("reaction-one", "who reacted: me alone", width: 260, height: 100) { SelfTest.reactionCard(["Alice Tester"]) },
+        view("reaction-many", "who reacted: many, long and not Latin", width: 260, height: 240) {
+            SelfTest.reactionCard(
+                ["Alice Tester", "प्रिया शर्मा", "佐藤 明日香", "Bartholomew Maximilian Featherstonehaugh-Worthington", "محمد العبدالله",
+                 "Bob Builder", "Αλεξάνδρα Παπαδοπούλου", "Carol", "박지민", "Дмитрий Константинопольский", "Erin", "Frank", "Grace"])
+        },
+        view("reaction-custom", "who reacted with a custom emoji", width: 260, height: 100) {
+            SelfTest.reactionCard(["Alice Tester", "Bob Builder", "Carol"], custom: true)
+        },
         view("composer-empty", "an empty composer", width: 560, height: 70) {
             ComposerView(session: SelfTest.syntheticSession(), channelID: "general")
         },

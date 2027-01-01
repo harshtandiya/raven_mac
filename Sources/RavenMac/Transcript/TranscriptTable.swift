@@ -52,6 +52,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     private var openMenu: NSMenu?
 
     private let model: TranscriptModel
+    /// Who reacted, for the chip under the pointer.
+    let card: ReactionCardPresenter
     private var view: TranscriptView?
     private var indexes: [String: Int] = [:]
     private var heights: [String: Height] = [:]
@@ -82,6 +84,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     init(model: TranscriptModel) {
         self.model = model
+        card = ReactionCardPresenter(model: model)
+        model.card = card
         isActive = { false }
         toolbar = NSHostingView(rootView: HoverToolbar(message: nil, canCreateThread: false, model: model))
         super.init()
@@ -134,6 +138,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         center.addObserver(self, selector: #selector(boundsChanged), name: NSView.boundsDidChangeNotification, object: clip)
         center.addObserver(self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification, object: clip)
         center.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.addObserver(self, selector: #selector(windowResignedKey), name: NSWindow.didResignKeyNotification, object: nil)
         center.addObserver(self, selector: #selector(menuOpened), name: NSMenu.didBeginTrackingNotification, object: nil)
         center.addObserver(self, selector: #selector(menuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
         model.jumpToNewest = { [weak self] in self?.jumpToNewest() }
@@ -142,11 +147,14 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     #if DEBUG
     var modelForChecks: TranscriptModel { model }
     var isMeasuringForChecks: Bool { idleTask != nil }
+    let menuStandInForChecks = NSMenu()
+    func jumpToNewestForChecks() { jumpToNewest() }
     #endif
 
     func stop() {
         idleTask?.cancel()
         flashTask?.cancel()
+        card.close()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -179,6 +187,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             setNewCount(0)
             setFar(false)
             hover(nil)
+            card.close()
         } else if old?.isLoadingOlder == true, !new.isLoadingOlder {
             // It ended. If it brought nothing, the next scroll may try again.
             olderRequestedAt = nil
@@ -351,6 +360,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         }
         target = min(max(target, -Self.inset), lowest)
         if abs(target - scrollView.contentView.bounds.minY) > 0.01 {
+            card.close()
             scrollView.contentView.scroll(to: NSPoint(x: 0, y: target))
         }
         scrollView.reflectScrolledClipView(scrollView.contentView)
@@ -496,6 +506,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         let size = scrollView.contentView.bounds.size
         guard !isUpdating, size.width == width, size.height == viewportHeight else { return }
         hasUserScrolled = true
+        card.close()
         rememberPosition()
         if nearbyRows().contains(where: { heights[rows[$0].id]?.isExact != true }) { settle() } else { afterMove() }
     }
@@ -515,6 +526,10 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     @objc private func windowBecameKey(_ notification: Notification) {
         if notification.object as? NSWindow === scrollView.window { reportSeen() }
+    }
+
+    @objc private func windowResignedKey(_ notification: Notification) {
+        if notification.object as? NSWindow === scrollView.window { card.close() }
     }
 
     private func afterMove() {
@@ -575,13 +590,31 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         placeToolbar()
         guard openMenu == nil else { return }
         var id: String?
+        var chip: ChipAnchorView?
         if let point = pointerLocation() {
             // The part of the toolbar above its row still belongs to that row.
-            if !toolbar.isHidden, toolbar.frame.contains(point) { return }
+            if !toolbar.isHidden, toolbar.frame.contains(point) { return card.hover(nil) }
             let index = table.row(at: table.convert(point, from: scrollView))
-            if rows.indices.contains(index), let kind = rows[index].item?.message.kind, kind != .system { id = rows[index].id }
+            if rows.indices.contains(index), let kind = rows[index].item?.message.kind, kind != .system {
+                id = rows[index].id
+                chip = self.chip(at: point, row: index)
+            }
         }
         hover(id)
+        card.hover(chip)
+    }
+
+    /// The reaction chip at a point of the scroll view, if nothing lies over it there.
+    private func chip(at point: NSPoint, row index: Int) -> ChipAnchorView? {
+        guard let cell = cell(at: index), let content = scrollView.window?.contentView,
+              let hit = content.hitTest(content.superview?.convert(scrollView.convert(point, to: nil), from: nil) ?? point),
+              hit.isDescendant(of: cell)
+        else { return nil }
+        func find(_ view: NSView) -> ChipAnchorView? {
+            if let chip = view as? ChipAnchorView, chip.convert(chip.bounds, to: scrollView).contains(point) { return chip }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        return find(cell)
     }
 
     func hover(_ id: String?) {
@@ -613,6 +646,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     @objc private func menuOpened(_ notification: Notification) {
         if openMenu == nil { openMenu = notification.object as? NSMenu }
+        card.close()
     }
 
     @objc private func menuClosed(_ notification: Notification) {

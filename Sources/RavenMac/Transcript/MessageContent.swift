@@ -448,7 +448,7 @@ private struct TableBlock: View {
 }
 
 /// As wide as the content, up to a limit where text wraps. A flexible frame can't do that in a horizontal scroll view.
-private struct CappedWidth: Layout {
+struct CappedWidth: Layout {
     let limit: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

@@ -517,33 +517,31 @@ private struct ReactionChips: View {
                 }
                 .buttonStyle(PressStyle())
                 .modifier(Entrance(isNew: isMoving, scale: 0.9, duration: 0.16))
-                .help(names(reaction))
-                .accessibilityLabel("\(reaction.key), \(reaction.userIDs.count)")
+                // Who reacted: the pointer gets a card from the transcript, VoiceOver the same words.
+                .background { ChipAnchor(messageID: message.id, reaction: reaction, model: model) }
+                .accessibilityLabel(model.chipLabel(reaction))
                 .accessibilityHint(isMine ? "Removes your reaction" : "Adds your reaction")
                 .accessibilityAddTraits(isMine ? .isSelected : [])
             }
         }
         .padding(.top, 1)
     }
-
-    private func names(_ reaction: Reaction) -> String {
-        let names = reaction.userIDs.prefix(20).map { $0 == model.currentUserID ? "You" : model.name(of: $0) ?? $0 }
-        let more = reaction.userIDs.count - names.count
-        return names.formatted(.list(type: .and)) + (more > 0 ? " +\(more)" : "")
-    }
 }
 
-private struct CustomEmoji: View {
+struct CustomEmoji: View {
     let path: String
     let name: String
     let model: TranscriptModel
+    var size: CGFloat = 14
 
     @ViewState private var loaded: CGImage?
 
+    private var pixels: Int { max(48, Int(size) * 3) }
+
     var body: some View {
         Group {
-            if let image = loaded ?? ImageStore.cached(path, maxPixels: 48) {
-                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: 14, height: 14)
+            if let image = loaded ?? ImageStore.cached(path, maxPixels: pixels) {
+                Image(decorative: image, scale: 1).resizable().scaledToFit().frame(width: size, height: size)
                     .modifier(Entrance(isNew: loaded != nil, duration: 0.2))
             } else {
                 Text(":\(name):").font(.caption).lineLimit(1)
@@ -551,7 +549,7 @@ private struct CustomEmoji: View {
         }
         .task {
             guard loaded == nil, path.hasPrefix("/"), let load = model.actions?.loadData else { return }
-            loaded = await ImageStore.image(path, maxPixels: 48, load: load)
+            loaded = await ImageStore.image(path, maxPixels: pixels, load: load)
         }
     }
 }

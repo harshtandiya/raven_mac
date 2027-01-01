@@ -30,6 +30,7 @@ enum SelfTest {
                 await takeScreens()
             case "transcript":
                 failures = await TranscriptCheck.run(snapshots: snapshotFolder)
+                await checkReactionCard()
             default:
                 await run(groups)
             }
