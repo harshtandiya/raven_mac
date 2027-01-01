@@ -62,6 +62,7 @@ struct CreatePollView: View {
     let close: () -> Void
     @ViewState private var form: CreatePollForm
     @FocusState private var isQuestionFocused: Bool
+    @ViewState private var rowsHeight: CGFloat = 62
 
     init(session: Session, channelID: String, form: CreatePollForm = CreatePollForm(), close: @escaping () -> Void) {
         self.session = session
@@ -86,33 +87,40 @@ struct CreatePollView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Options").font(.subheadline.weight(.medium))
-                let optionRows = VStack(spacing: 6) {
-                    ForEach(Array($form.options.enumerated()), id: \.element.id) { index, $entry in
-                        HStack(spacing: 6) {
-                            TextField("Option \(index + 1)", text: $entry.text, prompt: Text("Option \(index + 1)"))
-                                .textFieldStyle(.roundedBorder)
-                                .labelsHidden()
-                            if form.options.count > 2 {
-                                Button("Remove option \(index + 1)", systemImage: "minus.circle") {
-                                    form.removeOption(id: entry.id)
+                // As tall as its rows, up to six of them. A flexible height would leave gaps around them.
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            ForEach(Array($form.options.enumerated()), id: \.element.id) { index, $entry in
+                                HStack(spacing: 6) {
+                                    TextField("Option \(index + 1)", text: $entry.text, prompt: Text("Option \(index + 1)"))
+                                        .textFieldStyle(.roundedBorder)
+                                        .labelsHidden()
+                                    if form.options.count > 2 {
+                                        Button("Remove option \(index + 1)", systemImage: "minus.circle") {
+                                            form.removeOption(id: entry.id)
+                                        }
+                                        .labelStyle(.iconOnly)
+                                        .buttonStyle(.borderless)
+                                        .foregroundStyle(.secondary)
+                                        .help("Remove option")
+                                    }
                                 }
-                                .labelStyle(.iconOnly)
-                                .buttonStyle(.borderless)
-                                .foregroundStyle(.secondary)
-                                .help("Remove option")
                             }
                         }
+                        // Room for the focus ring, which the scroll view would cut.
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 2)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: min(rowsHeight, 210))
+                    .padding(.horizontal, -3)
+                    // A new option must not arrive below the fold.
+                    .onChange(of: form.options.count) { old, new in
+                        if new > old, let last = form.options.last?.id { proxy.scrollTo(last, anchor: .bottom) }
                     }
                 }
-                .padding(.horizontal, 3)
-                .padding(.vertical, 2)
-
-                ViewThatFits(in: .vertical) {
-                    optionRows
-                    ScrollView { optionRows }
-                }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 210)
                 .disabled(form.isCreating)
 
                 HStack {

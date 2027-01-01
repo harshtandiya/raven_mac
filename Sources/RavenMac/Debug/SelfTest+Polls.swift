@@ -55,9 +55,9 @@ extension SelfTest {
         state: PollState?,
         notice: String? = nil,
         canVote: Bool = true
-    ) -> some View {
+    ) -> AnyView {
         let session = syntheticSession()
-        return PollCard(
+        return AnyView(PollCard(
             message: message, state: state, notice: notice, isBusy: false, canVote: canVote,
             users: session.users, timeZone: session.site.timeZone,
             load: { _ in throw CancellationError() },
@@ -65,7 +65,7 @@ extension SelfTest {
         )
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.card)
+        .background(Theme.card))
     }
 
     static func createPollSceneView(
@@ -74,7 +74,7 @@ extension SelfTest {
         isMultiChoice: Bool = false,
         isAnonymous: Bool = false,
         failure: String? = nil
-    ) -> some View {
+    ) -> AnyView {
         let form = CreatePollForm()
         form.question = question
         form.options = options.map { text in
@@ -85,7 +85,7 @@ extension SelfTest {
         form.isMultiChoice = isMultiChoice
         form.isAnonymous = isAnonymous
         form.failure = failure
-        return CreatePollView(session: syntheticSession(), channelID: "general", form: form) {}
+        return AnyView(CreatePollView(session: syntheticSession(), channelID: "general", form: form) {})
     }
 
     // MARK: JSON helper
@@ -307,6 +307,23 @@ extension SelfTest {
             return entry
         }
         check("poll form: 500 chars, Hindi, emoji, 12 options are valid", form.canCreate)
+        // Past the sixth option the list scrolls: a new one must not arrive out of sight.
+        let long = CreatePollForm()
+        let window = offscreenWindow(CreatePollView(session: session, channelID: "general", form: long) {}, width: 340, height: 600)
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderFrontRegardless()
+        for _ in 0..<10 {
+            long.addOption()
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        try? await Task.sleep(for: .milliseconds(200))
+        // The question is a scroll view too: the option list is the tall one.
+        let list = views(NSScrollView.self, in: window.contentView!).max { $0.frame.height < $1.frame.height }
+        let shown = list?.documentVisibleRect.maxY ?? 0
+        let all = list?.documentView?.frame.height ?? -1
+        check("poll form: the option just added is in sight (\(Int(shown)) of \(Int(all)))", all > 300 && abs(shown - all) <= 2)
+        window.orderOut(nil)
+        window.contentView = nil
 
         // Failure keeps everything typed.
         FakeSite.answer("create_poll", nil)

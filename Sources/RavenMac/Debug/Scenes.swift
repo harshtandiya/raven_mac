@@ -312,6 +312,14 @@ struct UIScene {
                 isMultiChoice: true
             )
         },
+        app("poll-window", "a poll in the transcript and at the head of a narrow thread", size: CGSize(width: 880, height: 640)) { session, _, _ in
+            let msg = SelfTest.samplePollMessage(isThread: true)
+            session.polls[msg.id] = .loaded(SelfTest.samplePoll())
+            session.seed([msg], in: "general")
+            session.seed([SelfTest.reply(1, in: msg.id, by: "u2")], in: msg.id)
+            session.go(to: "general")
+            session.openThread(msg)
+        },
         view("link-preview-picture", "link preview card with banner picture", width: 540, height: 390) {
             AnyView(LinkPreviewCard(
                 messageLink: "https://frappe.io",
