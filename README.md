@@ -1,6 +1,6 @@
 # Raven for Mac (experimental)
 
-**Send a Raven.**
+![Send a Raven: a raven with a letter in its beak, beside the app](docs/images/hero.jpg)
 
 > [!WARNING]
 > This is an experiment. It can be unstable, and it can break or change at any time.
