@@ -47,18 +47,21 @@ If the tools for a job are slow, fix the tools first.
 
 ## Several builders at once
 
+- **Two at most.** More of them slow each other's builds and wait for the lead.
 - **One job each.** A job that touches unrelated screens is two jobs.
+- **Design first when it is risky:** the builder sends the lead half a page on state, races and failures before the code.
 - **One copy each:** `scripts/lane.sh <name>`. Nobody waits for, or breaks on, another's half-finished edit.
 - **The brief** says: the goal, the files, what must not change, the checks to add, which groups to run with `--only`,
   and what to report: what is done, results, pictures, edits outside the files, what is not verified.
-- **A builder** commits each working piece on its own lane's branch, never pushes, does not sleep to wait for others, and reports what it could not verify.
-- **The lead** reviews the code and every picture, merges one lane at a time, and runs `scripts/check-commit.sh`.
+- **A builder** runs only its own groups, never the full check, commits each working piece on its own lane's branch, never pushes, does not sleep to wait for others, and reports what it could not verify.
+- **The lead** reviews the code and every picture, merges one lane at a time in small pieces, and runs `scripts/check-commit.sh` once.
   Look at running builders every two minutes, and step in when one is stuck.
 
 ## Flaky checks
 
 Run the check again, alone: `scripts/check.sh --only <group> --repeat 2`. Two runs are enough.
 Only if they differ, run a third. A check that differs has a cause: find it. Do not rerun until it passes.
+A check waits for a state, never for a time, and does not depend on which group ran before it.
 
 ## Hard rules
 
