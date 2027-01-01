@@ -41,7 +41,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = .default
+        // One of the sounds that come with macOS.
+        content.sound = UNNotificationSound(named: UNNotificationSoundName("Morse"))
         content.threadIdentifier = channelID
         content.userInfo = ["channelID": channelID]
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
