@@ -8,7 +8,7 @@ A native macOS client for a Raven site. Agents do the work, the owner looks at t
 |---|---|
 | `Sources/RavenKit/` | REST, realtime, message HTML. No UI, no main-actor default |
 | `Sources/RavenMac/` | The app: columns, lists, composer, login. Main-actor by default |
-| `Sources/RavenMac/Session*.swift` | State of one login |
+| `Sources/RavenMac/Session*.swift` | State of one login. A new feature adds its own files and one line in `Session.swift` |
 | `Sources/RavenMac/Transcript/` | The message list and its rows |
 | `Sources/RavenMac/Theme.swift` | Colors, sizes, motion |
 | `Sources/RavenMac/Debug/` | Everything made for development: checks, scenes, sample data |
