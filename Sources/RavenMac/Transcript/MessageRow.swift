@@ -189,7 +189,10 @@ struct MessageRow: View {
             Label("Forwarded", systemImage: "arrowshape.turn.up.right").font(.caption).foregroundStyle(.secondary)
         }
         if let quote = message.quote {
-            ReplyQuote(quote: quote, name: model.users[quote.authorID]?.fullName) {
+            ReplyQuote(
+                quote: quote, name: model.users[quote.authorID]?.fullName,
+                part: TranscriptModel.part(message.id, "quote"), model: model
+            ) {
                 model.actions?.openQuote(quote, message.channelID)
             }
         }
@@ -216,7 +219,8 @@ struct MessageRow: View {
         if let preview = model.preview(for: message) {
             LinkPreviewCard(
                 messageLink: preview.raw, preview: preview.data, siteURL: model.siteURL,
-                loadImage: model.actions?.loadPreviewImage)
+                loadImage: model.actions?.loadPreviewImage,
+                part: TranscriptModel.part(message.id, "link"), model: model)
                 .padding(.top, 2)
         }
         if !message.reactions.isEmpty { ReactionChips(message: message, model: model) }
@@ -300,6 +304,36 @@ struct AuthorAvatar: View {
 // MARK: - Hover
 // Separate views, so moving the pointer redraws only these and not the message.
 
+/// The quiet answer of a part that can be clicked: `mark` draws it over or behind the part, in its bounds.
+/// The table says which parts are under the pointer. SwiftUI's `onHover` does not notice that a list scrolled
+/// under a pointer that rests. The color changes at once.
+struct PartHover<Mark: View>: View {
+    let part: String
+    /// Nil outside a transcript.
+    let model: TranscriptModel?
+    @ViewBuilder let mark: (Bool) -> Mark
+
+    var body: some View {
+        mark(model?.hoveredParts.contains(part) == true)
+            .background { PartAnchor(part: part) }
+            .allowsHitTesting(false)
+    }
+}
+
+private struct PartAnchor: NSViewRepresentable {
+    let part: String
+
+    func makeNSView(context: Context) -> PartAnchorView { PartAnchorView() }
+    func updateNSView(_ view: PartAnchorView, context: Context) { view.part = part }
+}
+
+/// Says where a part is.
+final class PartAnchorView: NSView {
+    var part = ""
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 private struct RowBackground: View {
     let rowID: String
     var messageID: String? = nil
@@ -345,6 +379,7 @@ struct HoverToolbar: View {
     var canModify: Bool = false
     let model: TranscriptModel
 
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(LocalSettings.reactionsKey, store: LocalSettings.store) private var quickReactions = LocalSettings.defaultReactions
     /// Where "Add Reaction" is in the toolbar: the picker opens there.
     @ViewState private var addFrame = CGRect.zero
@@ -361,7 +396,7 @@ struct HoverToolbar: View {
                 ForEach(LocalSettings.reactions(quickReactions), id: \.self) { emoji in
                     ToolbarButton(title: "React with \(emoji)", action: { model.react(message, emoji) }) { Text(emoji) }
                 }
-                ToolbarButton(title: "Add Reaction", action: { model.pickReaction(message, addFrame) }) { Image(systemName: "face.smiling") }
+                ToolbarButton(title: "Add Reaction", action: { model.pickReaction(message, addFrame) }) { Image(systemName: colorScheme.outlineFace) }
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("toolbar")) } action: { addFrame = $0 }
                 ToolbarButton(title: "Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }
                 if canCreateThread {
@@ -476,9 +511,12 @@ extension Message {
 private struct ReplyQuote: View {
     let quote: Message.Quote
     let name: String?
+    let part: String
+    let model: TranscriptModel
     var onOpen: () -> Void = {}
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Replying to \(name ?? quote.authorID)").font(.system(size: 13, weight: .medium)).lineLimit(1)
@@ -487,12 +525,13 @@ private struct ReplyQuote: View {
             .foregroundStyle(.secondary)
             .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .background { PartHover(part: part, model: model) { Theme.hover.opacity($0 ? 0.7 : 0) } }
             .background(Theme.canvas)
             .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
-            .clipShape(.rect(cornerRadius: 4))
-            .contentShape(.rect(cornerRadius: 4))
+            .clipShape(shape)
+            .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Replying to \(name ?? quote.authorID): \(quote.preview)")
         .accessibilityHint("Jumps to the quoted message")
@@ -533,7 +572,20 @@ private struct ThreadLine: View {
             .foregroundStyle(isOpen ? Color.primary : Color.secondary)
             .padding(.leading, 4).padding(.trailing, 8)
             .frame(height: Self.height)
-            .background(isOpen ? Theme.fill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                if isOpen {
+                    shape.fill(Theme.fill)
+                } else {
+                    // Not the open line's fill: on the row's own hover it does not show. The rings of the faces
+                    // are this card color already.
+                    PartHover(part: TranscriptModel.part(message.id, "thread"), model: model) { isOn in
+                        shape.fill(Theme.card).overlay { shape.strokeBorder(Theme.border) }.opacity(isOn ? 1 : 0)
+                    }
+                    // Just outside, or the rings, as high as the line, cut the outline.
+                    .padding(-1)
+                }
+            }
             .contentShape(.rect)
         }
         .buttonStyle(PressStyle())
@@ -584,6 +636,12 @@ private struct ReactionChips: View {
                     .padding(.horizontal, 9)
                     .frame(height: 25)
                     .background(isMine ? Theme.ownFill : Theme.fill, in: .capsule)
+                    .overlay {
+                        PartHover(part: TranscriptModel.part(message.id, "reaction \(reaction.key)"), model: model) { isOn in
+                            // Circular: a continuous capsule's inner border leaves a tick at each end.
+                            Capsule(style: .circular).strokeBorder(isMine ? Theme.ownInk.opacity(0.4) : Theme.border).opacity(isOn ? 1 : 0)
+                        }
+                    }
                     .contentShape(.capsule)
                 }
                 .buttonStyle(PressStyle())

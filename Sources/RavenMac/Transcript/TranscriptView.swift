@@ -118,7 +118,7 @@ struct TranscriptView: View {
                     }
                 }
             }
-            .animation(.easeOut(duration: 0.16), value: showsJump)
+            .animation(.swift(0.16), value: showsJump)
     }
 
     private var showsJump: Bool { model.newCount > 0 || model.isFarFromNewest || hasNewer }
@@ -180,6 +180,8 @@ final class TranscriptModel {
     @ObservationIgnored weak var card: ReactionCardPresenter?
 
     var hoveredID: String?
+    /// The clickable parts of that row under the pointer. A button in a card makes two.
+    var hoveredParts: Set<String> = []
     /// Chips that just came or changed their count on a row on screen. Only these move.
     @ObservationIgnored var movingChips: Set<String> = []
     /// The message a key asked to react to: its chips change at once.
@@ -196,6 +198,8 @@ final class TranscriptModel {
     @ObservationIgnored var pickReaction: (Message, CGRect) -> Void = { _, _ in }
 
     static func chip(_ messageID: String, _ key: String) -> String { "\(messageID)\n\(key)" }
+    /// With the message's id, so a reused row cannot carry a hover to another message.
+    static func part(_ messageID: String, _ name: String) -> String { "\(messageID)\n\(name)" }
 
     func react(_ message: Message, _ emoji: String, event: NSEvent.EventType? = NSApp.currentEvent?.type) {
         keyedReaction = event == .keyDown || event == .keyUp ? message.id : nil

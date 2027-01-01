@@ -73,6 +73,12 @@ struct LinkPreviewCard: View {
     let siteURL: URL?
     var showsImage = true
     let loadImage: ((String) async throws -> Data)?
+    /// In a transcript, whose table knows what is under the pointer.
+    var part = ""
+    var model: TranscriptModel? = nil
+
+    /// For the thread's head, where nothing scrolls.
+    @ViewState private var isOver = false
 
     private var title: String { LinkPreview.cleanText(preview.title, maxLength: 500) }
     private var description: String { LinkPreview.cleanText(preview.description, maxLength: 500) }
@@ -98,8 +104,13 @@ struct LinkPreviewCard: View {
         }
         .background(Theme.card)
         .clipShape(shape)
-        .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
+        .overlay {
+            PartHover(part: part, model: model) { isOn in
+                shape.strokeBorder(isOn || isOver ? Theme.focusBorder.opacity(0.5) : Theme.border)
+            }
+        }
         .contentShape(shape)
+        .onHover { if model == nil { isOver = $0 } }
         .frame(maxWidth: LinkPreviewMetrics.maxWidth, alignment: .leading)
 
         Button(action: open) {

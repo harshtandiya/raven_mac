@@ -310,7 +310,7 @@ private struct FilterToken: View {
             .background(Theme.fill, in: .capsule)
             .overlay { Capsule().strokeBorder(Theme.border) }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel("Remove filter \(label)")
     }
 }

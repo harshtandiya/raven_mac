@@ -556,7 +556,7 @@ extension SelfTest {
         session.show(.notifications)
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })
         let needed = ["DMs", "Threads", "Notifications", "Saved", "More"].map {
-            NSHostingView(rootView: Text($0).font(AreaRow<Image>.labelFont).fixedSize()).fittingSize.width
+            NSHostingView(rootView: AreaRow<Image>.label($0).fixedSize()).fittingSize.width
         }.max()!
         /// The row's content reaches past its cell, into the list's inset.
         func room() -> CGFloat { areas.view(atColumn: 0, row: areas.selectedRow, makeIfNecessary: false)?.frame.width ?? 0 }
@@ -568,6 +568,10 @@ extension SelfTest {
         await wait(until: { room() > 0 })
         print("      rail: the selection is \(pill()) wide")
         check("rail: a label stays inside the selection's shape", AreaRow<Image>.labelWidth <= pill())
+        // Of the longest area's name, and of a longer workspace's, which is cut at the label's width.
+        let air = (pill() - needed) / 2
+        print("      rail: air beside \"Notifications\" \(air), beside a name that is cut \((pill() - AreaRow<Image>.labelWidth) / 2)")
+        check("rail: with 3 points of air on each side", air >= 3 && pill() - AreaRow<Image>.labelWidth >= 6)
         print("      rail: the widest label needs \(needed), a row is \(AreaRow<Image>.labelWidth), its cell \(room()), the rail \(areas.enclosingScrollView?.frame.width ?? 0)")
         check("rail: every label fits in full",
               needed <= AreaRow<Image>.labelWidth && room() + 16 >= AreaRow<Image>.labelWidth)

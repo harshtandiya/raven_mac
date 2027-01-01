@@ -46,6 +46,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     /// Above the table, not inside a row, which would clip it and lose its clicks.
     let toolbar: NSHostingView<HoverToolbar>
     private var hoveredID: String?
+    private var hoveredParts: Set<String> = []
     private struct ToolbarKey: Hashable {
         var canCreate: Bool
         var canEdit: Bool
@@ -700,36 +701,52 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         placeToolbar()
         guard openMenu == nil else { return }
         var id: String?
-        var chip: ChipAnchorView?
+        var under: [NSView] = []
         if let point = pointerLocation() {
             // The part of the toolbar above its row still belongs to that row.
-            if !toolbar.isHidden, toolbar.frame.contains(point) { return card.hover(nil) }
+            if !toolbar.isHidden, toolbar.frame.contains(point) {
+                hover(parts: [])
+                return card.hover(nil)
+            }
             let index = table.row(at: table.convert(point, from: scrollView))
             if rows.indices.contains(index), let kind = rows[index].item?.message.kind, kind != .system {
                 id = rows[index].id
-                chip = self.chip(at: point, row: index)
+                under = anchors(at: point, row: index)
             }
         }
         hover(id)
-        card.hover(chip)
+        hover(parts: Set(under.compactMap { ($0 as? PartAnchorView)?.part }))
+        card.hover(under.lazy.compactMap { $0 as? ChipAnchorView }.first)
     }
 
-    /// The reaction chip at a point of the scroll view, if nothing lies over it there.
-    private func chip(at point: NSPoint, row index: Int) -> ChipAnchorView? {
+    /// The parts and the reaction chip at a point of the scroll view, if nothing lies over the row there.
+    private func anchors(at point: NSPoint, row index: Int) -> [NSView] {
         guard let cell = cell(at: index), let content = scrollView.window?.contentView,
               let hit = content.hitTest(content.superview?.convert(scrollView.convert(point, to: nil), from: nil) ?? point),
               hit.isDescendant(of: cell)
-        else { return nil }
-        func find(_ view: NSView) -> ChipAnchorView? {
-            if let chip = view as? ChipAnchorView, chip.convert(chip.bounds, to: scrollView).contains(point) { return chip }
-            return view.subviews.lazy.compactMap(find).first
+        else { return [] }
+        func find(_ view: NSView) -> [NSView] {
+            let isAnchor = view is ChipAnchorView || view is PartAnchorView
+            let own = isAnchor && view.convert(view.bounds, to: scrollView).contains(point) ? [view] : []
+            return own + view.subviews.flatMap(find)
         }
         return find(cell)
+    }
+
+    private func hover(parts: Set<String>) {
+        guard parts != hoveredParts else { return }
+        hoveredParts = parts
+        // Later, like the row's.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            model.hoveredParts = hoveredParts
+        }
     }
 
     func hover(_ id: String?) {
         let changed = id != hoveredID
         hoveredID = id
+        if id == nil { hover(parts: []) }
         placeToolbar()
         // Later, because this can run inside a SwiftUI update.
         if changed { DispatchQueue.main.async { [weak self] in self?.model.hoveredID = self?.hoveredID } }

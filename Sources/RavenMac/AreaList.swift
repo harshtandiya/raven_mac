@@ -192,9 +192,10 @@ struct JoinableList: View {
 
 /// An icon with its name under it. Every row is as tall as the others, whatever its icon and script.
 struct AreaRow<Icon: View>: View {
-    /// Inside the selection's shape, and wide enough for "Notifications".
-    static var labelWidth: CGFloat { 64 }
-    static var labelFont: Font { .system(size: 10, weight: .medium) }
+    /// 3 points of air at each side inside the selection's shape, and just wide enough for "Notifications".
+    static var labelWidth: CGFloat { 58 }
+    /// One style for both states, or the label shifts when it is selected. A little tight, or "Notifications" does not fit.
+    static func label(_ title: String) -> Text { Text(title).font(.system(size: 10)).tracking(-0.3) }
 
     let title: String
     let count: Int
@@ -210,8 +211,7 @@ struct AreaRow<Icon: View>: View {
                     // "99+" is wider, so it starts further in, to end inside the selection.
                     if count > 0 { CountBadge(count: count).fixedSize().offset(x: count > 99 ? 11 : 15, y: -4) }
                 }
-            // One weight for both states, or the label shifts when it is selected.
-            Text(title).font(Self.labelFont).lineLimit(1)
+            Self.label(title).lineLimit(1)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(height: 12)
         }

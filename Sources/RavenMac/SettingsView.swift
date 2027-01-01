@@ -253,6 +253,7 @@ private struct GeneralSettings: View {
 struct QuickReactions: View {
     @AppStorage(LocalSettings.reactionsKey, store: LocalSettings.store) private var stored = LocalSettings.defaultReactions
     @FocusState private var focused: Int?
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         LabeledContent {
@@ -265,7 +266,7 @@ struct QuickReactions: View {
                         .frame(width: 40)
                         .focused($focused, equals: slot)
                 }
-                Button("Emoji & Symbols", systemImage: "face.smiling") {
+                Button("Emoji & Symbols", systemImage: colorScheme.outlineFace) {
                     if focused == nil { focused = 0 }
                     // After the field has the keyboard: the palette types into what has it.
                     Task { NSApp.orderFrontCharacterPalette(nil) }

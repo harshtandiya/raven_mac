@@ -10,6 +10,7 @@ struct ComposerView: View {
     @ViewState private var insertAtCount = 0
     @ViewState private var mentionPopup = MentionPopupPresenter()
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -128,12 +129,12 @@ struct ComposerView: View {
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
                     .help("Mention someone (@)")
-                Button("Emoji & Symbols", systemImage: "face.smiling", action: pickEmoji)
+                Button("Emoji & Symbols", systemImage: colorScheme.outlineFace, action: pickEmoji)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
                     .help("Emoji & Symbols")
-                Button("Create Poll", systemImage: "chart.bar.xaxis") { session.pollFormChannelID = channelID }
+                Button("Create Poll", systemImage: "chart.bar") { session.pollFormChannelID = channelID }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
@@ -312,4 +313,10 @@ struct ComposerView: View {
             .tint(Theme.button)
         }
     }
+}
+
+extension ColorScheme {
+    /// SF Symbols turns a face inside out in dark mode: "face.smiling" is a solid disc there, and the outline is the
+    /// one called "inverse".
+    var outlineFace: String { self == .dark ? "face.smiling.inverse" : "face.smiling" }
 }

@@ -111,7 +111,26 @@ extension SelfTest {
             check("composer outline \(look): stronger with the focus, and back", focused > idle * 2 && abs(strength() - idle) < 0.01)
             window.contentView = nil
         }
+        checkFace()
         session.stop()
+    }
+
+    /// The emoji button shows an outline in both appearances, which takes two names.
+    private static func checkFace() {
+        for (look, scheme, other) in [("light", ColorScheme.light, ColorScheme.dark), ("dark", .dark, .light)] {
+            /// The points the symbol paints.
+            func ink(_ name: String) -> Int {
+                let renderer = ImageRenderer(content: Image(systemName: name).font(.system(size: 24)).environment(\.colorScheme, scheme))
+                guard let image = renderer.cgImage else { return 0 }
+                let bitmap = NSBitmapImageRep(cgImage: image)
+                return (0..<bitmap.pixelsWide).reduce(0) { sum, x in
+                    sum + (0..<bitmap.pixelsHigh).count { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) > 0.5 }
+                }
+            }
+            let (face, solid) = (ink(scheme.outlineFace), ink(other.outlineFace))
+            print("      emoji button \(look): \(face) points painted, \(solid) by the other name")
+            check("emoji button \(look): an outline face", face > 0 && face * 2 < solid)
+        }
     }
 
     private static func checkLoginPrefill() async {

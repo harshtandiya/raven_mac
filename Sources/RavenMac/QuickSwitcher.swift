@@ -32,7 +32,8 @@ struct QuickSwitcher: View {
                 .padding(12)
             ScrollViewReader { proxy in
                 List(results, selection: Binding { selected } set: { selection = $0 }) { channel in
-                    row(channel)
+                    // As in column 2. A separator would start under an avatar in one row and under an icon in the next.
+                    row(channel).listRowSeparator(.hidden)
                 }
                 .onChange(of: selection) { if let selection { proxy.scrollTo(selection) } }
             }
@@ -54,6 +55,7 @@ struct QuickSwitcher: View {
                                 .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
+                            .listRowSeparator(.hidden)
                         }
                     }
                 }

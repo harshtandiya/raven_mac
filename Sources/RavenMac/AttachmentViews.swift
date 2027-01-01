@@ -93,12 +93,22 @@ struct FileCard: View {
                 .labelStyle(.iconOnly).buttonStyle(PressStyle()).foregroundStyle(.secondary)
                 // One size for both symbols, and the room for the click takes none from the name.
                 .frame(width: 24, height: 24)
+                .background {
+                    PartHover(part: TranscriptModel.part(message.id, "save"), model: model) {
+                        Circle().fill(.quaternary).opacity($0 ? 1 : 0)
+                    }
+                }
                 .padding(-5)
             }
         }
         .padding(8).padding(.trailing, 4)
         .frame(maxWidth: 300)
-        .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
+        .overlay {
+            PartHover(part: TranscriptModel.part(message.id, "file"), model: model) { isOn in
+                // A card of a message on its way out has no click.
+                shape.strokeBorder(isOn && target != nil ? Theme.focusBorder.opacity(0.5) : Theme.border)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
             "\(name), \(subtitle)" + (state == nil ? "" : ". \(AttachmentStatus.text(state, otherwise: ""))"))

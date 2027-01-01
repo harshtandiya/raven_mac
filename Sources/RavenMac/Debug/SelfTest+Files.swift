@@ -707,6 +707,46 @@ extension SelfTest {
         // Must show roughly half of row 3 (neither nearly complete nor empty gap).
         check("review 8: ten-file strip caps mid-row (height \(stripH), rowStep \(rowStep), intoRow \(intoRow))",
               intoRow >= 14 && intoRow <= singleH - 14)
+
+        // In a window the strip knows that it cuts, and leaves room before the text. Only then.
+        var removed: [UUID] = []
+        for (files, room, plain) in [(ten, CGFloat(6), stripH), ([single], 0, singleH)] {
+            var height: CGFloat = 0
+            let strip = StagedFilesStrip(files: files, onRetry: { _ in }, onRemove: { removed.append($0) })
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            let window = offscreenWindow(strip, width: 520, height: 200)
+            await wait(until: { height == plain + room })
+            check("staged files: \(files.count) of them have \(room) points under them (\(height))", height == plain + room)
+            window.contentView = nil
+        }
+
+        // A small button, in the room of 20 points, and hit 24 points wide and high.
+        let window = offscreenWindow(
+            StagedFilesStrip(files: [single], onRetry: { _ in }, onRemove: { removed.append($0) }), width: 260, height: 80)
+        window.orderFrontRegardless()
+        askAsVoiceOver()
+        func remove() -> CGRect {
+            accessibilityElements(window.contentView!)
+                .first { $0.value(forKey: "accessibilityLabel") as? String == "Remove Notes.pdf" }
+                .flatMap { $0.value(forKey: "accessibilityFrame") as? NSValue }.map { window.convertFromScreen($0.rectValue) } ?? .zero
+        }
+        await wait(until: { remove().width > 0 })
+        print("      staged files: the remove button is \(remove().size)")
+        check("staged files: the remove button is 24 points each way", remove().width == 24 && remove().height == 24)
+        // A click out at the edge, past the 20 points that the button takes in the row.
+        removed = []
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: remove().midX + 11, y: remove().midY), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        window.sendEvent(event(.leftMouseDown))
+        window.sendEvent(event(.leftMouseUp))
+        await wait(until: { !removed.isEmpty })
+        check("staged files: and a click at its edge removes the file", removed == [single.id])
+        window.orderOut(nil)
+        window.contentView = nil
     }
 
     private static func checkFileDraftPreviewsAndRedraws() async {

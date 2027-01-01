@@ -274,6 +274,7 @@ struct UIScene {
         view("attachments-states", "downloading and failed, on cards and pictures", width: 420, height: 600) { SelfTest.attachmentStatesScene() },
         view("attachments-narrow", "files in a narrow thread", width: 280, height: 560) { SelfTest.attachmentNarrowScene() },
         stagedAttachments(),
+        hoverParts(),
         view("files-mention", "composer with two files and a mention", width: 560, height: 170) { SelfTest.filesComposerScene(.mention) },
         view("mention-people", "mention list for people", width: 320, height: 220) {
             SelfTest.mentionPopupView(kind: .user, selectedIndex: 1)
@@ -571,6 +572,23 @@ struct UIScene {
                 window.contentView = nil
                 session.stop()
             }
+        }
+    }
+
+    /// A pointer is on one part at a time. Here all of the lower message's are hovered at once, the upper one's rest.
+    private static func hoverParts() -> UIScene {
+        UIScene(name: "hover-parts", note: "every clickable part at rest, and hovered", size: CGSize(width: 560, height: 760)) {
+            size, appearance in
+            let window = SelfTest.offscreenWindow(SelfTest.hoverTranscript(), width: size.width, height: size.height, appearance: appearance)
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let host = window.contentView,
+                  let controller = SelfTest.views(TranscriptNSTableView.self, in: host).first?.delegate as? TranscriptController
+            else { return nil }
+            let parts = SelfTest.views(PartAnchorView.self, in: host).map(\.part).filter { $0.hasPrefix("h2\n") }
+            controller.modelForChecks.hoveredID = "message h2"
+            controller.modelForChecks.hoveredParts = Set(parts)
+            try? await Task.sleep(for: .milliseconds(150))
+            return Stage(window: window, host: host, session: nil) { window.contentView = nil }
         }
     }
 

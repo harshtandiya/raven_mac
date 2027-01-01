@@ -539,9 +539,16 @@ extension SelfTest {
         (view as? Kind).map { [$0] } ?? view.subviews.flatMap { found(kind, in: $0) }
     }
 
-    private static func accessibilityElements(_ element: Any, depth: Int = 0) -> [NSObject] {
+    /// SwiftUI builds its accessibility tree only once someone asks for it.
+    static func askAsVoiceOver() {
+        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+    }
+
+    static func accessibilityElements(_ element: Any, depth: Int = 0) -> [NSObject] {
         guard depth < 40, let object = element as? NSObject else { return [] }
-        let children = object.value(forKey: "accessibilityChildren") as? [Any] ?? []
+        // A list's own rows do not answer by key.
+        let children = object.responds(to: NSSelectorFromString("accessibilityChildren"))
+            ? object.value(forKey: "accessibilityChildren") as? [Any] ?? [] : []
         return [object] + children.flatMap { accessibilityElements($0, depth: depth + 1) }
     }
 
@@ -610,8 +617,8 @@ extension SelfTest {
         check("attachments: the mouse on a card reaches it", window.contentView!.hitTest(middle) === source)
         check("attachments: it leaves the Save As… button free", source.bounds.width < 270)
 
-        // VoiceOver. SwiftUI builds its tree only once someone asks for it.
-        NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        // VoiceOver.
+        askAsVoiceOver()
         let card = offscreenWindow(FileCard(message: messages[0], model: model).padding(), width: 360, height: 90)
         try? await Task.sleep(for: .milliseconds(100))
         let elements = accessibilityElements(card.contentView!)

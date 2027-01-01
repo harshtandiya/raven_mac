@@ -47,7 +47,8 @@ extension SelfTest {
         FakeSite.answer("has_permission", #"{"has_permission": true}"#)
         session.refreshExtras()
         await wait("new workspace: the button takes its place once the server says yes") {
-            session.canCreateWorkspaces && abs(listEnd() - without - 32) < 1
+            // 32 of the button and 6 of room above it.
+            session.canCreateWorkspaces && abs(listEnd() - without - 38) < 1
         }
         session.canCreateWorkspaces = false
         await wait("new workspace: and gives it back with the right") { abs(listEnd() - without) < 1 }

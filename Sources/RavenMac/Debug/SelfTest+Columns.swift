@@ -207,6 +207,19 @@ extension SelfTest {
 
         checkRailBadge(window, rows, row: 0)
 
+        // Level with the composer's row of buttons. SwiftUI has no view for it, so asked as VoiceOver asks.
+        askAsVoiceOver()
+        func myAvatar() -> CGFloat {
+            accessibilityElements(host)
+                .filter { $0.responds(to: NSSelectorFromString("accessibilityLabel")) }
+                .first { ($0.value(forKey: "accessibilityLabel") as? String)?.hasPrefix(session.me.fullName + ", ") == true }
+                .flatMap { $0.value(forKey: "accessibilityFrame") as? NSValue }.map { window.convertFromScreen($0.rectValue).midY } ?? 0
+        }
+        await wait(until: { myAvatar() > 0 })
+        let centre = myAvatar()
+        print("      columns: my avatar's center is \(centre) points from the bottom")
+        check("columns: my avatar is level with the composer's buttons", abs(centre - 33) <= 1)
+
         // The list ends under the strip and above my avatar, so no row scrolls behind them.
         if let scroll = rows.enclosingScrollView {
             let frame = scroll.convert(scroll.bounds, to: nil)

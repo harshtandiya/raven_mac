@@ -9,6 +9,10 @@ struct StagedFilesStrip: View {
     let onRetry: (UUID) -> Void
     let onRemove: (UUID) -> Void
 
+    /// Some files are outside the short area, and some of them are below what shows.
+    @ViewState private var isCut = false
+    @ViewState private var hasMoreBelow = false
+
     var body: some View {
         // Caps height for many files (e.g. 10 in a narrow column) so the composer does not swallow the transcript.
         ScrollView(.vertical) {
@@ -28,6 +32,18 @@ struct StagedFilesStrip: View {
         // Cuts mid-way through the 3rd row (~2.4 rows) so it is obvious more files scroll below.
         .frame(maxHeight: 126)
         .fixedSize(horizontal: false, vertical: true)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.containerSize.height + 1 } action: { isCut = $1 }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height > $0.visibleRect.maxY + 1 } action: { hasMoreBelow = $1 }
+        // Fades into what follows only while there is more below, so the last row at the end is whole.
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, hasMoreBelow ? .clear : .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 16)
+            }
+        }
+        // A cut row must not sit on the message text.
+        .padding(.bottom, isCut ? 6 : 0)
     }
 
     /// Quick Look on the chosen file, and the arrow keys go through the others in the composer.
@@ -142,10 +158,12 @@ struct StagedFileCard: View {
                 Button(action: onRetry) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 11, weight: .medium))
-                        .frame(width: 20, height: 20)
+                        .frame(width: 24, height: 24)
                         .contentShape(.rect)
                 }
                 .buttonStyle(PressStyle())
+                // 24 points to hit, in the room of 20.
+                .padding(-2)
                 .help("Try again")
                 .accessibilityLabel("Try uploading \(file.name) again")
             }
@@ -153,10 +171,11 @@ struct StagedFileCard: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 20)
+                    .frame(width: 24, height: 24)
                     .contentShape(.rect)
             }
             .buttonStyle(PressStyle())
+            .padding(-2)
             .help("Remove file")
             .accessibilityLabel("Remove \(file.name)")
         }

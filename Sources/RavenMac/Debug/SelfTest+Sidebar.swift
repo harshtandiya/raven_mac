@@ -15,6 +15,25 @@ extension SelfTest {
 
     private static func settle(_ milliseconds: Int = 600) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
 
+    /// Column 2's field says what it narrows, and fits the narrowest list: 10 points each side, and the field's own inset.
+    private static func checkPrompts(_ session: Session) {
+        let areas: [(Area, String)] = [
+            (.workspace("Acme"), "Filter channels"), (.directMessages, "Filter people"), (.threads, "Filter threads"),
+            (.notifications, "Filter notifications"), (.saved, "Filter saved messages"),
+        ]
+        let was = session.area
+        var widest: CGFloat = 0
+        for (area, prompt) in areas {
+            session.area = area
+            check("column 2: its field says \"\(prompt)\"", ListColumn(session: session).searchPrompt == prompt)
+            widest = max(widest, NSHostingView(rootView: Text(prompt).fixedSize()).fittingSize.width)
+        }
+        session.area = was
+        let room = PaneWidths.listLimits.lowerBound - 20 - 16
+        print("      column 2: the widest prompt is \(widest), the narrowest field holds \(room)")
+        check("column 2: and none is cut at its minimum width", widest <= room)
+    }
+
     private static func checkOneWorkspace() async {
         let (session, _) = seededSession()
         session.channels["launch"] = nil
@@ -26,6 +45,7 @@ extension SelfTest {
         check("workspaces: one workspace still has its line", table(1, in: host)?.numberOfRows == 6)
         check("workspaces: and column 2 is called by its name",
               ListColumn(session: session).title == "Acme")
+        checkPrompts(session)
         window.orderOut(nil)
         session.stop()
     }

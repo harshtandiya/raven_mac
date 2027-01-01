@@ -31,6 +31,10 @@ struct AvatarView: View {
         }
         .frame(width: size, height: size)
         .clipShape(isSquare ? AnyShape(.rect(cornerRadius: size * 5 / 24, style: .continuous)) : AnyShape(.circle))
+        .overlay {
+            // The edge of a workspace's tile: a gray initial has almost none of its own on the rail.
+            if isSquare { RoundedRectangle(cornerRadius: size * 5 / 24, style: .continuous).strokeBorder(Theme.border) }
+        }
         .overlay(alignment: .bottomTrailing) {
             if isOnline {
                 Circle().fill(Theme.online).padding(2).background(ring, in: .circle)

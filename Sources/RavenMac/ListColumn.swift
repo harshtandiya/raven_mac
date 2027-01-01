@@ -11,7 +11,7 @@ struct ListColumn: View {
         VStack(spacing: 0) {
             header
             if session.area != .search {
-                TextField("Search", text: $query, prompt: Text(searchPrompt))
+                TextField(searchPrompt, text: $query, prompt: Text(searchPrompt))
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.large)
                     .padding(.horizontal, 10)
@@ -45,7 +45,16 @@ struct ListColumn: View {
         }
     }
 
-    private var searchPrompt: String { session.area == .threads ? "Search threads" : "Search" }
+    /// Says what it narrows: the field in the strip above is the one that searches.
+    var searchPrompt: String {
+        switch session.area {
+        case .directMessages: "Filter people"
+        case .threads: "Filter threads"
+        case .notifications: "Filter notifications"
+        case .saved: "Filter saved messages"
+        case .workspace, .search: "Filter channels"
+        }
+    }
 
     private var header: some View {
         HStack(spacing: 8) {

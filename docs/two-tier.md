@@ -8,8 +8,8 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 
 | Column | Width (min / ideal / max) | Content |
 |---|---|---|
-| 1. Areas | 84, fixed | A rail: DMs, Threads, Notifications, Saved, a line, then one row per workspace. Each row is an icon with a small label under it, all of one height. At the bottom: "+" for a new workspace, for who may make one, and my avatar with my presence, square like the workspaces. A plain system sidebar: the system draws its material and selection |
-| 2. List | 220 / 252 / 340 | Title, search field, then the list of the selected area |
+| 1. Areas | 84, fixed | A rail: DMs, Threads, Notifications, Saved, a line, then one row per workspace. Each row is an icon with a small label under it, all of one height. The labels are 10 pt regular, a little tight, with 3 pt of air inside the selection. At the bottom: "+" for a new workspace, for who may make one, which fills quietly under the pointer, and my avatar with my presence, square like the workspaces and with their hairline edge. A plain system sidebar: the system draws its material and selection |
+| 2. List | 220 / 252 / 340 | Title, a field that filters the list ("Filter channels", "Filter people" and so on; Search has its own search field), then the list of the selected area |
 | 3. Conversation | rest | Rounded card with header, transcript, composer |
 | Thread | 280 / 318 / 480 | Rounded card with the thread |
 
@@ -32,13 +32,13 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 - **New channel:** "+" beside the workspace name opens a popover: name, Public / Private / Open, optional description. The name is lower case with hyphens for spaces, and is shown when that differs from what was typed. It may hold letters, combining marks, digits, "-" and "_" of any script, at most 50, because it becomes part of the id and the web address; the server does not check that. Success selects the channel with the composer focused; a refusal keeps the form and shows the server's message, except a 403, which says that only admins can create channels here. The button is always there: `workspaces.get_list` does not say whether only admins may create, so the server's refusal is the answer.
 - **New workspace:** "+" above my avatar opens a popover: name, Public / Private, optional description. It is there only when the server says that I may create one (Raven Admin or System Manager). Success shows the workspace; a refusal keeps the form and says why.
 - **DMs:** 34 pt avatar with presence dot, name, time, one line of preview ("You: " for mine), red count. Newest first. "+" starts a DM with any enabled user.
-- **Threads:** segmented Participating / Other (neutral, as wide as the search field), search, "Unread only" in a menu. Row: channel and time, unread dot, two lines of the first message, faces and reply count. Loads more at the end. Selecting a row shows the thread in column 3.
+- **Threads:** segmented Participating / Other (neutral, as wide as the filter field), "Filter threads" (the server matches the first message only), "Unread only" in a menu. Row: channel and time, unread dot, two lines of the first message, faces and reply count. Loads more at the end. Selecting a row shows the thread in column 3.
 - **Notifications:** mentions and reactions, newest first, unread marked. Row: sender and time; what and where ("mentioned you in #general"); preview. Unread dot under the time. "Mark All as Read". Selecting a row opens the conversation at that message.
 - **Saved:** saved messages, newest first. Row: sender and time, place, preview. Selecting a row opens the conversation at that message.
 - **Search:** the field in the toolbar strip (`⌘F` / `Edit > Find…`), `⇧⌘F` or the conversation header button limits to the active conversation or thread. `SearchLoader` debounces typing, keeps at most one request running, pages by cursor, shows `From`/`In`/`Kind` filters in a menu with wrapping removable tokens, and marks only `<mark>` spans on text queries. Opening a result reveals far-back messages via `base_message` with bidirectional paging (`loadOlder`/`loadNewer`) while keeping the Search list open. `Esc` clears the query first, then returns to the previous area. Empty `⌘K` matches offer `Search messages for "…"`.
 - Dates in lists: the time today, "Yesterday", the weekday up to 6 days back, then day and month, with the year for another year.
 - Private channels show a lock in place of "#".
-- A list loads more at its end only while its search field is empty, when the search is local.
+- A list loads more at its end only while its filter field is empty, when the filter is local.
 - Every list has a loading, an empty and a failed state (`ContentUnavailableView` with "Try Again").
 
 ## Threads
@@ -167,7 +167,7 @@ Out of scope now: voice, edit, delete, pin, search page.
 ## Files and images
 
 - Paperclip button (`NSOpenPanel`, multiple selection), drag-and-drop onto conversation/thread (`FileDropZone`), and paste of Finder files or screenshots into the composer. Text drags and browser rich-text pastes remain text.
-- Staged files wait as cards above the text with a downsampled oriented thumbnail or type badge, size, upload progress ring, error/limit text, Try Again (for retryable failures) and Remove. Height is capped (`126 pt`, which shows half of the third row) and scrollable for many files.
+- Staged files wait as cards above the text with a downsampled oriented thumbnail or type badge, size, upload progress ring, error/limit text, Try Again (for retryable failures) and Remove. Height is capped (`126 pt`, which shows half of the third row) and scrollable for many files; then 6 pt stay before the text, and the edge fades while there is more below.
 - Uploads start immediately on staging; Send waits for running uploads. Removing while uploading cancels; removing after upload sends `DELETE /api/resource/File/<name>` (server answers 202).
 - Transcript file cards show extension and size (`PDF · 1.2 MB`). Local outbox image rows reserve the thumbnail's oriented size and seed `ImageStore` so rows do not jump when confirmed.
 

@@ -5,6 +5,7 @@ import SwiftUI
 struct NewWorkspaceButton: View {
     let session: Session
     @ViewState private var isShown = false
+    @ViewState private var isHovered = false
 
     var body: some View {
         Button { isShown = true } label: {
@@ -13,9 +14,13 @@ struct NewWorkspaceButton: View {
                 .font(.system(size: 17))
                 .foregroundStyle(.secondary)
                 .frame(width: 32, height: 32)
+                .background(.quaternary.opacity(isHovered ? 1 : 0), in: .rect(cornerRadius: 8, style: .continuous))
                 .contentShape(.rect)
         }
         .buttonStyle(PressStyle())
+        .onHover { isHovered = $0 }
+        // A list longer than its room ends right above.
+        .padding(.top, 6)
         .help("New workspace")
         .popover(isPresented: $isShown, arrowEdge: .trailing) {
             NewWorkspaceView(session: session) { isShown = false }
