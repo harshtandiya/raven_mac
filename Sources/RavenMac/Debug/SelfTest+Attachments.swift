@@ -581,9 +581,10 @@ extension SelfTest {
             channelNames: session.channelNames, currentUserID: session.me.id, timeZone: .gmt, hasOlder: false,
             isLoadingOlder: false, firstUnreadID: nil, threads: [:], onlineIDs: [], canCreateThread: false, actions: actions)
         let window = offscreenWindow(view, width: 560, height: 500)
-        try? await Task.sleep(for: .milliseconds(200))
+        await wait(until: { found(NSScrollView.self, in: window.contentView!).first?.documentView != nil })
         guard let scroll = found(NSScrollView.self, in: window.contentView!).first, let table = scroll.documentView
         else { return check("attachments: the transcript is there", false) }
+        await wait("attachments: 200 rows are in the transcript") { table.frame.height > 200 * 60 }
         var rows = 0
         var y = table.frame.height - scroll.contentView.bounds.height
         while y > 0 {

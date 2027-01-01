@@ -14,14 +14,19 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
         var calls: [String: Int] = [:]
         /// What was posted, by the same names as `calls`.
         var bodies: [String: [String]] = [:]
+        /// Of the newest client, in the port of its address.
+        var port = 1000
     }
 
     private static let state = OSAllocatedUnfairLock(initialState: State())
 
     static func client() -> RavenClient {
-        state.withLock { $0 = State() }
+        let port = state.withLock { state in
+            state = State(port: state.port + 1)
+            return state.port
+        }
         return RavenClient(
-            credentials: Credentials(siteURL: URL(string: "http://127.0.0.1:9")!, apiKey: "", apiSecret: ""),
+            credentials: Credentials(siteURL: URL(string: "http://127.0.0.1:\(port)")!, apiKey: "", apiSecret: ""),
             session: SiteHTTP.makeSession(protocolClasses: [FakeSite.self]))
     }
 
@@ -46,7 +51,10 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
         let full = String(request.url?.path().split(separator: "/").last ?? "")
         let method = String(full.split(separator: ".").last ?? "")
         let body = Self.body(of: request)
-        let (isHeld, message) = Self.state.withLock { state in
+        let port = request.url?.port
+        let (isHeld, message) = Self.state.withLock { state -> (Bool, String?) in
+            // A session that was stopped still says "away". That is no call of the check that runs now.
+            guard port == state.port else { return (false, nil) }
             state.calls[method, default: 0] += 1
             state.bodies[method, default: []].append(body)
             if full != method { state.calls[full, default: 0] += 1 }

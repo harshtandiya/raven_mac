@@ -350,7 +350,7 @@ extension SelfTest {
 
     /// Every scene in both looks, with the checks that need a picture.
     static func takeScreens() async {
-        for scene in UIScene.all {
+        for scene in share(UIScene.all) {
             for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
                 guard let stage = await scene.make(scene.size, appearance) else { check("snapshot \(scene.name)", false); continue }
                 defer { stage.end() }

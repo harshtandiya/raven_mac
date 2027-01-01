@@ -80,10 +80,21 @@ enum SelfTest {
     private static func run(_ groups: [(name: String, run: () async -> Void)]) async {
         let only = ProcessInfo.processInfo.environment["RAVEN_ONLY"]?.lowercased().split(separator: ",") ?? []
         let before = count
-        for group in groups where only.isEmpty || only.contains(where: { group.name.lowercased().contains($0) }) {
+        for group in share(groups) where only.isEmpty || only.contains(where: { group.name.lowercased().contains($0) }) {
             await group.run()
         }
         if count == before { check("something ran, of: \(groups.map(\.name).joined(separator: " "))", false) }
+    }
+
+    /// `RAVEN_SHARE=0/2` keeps every second one and `1/2` the others, so that two processes do the work together.
+    static func share<T>(_ all: [T]) -> [T] {
+        guard let share = ProcessInfo.processInfo.environment["RAVEN_SHARE"] else { return all }
+        let numbers = share.split(separator: "/").compactMap { Int($0) }
+        guard numbers.count == 2, numbers[1] > 0, (0..<numbers[1]).contains(numbers[0]) else {
+            check("RAVEN_SHARE is like 0/2", false)
+            return all
+        }
+        return all.enumerated().filter { $0.offset % numbers[1] == numbers[0] }.map(\.element)
     }
 
     static func check(_ name: String, _ isTrue: Bool) {

@@ -154,9 +154,12 @@ for name in build build-kit; do report "$name"; done
 
 [ -z "$live" ] || need_server
 
-parts="checks screens transcript kit"
-run checks 200 env RAVEN_SELFTEST=1 "$app" & tests=($!)
-run screens 200 env RAVEN_SELFTEST=screens "$app" & tests+=($!)
+# The two long ones in halves. Together they run every group and every scene.
+parts="checks-1 checks-2 screens-1 screens-2 transcript kit"
+run checks-1 200 env RAVEN_SELFTEST=1 RAVEN_SHARE=0/2 "$app" & tests=($!)
+run checks-2 200 env RAVEN_SELFTEST=1 RAVEN_SHARE=1/2 "$app" & tests+=($!)
+run screens-1 200 env RAVEN_SELFTEST=screens RAVEN_SHARE=0/2 "$app" & tests+=($!)
+run screens-2 200 env RAVEN_SELFTEST=screens RAVEN_SHARE=1/2 "$app" & tests+=($!)
 run transcript 200 env RAVEN_SELFTEST=transcript "$app" & tests+=($!)
 run kit 300 env SCRATCH=check-test scripts/swift.sh test --skip ClientLiveTests & tests+=($!)
 if [ -n "$live" ]; then
