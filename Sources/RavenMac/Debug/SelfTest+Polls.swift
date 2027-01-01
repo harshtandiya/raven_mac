@@ -561,6 +561,16 @@ extension SelfTest {
             print("      p3 hitTest: text=\(textClass)(\(textFirst)) poll=\(pollClass)(\(pollFirst))")
             check("p3: non-poll row does not accept first mouse", !textFirst)
             check("p3: poll row hit view accepts first mouse", pollFirst)
+            // On each radio itself: SwiftUI's views there could answer for themselves.
+            func radios(_ view: NSView) -> [NSView] {
+                (NSStringFromClass(type(of: view)).contains("FocusRingView") ? [view] : []) + view.subviews.flatMap(radios)
+            }
+            let onRadios = radios(pollCell).map { ring in
+                pollCell.hitTest(ring.convert(NSPoint(x: 8, y: ring.bounds.midY), to: pollCell.superview))?
+                    .acceptsFirstMouse(for: fakeMouse) ?? false
+            }
+            check("p3: a click on a radio is taken with the window behind (\(onRadios.count) spots)",
+                  onRadios.count >= 2 && !onRadios.contains(false))
             win.contentView = nil
             controller.stop()
         }
@@ -641,8 +651,24 @@ extension SelfTest {
             controller.table.scrollRowToVisible(rowIdx)
             for _ in 0..<5 { win.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(20)) }
             let hDrawn = controller.table.rect(ofRow: rowIdx).height
+            let row = controller.rows[rowIdx]
+            let width = controller.table.tableColumns[0].width
+            print("      p6 sizes: reused=\(controller.measureForChecks(row, width: width, fresh: false)) fresh=\(controller.measureForChecks(row, width: width, fresh: true)) width=\(width)")
             print("      p6 offscreen: before=\(Int(hBefore)) after=\(Int(hAfterOffscreen)) drawn=\(Int(hDrawn)) corrections=\(controller.corrections - correctionsBeforeScroll)")
             check("p6: off-screen poll height updates before scroll-in", hAfterOffscreen != hBefore && abs(hAfterOffscreen - hDrawn) <= 1)
+            // The change a person meets: a refusal under the card, which arrives while the row is away.
+            controller.table.scrollRowToVisible(controller.rows.count - 1)
+            for _ in 0..<5 { win.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(20)) }
+            let voted = PollState.loaded(samplePoll(id: "p-off", question: "Offscreen?"))
+            push(voted, notice: "You have already voted in this poll. " + String(repeating: "Try again later. ", count: 5))
+            for _ in 0..<12 { win.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(20)) }
+            let hAway = controller.table.rect(ofRow: rowIdx).height
+            let seen = controller.corrections
+            controller.table.scrollRowToVisible(rowIdx)
+            for _ in 0..<8 { win.contentView?.layoutSubtreeIfNeeded(); try? await Task.sleep(for: .milliseconds(20)) }
+            let hShown = controller.table.rect(ofRow: rowIdx).height
+            check("p6: a refusal off screen is measured before scroll-in (\(Int(hAway)) \(Int(hShown)), \(controller.corrections - seen) corrections)",
+                  hAway == hShown && controller.corrections == seen)
             win.contentView = nil
             controller.stop()
         }
