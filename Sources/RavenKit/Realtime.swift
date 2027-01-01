@@ -21,6 +21,7 @@ public enum RealtimeEvent: Sendable {
     /// A thread the user is a member of has something new.
     case unreadThread(threadID: String, senderID: String?)
     case presenceChanged(userID: String, isActive: Bool)
+    case pollUpdated(channelID: String, messageID: String, pollID: String)
     /// There is no socket server at this address ("host:port", or two of them with "or"): a few tries in a row were
     /// refused or answered 404. The connection goes on trying, and `connected` follows when one turns up.
     case unreachable(address: String)

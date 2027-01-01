@@ -124,6 +124,9 @@ extension RealtimeEvent {
                 channelID: channelID, messageID: messageID, reactions: Reaction.list(payload.fields["reactions"]))
         case "raven_mention":
             self = .mentioned(channelID: channelID, messageID: messageID)
+        case "poll_update":
+            guard let pollID = payload.string("poll_id") else { return nil }
+            self = .pollUpdated(channelID: channelID, messageID: messageID, pollID: pollID)
         default:
             return nil
         }

@@ -73,7 +73,7 @@ extension Message {
             imageHeight: row.number("image_height") ?? row.number("thumbnail_height"),
             reactions: Reaction.list(row.fields["message_reactions"]), quote: Quote(row),
             isEdited: row.flag("is_edited") ?? false, isForwarded: row.flag("is_forwarded") ?? false,
-            isThread: row.flag("is_thread") ?? false
+            isThread: row.flag("is_thread") ?? false, pollID: row.string("poll_id")
         )
     }
 
@@ -100,6 +100,7 @@ extension Message {
 
     /// One line for the sidebar or a quote. A photo without a caption has no text of its own.
     static func preview(_ row: WireObject) -> String? {
+        if kind(row) == .poll { return Poll.preview(from: row.string("content")) }
         if let content = row.string("content") { return content }
         switch kind(row) {
         case .image: return "Photo"
@@ -219,5 +220,50 @@ extension SavedItem {
         let isInThread = message.isThread
         message.isThread = false
         self.init(message: message, parentChannelID: isInThread ? row.string("parent_channel_id") : nil)
+    }
+}
+
+extension Poll {
+    /// Expects the reply of `raven.api.raven_poll.get_poll`.
+    init?(_ row: WireObject) {
+        guard let poll = row.object("poll"), let id = poll.string("name") else { return nil }
+        let isAnonymous = poll.flag("is_anonymous") ?? false
+        let isMultiChoice = poll.flag("is_multi_choice") ?? false
+        let options = WireObject.list(poll.fields["options"])
+            .enumerated()
+            .compactMap { offset, item -> PollOption? in
+                guard let optionID = item.string("name") else { return nil }
+                return PollOption(
+                    id: optionID,
+                    text: item.string("option") ?? "",
+                    votes: max(0, item.count("votes") ?? 0),
+                    index: item.count("idx") ?? (offset + 1)
+                )
+            }
+            .sorted { ($0.index, $0.id) < ($1.index, $1.id) }
+        guard !options.isEmpty else { return nil }
+        let myVoteIDs = Set(WireObject.list(row.fields["current_user_votes"]).compactMap { $0.string("option") })
+        var votesByOption: [String: [String]] = [:]
+        if !isAnonymous, let votes = row.object("votes") {
+            for (optionID, raw) in votes.fields {
+                let voters = (raw as? [Any])?.compactMap { $0 as? String }.filter { !$0.isEmpty } ?? []
+                if !voters.isEmpty { votesByOption[optionID] = voters }
+            }
+        }
+        let maxChoices = poll.count("max_choices").flatMap { $0 > 0 ? $0 : nil }
+        self.init(
+            id: id,
+            ownerID: poll.string("owner") ?? "",
+            question: poll.string("question") ?? "",
+            isAnonymous: isAnonymous,
+            isMultiChoice: isMultiChoice,
+            maxChoices: maxChoices,
+            isClosed: poll.flag("is_disabled") ?? false,
+            endDate: poll.string("end_date"),
+            totalVotes: max(0, poll.count("total_votes") ?? 0),
+            options: options,
+            myVoteIDs: myVoteIDs,
+            votesByOption: votesByOption
+        )
     }
 }
