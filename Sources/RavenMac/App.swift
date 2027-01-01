@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let count = model.session?.unsentCount, count > 0 else { return quit(sender) }
         let alert = NSAlert()
         alert.messageText = count == 1 ? "A message has not been sent yet." : "\(count) messages have not been sent yet."
-        alert.informativeText = "If you quit now, you lose the text."
+        alert.informativeText = "If you quit now, you lose what has not been sent."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
         return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : quit(sender)

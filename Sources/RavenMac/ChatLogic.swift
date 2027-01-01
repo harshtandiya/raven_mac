@@ -207,11 +207,13 @@ struct PendingSend {
     /// A server value, so a wrong clock on this Mac does not matter.
     var sentAfter: String
     var wasAttempted = false
+    /// Non-nil for attachment sends, which use `client_id` idempotency instead of matching by text.
+    var batchID: String?
 
     /// Finds this send among server messages, for when the answer to it got lost.
     /// `claimed` are messages that already belong to other sends.
     func match(in messages: [Message], claimed: Set<String>) -> Message? {
-        guard wasAttempted else { return nil }
+        guard wasAttempted, batchID == nil else { return nil }
         let text = Self.text(of: item.message)
         return messages.first {
             $0.authorID == item.message.authorID && $0.createdAt > sentAfter && !claimed.contains($0.id) && Self.text(of: $0) == text

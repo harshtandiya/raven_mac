@@ -65,9 +65,27 @@ enum ImageStore {
         return await task.value
     }
 
+    static func seed(_ image: CGImage, size: CGSize, forPath path: String, maxPixels: Int) {
+        sizes[path] = size
+        cache.setObject(Entry(image), forKey: "\(maxPixels) \(path)" as NSString, cost: image.bytesPerRow * image.height)
+    }
+
+    static func thumbnail(at url: URL, maxPixels: Int) async -> Decoded? {
+        await decodeURL(url, maxPixels: maxPixels)
+    }
+
+    @concurrent private nonisolated static func decodeURL(_ url: URL, maxPixels: Int) async -> Decoded? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return decode(source: source, maxPixels: maxPixels)
+    }
+
     @concurrent private nonisolated static func decode(_ data: Data, maxPixels: Int) async -> Decoded? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return decode(source: source, maxPixels: maxPixels)
+    }
+
+    private nonisolated static func decode(source: CGImageSource, maxPixels: Int) -> Decoded? {
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceShouldCacheImmediately: true,
@@ -123,8 +141,10 @@ struct RemoteImage: View {
 
     var body: some View {
         let box = Self.box(for: declaredSize ?? ImageStore.size(of: path))
+        let isLocal = path.hasPrefix(Session.localThumbnailPrefix)
         let image = loaded ?? ImageStore.cached(path, maxPixels: Self.pixels)
         Button {
+            if isLocal { return }
             if image == nil { attempt += 1 } else { model.preview = .init(path: fullPath ?? path, name: label) }
         } label: {
             ZStack {
@@ -147,14 +167,14 @@ struct RemoteImage: View {
         .buttonStyle(.plain)
         .accessibilityLabel(hasFailed ? "Load image \(label) again" : "Open image \(label)")
         .task(id: attempt) {
-            guard image == nil, let load = model.actions?.loadData else { return }
+            guard image == nil, !isLocal, let load = model.actions?.loadData else { return }
             hasFailed = false
             loaded = await ImageStore.image(path, maxPixels: Self.pixels, load: load)
             hasFailed = loaded == nil && !Task.isCancelled
         }
     }
 
-    private static let pixels = Int(limit.width) * 2
+    static let pixels = Int(limit.width) * 2
 
     /// Fits the limit and never scales up.
     static func box(for size: CGSize?) -> CGSize {
@@ -258,6 +278,9 @@ struct SaveButton: View {
 extension Message {
     /// File names are untrusted: no path separators, no leading dot, no control or direction characters.
     var safeFileName: String {
+        if let filePath, filePath.hasPrefix(Session.localThumbnailPrefix), !plainText.isEmpty {
+            return Self.safeFileName(plainText)
+        }
         let last = filePath?.split(separator: "?").first?.split(separator: "/").last.map(String.init) ?? "file"
         return Self.safeFileName(last.removingPercentEncoding ?? last)
     }
