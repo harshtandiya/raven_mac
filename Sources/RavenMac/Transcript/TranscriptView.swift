@@ -34,6 +34,10 @@ struct TranscriptActions {
     var edit: (Message) -> Void = { _ in }
     var delete: (Message) -> Void = { _ in }
     var openQuote: (Message.Quote, String) -> Void = { _, _ in }
+    /// Safe loader for link preview images (foreign HTTPS only, no cookies/token/referrer).
+    var loadPreviewImage: ((String) async throws -> Data)? = nil
+    /// Sender-only toggle to hide or show a message's link preview for everyone.
+    var setLinkPreviewHidden: ((Bool, Message) -> Void)? = nil
 }
 
 /// Scrolling history of one channel. Opens at the bottom, or at the unread divider.
@@ -61,6 +65,8 @@ struct TranscriptView: View {
     var openThreadID: String?
     /// A new count scrolls to the message and marks it briefly.
     var reveal: (id: String, count: Int)?
+    var linkPreviews: [String: LinkPreview?] = [:]
+    var siteURL: URL? = nil
     let actions: TranscriptActions
 
     @ViewState private var model = TranscriptModel()
@@ -137,6 +143,8 @@ final class TranscriptModel {
     var canModifyMessages = false
     var editingMessageID: String?
     var openThreadID: String?
+    var linkPreviews: [String: LinkPreview?] = [:]
+    var siteURL: URL? = nil
     /// The row a reveal marks, until the mark fades.
     var flashedID: String?
     @ObservationIgnored var actions: TranscriptActions?
@@ -169,5 +177,12 @@ final class TranscriptModel {
     func load(_ path: String) async throws -> Data {
         guard let load = actions?.loadData else { throw CancellationError() }
         return try await load(path)
+    }
+
+    func preview(for message: Message) -> (raw: String, data: LinkPreview)? {
+        guard let raw = message.previewLink(siteURL: siteURL),
+              let entry = linkPreviews[raw], let data = entry, data.isDisplayable
+        else { return nil }
+        return (raw, data)
     }
 }

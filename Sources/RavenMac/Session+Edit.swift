@@ -80,7 +80,7 @@ extension Session {
     @discardableResult
     func editLastMessage(in id: String) -> Bool {
         guard edits[id] == nil, canModifyMessages(in: id),
-              (drafts[id]?.text ?? "").isEmpty,
+              (drafts[id]?.text ?? "").isEmpty, drafts[id]?.files.isEmpty != false,
               // A message still on its way is my newest one: never skip past it.
               outbox[id]?.isEmpty != false,
               let last = windows[id]?.items.last(where: { $0.message.authorID == me.id && $0.message.kind != .system }),
@@ -234,7 +234,9 @@ extension Session {
         guard let now = loaded(messageID, in: id) else { return }
         applyToWindow(.messageEdited(MessageEdit(
             channelID: id, messageID: messageID, html: html, plainText: plainText,
-            isEdited: isEdited, isThread: now.isThread, reactions: now.reactions
+            isEdited: isEdited, isThread: now.isThread, reactions: now.reactions,
+            // Or the card of a link that was just taken out would stay.
+            links: LinkPreview.extractLinks(from: html)
         )), in: id)
     }
 
@@ -345,6 +347,7 @@ extension Session {
                   let now = loaded(messageID, in: id) {
             // The old text again, with news about reactions or the like: my newer text stays.
             shown.html = newest
+            shown.links = LinkPreview.extractLinks(from: newest)
             shown.plainText = now.plainText
             shown.isEdited = now.isEdited
         } else {
@@ -382,5 +385,5 @@ extension Session {
 }
 
 extension Session.Draft {
-    var hasNoContent: Bool { text.isEmpty && replyTo == nil && mentions.isEmpty }
+    var hasNoContent: Bool { text.isEmpty && replyTo == nil && mentions.isEmpty && files.isEmpty }
 }

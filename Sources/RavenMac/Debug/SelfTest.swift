@@ -60,6 +60,7 @@ enum SelfTest {
         ("checkWrappedDraft", checkWrappedDraft),
         ("checkRealWindow", checkRealWindow),
         ("checkInput", checkInput),
+        ("checkFiles", checkFiles),
         ("checkMentions", checkMentions),
         ("checkEdit", checkEdit),
         ("checkMessages", checkMessages),
@@ -68,6 +69,7 @@ enum SelfTest {
         ("checkSettings", checkSettings),
         ("checkBrowserLogin", checkBrowserLogin),
         ("checkAvatarCache", checkAvatarCache),
+        ("checkLinks", checkLinks),
     ]}
 
     /// `RAVEN_ONLY=settings,unread` leaves only the groups whose name has one of those words in it.
@@ -769,10 +771,12 @@ enum SelfTest {
             ("checkFirstMessageLive", { await checkFirstMessage(alice, bob, dm: dm) }),
             ("checkLoginLive", { await checkLogin(aliceLogin) }),
             ("checkNewChannelLive", { await checkNewChannelLive(aliceLogin, bobLogin) }),
+            ("checkFilesLive", { await checkFilesLive(aliceLogin, bobLogin, dm: dm, room: room) }),
             ("checkSettingsLive", { await checkSettingsLive(aliceLogin) }),
             ("checkMentionsLive", { await checkMentionsLive(aliceLogin, bobLogin) }),
             ("checkEditLive", { await checkEditLive(aliceLogin, bobLogin) }),
             ("checkBrowserLoginLive", { await checkBrowserLoginLive(aliceLogin, bobLogin) }),
+            ("checkLinksLive", { await checkLinksLive(aliceLogin, bobLogin, room: room) }),
         ])
         for channel in [dm, room] {
             await deleteTestMessages(of: alice, in: channel)

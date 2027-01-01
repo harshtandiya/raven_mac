@@ -1,3 +1,4 @@
+import AppKit
 import RavenKit
 import SwiftUI
 
@@ -73,6 +74,13 @@ struct ComposerView: View {
                 replyBanner(message)
                 Divider()
             }
+            if let files = session.drafts[channelID]?.files, !files.isEmpty {
+                StagedFilesStrip(
+                    files: files,
+                    onRetry: { session.retryUpload($0, in: channelID) },
+                    onRemove: { session.removeStagedFile($0, in: channelID) }
+                )
+            }
             ChatTextView(
                 text: text,
                 mentions: mentions,
@@ -91,18 +99,36 @@ struct ComposerView: View {
                     Task { focusedID = channelID }
                 },
                 onBlur: { Task { if focusedID == channelID { focusedID = nil } } },
+                onPasteFiles: { session.stageFiles($0, in: channelID) },
+                onPasteImage: { pasted in
+                    switch pasted {
+                    case .png(let data):
+                        session.stageImageData(data, name: Session.screenshotFileName(), in: channelID)
+                    case .image(let image):
+                        session.stageImage(image, in: channelID)
+                    }
+                },
                 isActive: { session.activeComposerID == channelID }, onCommand: handle
             )
             .id(channelID)
             .frame(minHeight: 22, alignment: .top)
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
+                Button("Attach files", systemImage: "paperclip", action: pickFiles)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
+                    .disabled(edit != nil)
+                    .help(edit == nil ? "Attach files" : "Files can't be added while you edit a message")
+                    .accessibilityLabel("Attach files")
                 Button("Mention someone", systemImage: "at", action: startMention)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
                     .help("Mention someone (@)")
                 Button("Emoji & Symbols", systemImage: "face.smiling", action: pickEmoji)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
                     .help("Emoji & Symbols")
                 Spacer(minLength: 0)
                 if edit != nil {
@@ -132,6 +158,22 @@ struct ComposerView: View {
                     .help(returnAddsLine ? "Send (⌘Return)" : "Send (Return)")
                 }
             }
+        }
+    }
+
+    /// Opens the system file picker (multiple files allowed).
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.resolvesAliases = true
+        Task {
+            let window = NSApp.keyWindow
+            let answer = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+            guard answer == .OK, !panel.urls.isEmpty else { return }
+            session.stageFiles(panel.urls, in: channelID)
+            session.focusComposer(channelID)
         }
     }
 
@@ -174,9 +216,6 @@ struct ComposerView: View {
                 session.send(in: channelID)
             }
         case #selector(NSResponder.moveUp(_:)):
-            guard session.edits[channelID] == nil, (session.drafts[channelID]?.text ?? "").isEmpty else {
-                return false
-            }
             return session.editLastMessage(in: channelID)
         // The input method gets Esc first while text is being composed.
         case #selector(NSResponder.cancelOperation):

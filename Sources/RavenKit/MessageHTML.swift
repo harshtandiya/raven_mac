@@ -132,7 +132,7 @@ public enum MessageHTML {
     }
 
     /// The one place that decides which links are live.
-    static func safeLink(_ href: String) -> URL? {
+    public static func safeLink(_ href: String) -> URL? {
         // Browsers ignore control characters inside a URL, so drop them before looking at the scheme.
         let cleaned = String(String.UnicodeScalarView(href.unicodeScalars.filter { $0.value > 0x1F && $0.value != 0x7F }))
             .trimmingCharacters(in: .whitespaces)

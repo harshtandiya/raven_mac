@@ -177,6 +177,7 @@ final class EventLog: Sendable {
         case .threadReply(let id, _, let count, let at): "thread reply \(id): \(count ?? -1)\(at == nil ? " after delete" : "")"
         case .unreadThread(let id, _): "unread thread \(id)"
         case .presenceChanged(let id, let isActive): "presence \(id): \(isActive)"
+        case .linkPreviewsUpdated(let id, let previews): "link previews \(id): \(previews.count)"
         case .unreachable(let address): "unreachable \(address)"
         }
     }

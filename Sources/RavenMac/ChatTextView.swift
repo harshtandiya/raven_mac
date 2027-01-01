@@ -20,6 +20,8 @@ struct ChatTextView: NSViewRepresentable {
     var popup: MentionPopupPresenter?
     var onFocus: () -> Void = {}
     var onBlur: () -> Void = {}
+    var onPasteFiles: ([URL]) -> Void = { _ in }
+    var onPasteImage: (InputTextView.PastedImage) -> Void = { _ in }
     /// Whether a new or delayed input should still take the focus.
     var isActive: () -> Bool = { true }
     /// Gets commands such as `insertNewline:`. Returns true when it handled the command.
@@ -39,6 +41,8 @@ struct ChatTextView: NSViewRepresentable {
         popup: MentionPopupPresenter? = nil,
         onFocus: @escaping () -> Void = {},
         onBlur: @escaping () -> Void = {},
+        onPasteFiles: @escaping ([URL]) -> Void = { _ in },
+        onPasteImage: @escaping (InputTextView.PastedImage) -> Void = { _ in },
         isActive: @escaping () -> Bool = { true },
         onCommand: @escaping (Selector) -> Bool
     ) {
@@ -55,6 +59,8 @@ struct ChatTextView: NSViewRepresentable {
         self.popup = popup
         self.onFocus = onFocus
         self.onBlur = onBlur
+        self.onPasteFiles = onPasteFiles
+        self.onPasteImage = onPasteImage
         self.isActive = isActive
         self.onCommand = onCommand
     }
@@ -340,6 +346,8 @@ struct ChatTextView: NSViewRepresentable {
             popup?.close()
             onBlur()
         }
+        view.onPasteFiles = onPasteFiles
+        view.onPasteImage = onPasteImage
         view.wantsFocus = isActive
         view.isAskedFor = focus != nil
         context.coordinator.textView = view
@@ -374,6 +382,8 @@ struct ChatTextView: NSViewRepresentable {
             popup?.close()
             onBlur()
         }
+        view.onPasteFiles = onPasteFiles
+        view.onPasteImage = onPasteImage
         view.wantsFocus = isActive
         view.isAskedFor = focus != nil
         view.placeholder = placeholder
@@ -430,9 +440,115 @@ final class InputTextView: NSTextView {
     var channelID = ""
     var onFocus: () -> Void = {}
     var onBlur: () -> Void = {}
+    var onPasteFiles: ([URL]) -> Void = { _ in }
+    var onPasteImage: (PastedImage) -> Void = { _ in }
+    var pasteboardProvider: () -> NSPasteboard = { .general }
     var wantsFocus: () -> Bool = { false }
     /// The session asked for this input by name: a click, ⌘K, ⌥↑ and ⌥↓ do.
     var isAskedFor = false
+
+    enum PastedImage {
+        /// Raw PNG bytes from the pasteboard, written without decode/re-encode.
+        case png(Data)
+        case image(NSImage)
+    }
+
+    enum PasteAction {
+        case files([URL])
+        case text
+        case image(PastedImage)
+        case none
+
+        var isAvailable: Bool {
+            if case .none = self { false } else { true }
+        }
+    }
+
+    static func pasteAction(for pasteboard: NSPasteboard) -> PasteAction {
+        // Finder puts file URLs alongside text (file name) and TIFF (icon), so check file URLs first.
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
+            return .files(urls)
+        }
+        // Browsers put HTML/RTF/string alongside snapshot images, so prefer text over image.
+        if let types = pasteboard.types,
+           types.contains(.string) || types.contains(.rtf) || types.contains(.rtfd) || types.contains(.html) {
+            return .text
+        }
+        if let png = pasteboard.data(forType: .png), !png.isEmpty {
+            return .image(.png(png))
+        }
+        if let tiff = pasteboard.data(forType: .tiff), let image = NSImage(data: tiff) {
+            return .image(.image(image))
+        }
+        if let images = pasteboard.readObjects(forClasses: [NSImage.self]) as? [NSImage], let first = images.first {
+            return .image(.image(first))
+        }
+        return .none
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.paste(_:)) || item.action == #selector(NSTextView.pasteAsPlainText(_:)) {
+            return isEditable && Self.pasteAction(for: pasteboardProvider()).isAvailable
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        // Keep only text drags so file and image drops fall through to FileDropZone instead of typing file paths.
+        let allowed: Set<NSPasteboard.PasteboardType> = [.string, .rtf, .rtfd, .html, .init("NSStringPboardType")]
+        var kept = super.acceptableDragTypes.filter { allowed.contains($0) }
+        if !kept.contains(.string) { kept.insert(.string, at: 0) }
+        return kept
+    }
+
+    private static func hasFileURLs(in draggingInfo: any NSDraggingInfo) -> Bool {
+        let pb = draggingInfo.draggingPasteboard
+        let types = Set(pb.types ?? [])
+        if types.contains(.fileURL) || types.contains(.init("NSFilenamesPboardType")) { return true }
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        return (pb.readObjects(forClasses: [NSURL.self], options: options) as? [URL])?.isEmpty == false
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if Self.hasFileURLs(in: sender) { return [] }
+        return super.draggingEntered(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if Self.hasFileURLs(in: sender) { return false }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if Self.hasFileURLs(in: sender) { return false }
+        return super.performDragOperation(sender)
+    }
+
+    override func paste(_ sender: Any?) { paste(from: pasteboardProvider()) }
+
+    func paste(from pasteboard: NSPasteboard) {
+        switch Self.pasteAction(for: pasteboard) {
+        case .files(let urls):
+            onPasteFiles(urls)
+        case .image(let image):
+            onPasteImage(image)
+        case .text:
+            if pasteboard === NSPasteboard.general {
+                super.pasteAsPlainText(nil)
+            } else if let text = pasteboard.string(forType: .string) {
+                insertText(text, replacementRange: selectedRange())
+            } else if let rtf = pasteboard.data(forType: .rtf),
+                      let attr = NSAttributedString(rtf: rtf, documentAttributes: nil) {
+                insertText(attr.string, replacementRange: selectedRange())
+            } else if let html = pasteboard.data(forType: .html),
+                      let raw = String(data: html, encoding: .utf8) {
+                insertText(MessageHTML.plainText(MessageHTML.parse(raw)), replacementRange: selectedRange())
+            }
+        case .none:
+            break
+        }
+    }
 
     /// ⌘Return sends, whatever Return does.
     override func keyDown(with event: NSEvent) {

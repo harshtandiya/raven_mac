@@ -60,6 +60,27 @@ struct SiteHTTP: Sendable {
         return reply.fields["data"]
     }
 
+    func upload(
+        _ method: String, file: URL, boundary: String, timeout: TimeInterval = 180,
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> Any? {
+        var request = try request(method, query: "")
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        let data = try await send(request, uploadFile: file, progress: progress)
+        return WireObject(data)?.fields["message"]
+    }
+
+    func deleteResource(_ doctype: String, name: String) async throws {
+        let text = "/api/resource/\(Self.encode(doctype))/\(Self.encode(name))"
+        guard let url = URL(string: text, relativeTo: siteURL)?.absoluteURL else { throw RavenError.badResponse }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        _ = try await send(request)
+    }
+
     func data(at path: String) async throws -> Data {
         guard let url = fileURL(path) else { throw RavenError.badResponse }
         return try await send(URLRequest(url: url), withSecret: Self.wantsSecret(url))
@@ -118,28 +139,38 @@ struct SiteHTTP: Sendable {
 
     /// A browser login's token is renewed before it runs out, and once after a 401. Then the request goes out a
     /// second time, which is safe even for a message: a 401 means the site did not take it.
-    private func send(_ request: URLRequest, withSecret: Bool = true) async throws -> Data {
+    private func send(
+        _ request: URLRequest, withSecret: Bool = true, uploadFile: URL? = nil,
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> Data {
         var request = request
         guard withSecret, let oauth = credentials?.oauth, mayCarrySecret(request.url) else {
             if withSecret { authorize(&request) }
-            return try await perform(request)
+            return try await perform(request, uploadFile: uploadFile, progress: progress)
         }
         let token = try await oauth.accessToken(replacing: nil, over: session)
         authorize(&request, bearer: token)
         do {
-            return try await perform(request)
+            return try await perform(request, uploadFile: uploadFile, progress: progress)
         } catch RavenError.notAuthorized {
             let newer = try await oauth.accessToken(replacing: token, over: session)
             guard newer != token else { throw RavenError.notAuthorized }
             authorize(&request, bearer: newer)
-            return try await perform(request)
+            return try await perform(request, uploadFile: uploadFile, progress: progress)
         }
     }
 
-    private func perform(_ request: URLRequest) async throws -> Data {
+    private func perform(
+        _ request: URLRequest, uploadFile: URL? = nil, progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> Data {
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await session.data(for: request)
+            if let uploadFile {
+                let delegate = UploadTaskDelegate(progress: progress)
+                (data, response) = try await session.upload(for: request, fromFile: uploadFile, delegate: delegate)
+            } else {
+                (data, response) = try await session.data(for: request)
+            }
         } catch {
             throw Self.readable(error)
         }
@@ -192,6 +223,28 @@ struct SiteHTTP: Sendable {
         let path = url.path(percentEncoded: false)
         let query = url.query(percentEncoded: false) ?? ""
         return path.hasPrefix("/private/files/") && !path.contains("..") && !query.contains("cmd")
+    }
+}
+
+/// Keeps redirect safety on upload tasks and reports body upload progress.
+final class UploadTaskDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    private let progress: (@Sendable (Double) -> Void)?
+
+    init(progress: (@Sendable (Double) -> Void)?) { self.progress = progress }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(RedirectGuard.follow(request, from: task.originalRequest?.url))
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+        totalBytesSent: Int64, totalBytesExpectedToSend: Int64
+    ) {
+        guard let progress, totalBytesExpectedToSend > 0 else { return }
+        progress(min(1, max(0, Double(totalBytesSent) / Double(totalBytesExpectedToSend))))
     }
 }
 

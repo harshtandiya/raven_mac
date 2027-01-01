@@ -72,7 +72,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     private var hasResizedDuringUpdate = false
     private var reported: [String: CGFloat] = [:]
     private var idleTask: Task<Void, Never>?
-    private lazy var sizer = NSHostingController(rootView: RowRoot(row: nil, model: model, report: nil))
+    private var sizer: NSHostingController<RowRoot>
 
     /// How often a measured row had another height once on screen. The self-check reads it.
     private(set) var corrections = 0
@@ -88,6 +88,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     init(model: TranscriptModel) {
         self.model = model
+        sizer = NSHostingController(rootView: RowRoot(row: nil, model: model, report: nil))
         card = ReactionCardPresenter(model: model)
         model.card = card
         isActive = { false }
@@ -181,6 +182,19 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         if model.canModifyMessages != new.canModifyMessages { model.canModifyMessages = new.canModifyMessages }
         if model.editingMessageID != new.editingMessageID { model.editingMessageID = new.editingMessageID }
         if model.openThreadID != new.openThreadID { model.openThreadID = new.openThreadID }
+        if model.siteURL != new.siteURL { model.siteURL = new.siteURL }
+        var previewChanged = false
+        if model.linkPreviews != new.linkPreviews {
+            let changedURLs = Self.changedPreviewURLs(from: model.linkPreviews, to: new.linkPreviews)
+            model.linkPreviews = new.linkPreviews
+            for row in rows {
+                guard let raw = row.item?.message.firstPreviewableLink(siteURL: new.siteURL), changedURLs.contains(raw) else { continue }
+                heights[row.id]?.isExact = false
+                previewChanged = true
+            }
+            // A reused NSHostingController can return a stale size in the same turn an @Observable changes.
+            if previewChanged { sizer = NSHostingController(rootView: RowRoot(row: nil, model: model, report: nil)) }
+        }
         // Only a message that is loaded now: one that comes later must not pull the reader away.
         if let reveal = new.reveal, reveal.count != old?.reveal?.count,
            new.items.contains(where: { $0.message.id == reveal.id }) {
@@ -208,8 +222,15 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         } else if needsMeasuring {
             settle()
         }
-        if pendingReveal != nil { settle() } else if !isReset, !hasNewRows { afterMove() }
+        if pendingReveal != nil || (previewChanged && !hasNewRows) { settle() } else if !isReset, !hasNewRows { afterMove() }
         if rows.isEmpty { hover(nil) }
+    }
+
+    private static func changedPreviewURLs(from old: [String: LinkPreview?], to new: [String: LinkPreview?]) -> Set<String> {
+        var changed: Set<String> = []
+        for (url, entry) in new where old[url] != .some(entry) { changed.insert(url) }
+        for (url, entry) in old where new[url] != .some(entry) { changed.insert(url) }
+        return changed
     }
 
     private func reset(to new: [TranscriptRow]) {
@@ -682,17 +703,25 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         guard rows.indices.contains(index) else { return 1 }
         let row = rows[index]
         if let height = heights[row.id] { return height.value }
-        let estimate = Self.estimate(row, width: width)
+        let estimate = Self.estimate(row, width: width, linkPreviews: model.linkPreviews, siteURL: model.siteURL)
         heights[row.id] = Height(value: estimate, isExact: false)
         return estimate
     }
 
-    private static func estimate(_ row: TranscriptRow, width: CGFloat) -> CGFloat {
+    private static func estimate(
+        _ row: TranscriptRow, width: CGFloat, linkPreviews: [String: LinkPreview?], siteURL: URL?
+    ) -> CGFloat {
         guard case .message(let item, _, let isFirst) = row.content else { return 36 }
         let lines = max(1, CGFloat(item.message.plainText.utf16.count) * 7 / max(width - 98, 100)).rounded(.up)
         let image = item.message.kind == .image ? RemoteImage.box(for: item.message.imageSize).height : 0
+        let previewHeight: CGFloat = {
+            guard let raw = item.message.previewLink(siteURL: siteURL),
+                  let entry = linkPreviews[raw], let data = entry, data.isDisplayable
+            else { return 0 }
+            return LinkPreviewMetrics.estimatedHeight(for: data, width: max(width - 98, 120), siteURL: siteURL) + 4
+        }()
         let extras: CGFloat = (item.message.reactions.isEmpty ? 0 : 29) + (item.message.isThread ? 32 : 0)
-        return (isFirst ? 39 : 16) + min(lines, 400) * 21 + image + extras
+        return (isFirst ? 39 : 16) + min(lines, 400) * 21 + image + previewHeight + extras
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
@@ -733,6 +762,10 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         if message.hasText {
             menu.addItem(MenuAction.item("Copy Text", symbol: "doc.on.doc") { message.copyText() })
         }
+        if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
+            let siteURL = model.siteURL
+            menu.addItem(MenuAction.item("Copy Link", symbol: "link") { message.copyLink(siteURL: siteURL) })
+        }
         switch item.state {
         case .sending: break
         case .failed:
@@ -746,6 +779,14 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             }
             if message.isThread {
                 menu.addItem(MenuAction.item("View Thread", symbol: "bubble.left.and.bubble.right") { actions.openThread(message) })
+            }
+            if message.authorID == model.currentUserID, message.firstPreviewableLink(siteURL: model.siteURL) != nil,
+               let toggle = actions.setLinkPreviewHidden,
+               message.hideLinkPreview || model.preview(for: message) != nil {
+                let hide = !message.hideLinkPreview
+                menu.addItem(MenuAction.item(hide ? "Remove Preview" : "Show Preview", symbol: hide ? "eye.slash" : "link") {
+                    toggle(hide, message)
+                })
             }
             menu.addItem(.separator())
             menu.addItem(MenuAction.item("Open in Browser", symbol: "safari") { actions.openInBrowser(message) })
