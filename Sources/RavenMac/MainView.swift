@@ -4,7 +4,7 @@ import SwiftUI
 /// Column 1, and beside it the list of the selected area, the conversation in a card, and a thread in another.
 struct MainView: View {
     /// The rail, the list, the conversation and a thread, each at its narrowest, with the gaps between.
-    static let minimumWidth: CGFloat = 930
+    static let minimumWidth: CGFloat = 936
 
     let session: Session
     /// The width right of column 1.
@@ -65,6 +65,7 @@ struct MainView: View {
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paneWidth = $0 }
         .background(Theme.canvas)
+        .background(NeverFolds())
     }
 
     /// As wide as the gap, but a little more to take hold of, over the edges of its neighbors.

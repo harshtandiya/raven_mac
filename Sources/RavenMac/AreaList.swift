@@ -5,7 +5,7 @@ import SwiftUI
 /// material and the selection.
 struct AreaList: View {
     /// The window's three buttons sit centred over it.
-    static let width: CGFloat = 92
+    static let width: CGFloat = 98
 
     let session: Session
     @ViewState private var isPickingWorkspace = false
@@ -38,7 +38,6 @@ struct AreaList: View {
             // A scroller that is always shown would take a fifth of the rail.
             .scrollIndicators(.never)
             .background(ClickHandsOnFocus())
-            .background(NeverFolds())
             // A list that touches the title bar reaches under it.
             .padding(.top, 1)
             me
@@ -90,14 +89,15 @@ struct AreaList: View {
 }
 
 /// A drag on the divider folds a sidebar away, also one of a fixed width, and with no button and no menu item it
-/// would stay away. SwiftUI has no switch for that.
-private struct NeverFolds: NSViewRepresentable {
+/// would stay away. So would one that an earlier version left folded. SwiftUI has no switch for that.
+/// It goes beside the sidebar, not in it: a folded one is not laid out.
+struct NeverFolds: NSViewRepresentable {
     func makeNSView(context: Context) -> NeverFoldsView { NeverFoldsView() }
 
     func updateNSView(_ view: NeverFoldsView, context: Context) {}
 }
 
-private final class NeverFoldsView: NSView {
+final class NeverFoldsView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     // On layout too: the view is in the window before the split view has its items.
@@ -105,7 +105,10 @@ private final class NeverFoldsView: NSView {
         super.layout()
         var view = superview
         while let parent = view, !(parent is NSSplitView) { view = parent.superview }
-        ((view as? NSSplitView)?.delegate as? NSSplitViewController)?.splitViewItems.first?.canCollapse = false
+        guard let column = ((view as? NSSplitView)?.delegate as? NSSplitViewController)?.splitViewItems.first else { return }
+        column.canCollapse = false
+        // Not now: this is in the middle of the layout that it changes.
+        if column.isCollapsed { DispatchQueue.main.async { column.isCollapsed = false } }
     }
 }
 
@@ -188,7 +191,7 @@ struct JoinableList: View {
 /// An icon with its name under it. Every row is as tall as the others, whatever its icon and script.
 struct AreaRow<Icon: View>: View {
     /// The whole width of the selection, so that "Notifications" fits.
-    static var labelWidth: CGFloat { 72 }
+    static var labelWidth: CGFloat { 78 }
     static var labelFont: Font { .system(size: 10, weight: .medium) }
 
     let title: String

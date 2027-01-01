@@ -8,7 +8,7 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 
 | Column | Width (min / ideal / max) | Content |
 |---|---|---|
-| 1. Areas | 92, fixed | A rail: Search, DMs, Threads, Notifications, Saved, a gap, then one row per workspace. Each row is an icon with a small label under it, all of one height. At the bottom: my avatar with my presence. A plain system sidebar: the system draws its material and selection |
+| 1. Areas | 98, fixed | A rail: Search, DMs, Threads, Notifications, Saved, a gap, then one row per workspace. Each row is an icon with a small label under it, all of one height. At the bottom: my avatar with my presence. A plain system sidebar: the system draws its material and selection |
 | 2. List | 220 / 252 / 340 | Title, search field, then the list of the selected area |
 | 3. Conversation | rest | Rounded card with header, transcript, composer |
 | Thread | 280 / 318 / 480 | Rounded card with the thread |
@@ -16,7 +16,7 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 - A dragged width of column 2 or the thread is kept for the next launch. The conversation keeps 320 pt where the window allows: the list gives way first, then the thread.
 - Columns 1 and 2 are Apple `List`s. Keep arrow keys, type select and VoiceOver.
 - A row picked by keyboard or VoiceOver leaves the focus in its list. A click, ⌘K, ⌥↑ and ⌥↓ put it in the composer. A click in column 1 never leaves the focus there: where the composer does not take it, column 2's list does. Tab and arrow keys keep it in column 1, with the system's blue selection. Typing goes to the composer only when no list or control has the focus.
-- Column 1 never folds away: no sidebar button, no menu item, and a drag on its divider does nothing. The smallest window is 930 pt, so that the list, the conversation and a thread have their minimum width beside it (`MainView.minimumWidth`).
+- Column 1 never folds away: no sidebar button, no menu item, and a drag on its divider does nothing. The smallest window is 936 pt, so that the list, the conversation and a thread have their minimum width beside it (`MainView.minimumWidth`).
 - Area shortcuts: ⌘1 DMs, ⌘2 Threads, ⌘3 Notifications, ⌘4 Saved, ⌘5 to ⌘9 workspaces. ⌘K stays.
 - Column 1 counts are red badges on the icon. DMs: unread messages. Threads: number of unread threads. Notifications: unread ones. Workspace: unread mentions in its channels.
 - Column 2 shows a red count only for DMs and mentions. An unread channel has a semibold name.

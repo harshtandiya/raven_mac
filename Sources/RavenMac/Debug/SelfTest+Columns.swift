@@ -187,6 +187,8 @@ extension SelfTest {
         print("      columns: window buttons \(buttons) points from the top")
         check("columns: the window buttons are level with the titles",
               buttons.count == 3 && buttons.allSatisfy { abs($0 - 26) <= 1 })
+        let middle = window.standardWindowButton(.miniaturizeButton).map { $0.convert($0.bounds, to: nil).midX } ?? 0
+        check("columns: and centered over the rail (\(middle))", abs(middle - AreaList.width / 2) <= 1)
 
         // Rows that hold an area or a workspace, not the space between the two groups.
         let heights = (0..<rows.numberOfRows).filter { rows.view(atColumn: 0, row: $0, makeIfNecessary: false) != nil }
@@ -218,6 +220,10 @@ extension SelfTest {
         await dragDivider(of: window, from: AreaList.width, to: 300)
         try? await Task.sleep(for: .milliseconds(600))
         check("columns: or made wider", railWidth() == AreaList.width)
+        // As an earlier version, which could hide it, may have left it.
+        rail.isCollapsed = true
+        await wait(until: { railWidth() == AreaList.width })
+        check("columns: a rail that is folded comes back", railWidth() == AreaList.width)
         window.orderOut(nil)
         session.stop()
     }
