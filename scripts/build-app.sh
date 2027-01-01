@@ -51,6 +51,11 @@ if [ "$mode" = dmg ]; then
   mkdir "$tmp/dmg"
   mv "$app" "$tmp/dmg/"
   ln -s /Applications "$tmp/dmg/Applications"
+  # How Finder shows the window: the picture, its size and where the icons are. The layout finds the picture by the
+  # names of the volume and the file, so those must stay.
+  mkdir "$tmp/dmg/.background"
+  cp scripts/dmg/background.jpg "$tmp/dmg/.background/"
+  cp scripts/dmg/DS_Store "$tmp/dmg/.DS_Store"
   hdiutil create -quiet -volname Raven -srcfolder "$tmp/dmg" -format ULFO "$tmp/Raven.dmg"
   hdiutil verify -quiet "$tmp/Raven.dmg"
   mkdir -p build
