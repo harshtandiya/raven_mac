@@ -8,20 +8,20 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 
 | Column | Width (min / ideal / max) | Content |
 |---|---|---|
-| 1. Areas | 140 / 160 / 200 | DMs, Threads, Notifications, Saved. Section "Workspaces": one row per workspace. At the bottom: me, with my presence. A plain system sidebar: the system draws its glass and selection |
+| 1. Areas | 92, fixed | A rail: Search, DMs, Threads, Notifications, Saved, a gap, then one row per workspace. Each row is an icon with a small label under it, all of one height. At the bottom: my avatar with my presence. A plain system sidebar: the system draws its material and selection |
 | 2. List | 220 / 252 / 340 | Title, search field, then the list of the selected area |
 | 3. Conversation | rest | Rounded card with header, transcript, composer |
 | Thread | 280 / 318 / 480 | Rounded card with the thread |
 
 - A dragged width of column 2 or the thread is kept for the next launch. The conversation keeps 320 pt where the window allows: the list gives way first, then the thread.
-- Columns 1 and 2 are Apple `List`s. Keep arrow keys, type select, VoiceOver and the system sidebar button.
+- Columns 1 and 2 are Apple `List`s. Keep arrow keys, type select and VoiceOver.
 - A row picked by keyboard or VoiceOver leaves the focus in its list. A click, ⌘K, ⌥↑ and ⌥↓ put it in the composer. A click in column 1 never leaves the focus there: where the composer does not take it, column 2's list does. Tab and arrow keys keep it in column 1, with the system's blue selection. Typing goes to the composer only when no list or control has the focus.
-- When there is not enough width for a thread, hide column 1 first. Bring it back when there is room again, unless the user hid it.
+- Column 1 never folds away: no sidebar button, no menu item, and a drag on its divider does nothing. The smallest window is 930 pt, so that the list, the conversation and a thread have their minimum width beside it (`MainView.minimumWidth`).
 - Area shortcuts: ⌘1 DMs, ⌘2 Threads, ⌘3 Notifications, ⌘4 Saved, ⌘5 to ⌘9 workspaces. ⌘K stays.
-- Column 1 counts are plain gray numbers. DMs: unread messages. Threads: number of unread threads. Notifications: unread ones. Workspace: unread mentions in its channels.
+- Column 1 counts are red badges on the icon. DMs: unread messages. Threads: number of unread threads. Notifications: unread ones. Workspace: unread mentions in its channels.
 - Column 2 shows a red count only for DMs and mentions. An unread channel has a semibold name.
-- Every column 1 label fits in full at the ideal width with a two-digit count. Counts above 99 show "99+".
-- The "Workspaces" section is there with one workspace too, and each row has the workspace's name, its logo (or first letter) and a tooltip. Column 2 shows the same tile beside the name.
+- Every area label fits in full. A long workspace name is cut off, and the tooltip of each row has the full name. Counts above 99 show "99+". The selected area has the filled symbol.
+- The workspaces are there with one workspace too, without a header: the gap sets them apart. Each row has the logo (or first letter) and the name. Column 2 shows the same tile beside the name.
 - "More" is the last row when there are public workspaces to join (not by invite only, as in the web app). It opens a popover with Join. A workspace that is not joined is never listed as joined.
 - Labels are "DMs" in column 1 and "Direct Messages" as the column 2 title.
 
