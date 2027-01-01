@@ -17,8 +17,9 @@ struct TranscriptRow: Identifiable, Equatable {
         if case .message(let item, _, _) = content { item } else { nil }
     }
 
-    /// Messages by one author this close together share a header.
-    private static let groupingInterval: TimeInterval = 5 * 60
+    /// Raven's rule for messages by one author that share a header: each soon after the one above it,
+    /// and none long after the first. A message with a thread stands alone.
+    private static let gapLimit: TimeInterval = 2 * 60, spanLimit: TimeInterval = 10 * 60
 
     static func rows(
         for items: [TranscriptItem], in timeZone: TimeZone, firstUnreadID: String?, calendar: Calendar = .current
@@ -26,6 +27,7 @@ struct TranscriptRow: Identifiable, Equatable {
         var rows: [TranscriptRow] = []
         rows.reserveCapacity(items.count + 16)
         var previous: (message: Message, date: Date)?
+        var groupStart = Date.distantPast
         var dayEnd = Date.distantPast, dayStart = Date.distantFuture
         var known: Set<String> = []
         // The table needs unique ids, so a repeated one is skipped instead of trusted.
@@ -39,13 +41,15 @@ struct TranscriptRow: Identifiable, Equatable {
                 dayEnd = day?.end ?? date
                 // Named after the message below it. A page that starts on the same day gives it a new name.
                 rows.append(TranscriptRow(id: "day \(item.id)", content: .day(date)))
-            } else if let previous, previous.message.authorID == message.authorID, previous.message.kind != .system {
-                isFirst = date.timeIntervalSince(previous.date) >= groupingInterval
+            } else if let previous, previous.message.authorID == message.authorID, previous.message.kind != .system,
+                      !previous.message.isThread, !message.isThread {
+                isFirst = date.timeIntervalSince(previous.date) > gapLimit || date.timeIntervalSince(groupStart) > spanLimit
             }
             if item.id == firstUnreadID || message.id == firstUnreadID {
                 rows.append(TranscriptRow(id: "unread", content: .unread))
                 isFirst = true
             }
+            if isFirst { groupStart = date }
             rows.append(TranscriptRow(id: "message \(item.id)", content: .message(item, date: date, isFirst: isFirst)))
             previous = (message, date)
         }

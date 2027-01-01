@@ -66,6 +66,7 @@ struct ChatTextView: NSViewRepresentable {
         view.channelID = channelID
         view.onFocus = onFocus
         view.wantsFocus = isActive
+        view.isAskedFor = focus != nil
 
         let scroll = NSScrollView()
         scroll.documentView = view
@@ -83,6 +84,7 @@ struct ChatTextView: NSViewRepresentable {
         view.channelID = channelID
         view.onFocus = onFocus
         view.wantsFocus = isActive
+        view.isAskedFor = focus != nil
         view.placeholder = placeholder
         view.setAccessibilityLabel(placeholder)
         // Text being composed is in the view and not yet in the draft. Only a change from outside replaces it.
@@ -119,6 +121,8 @@ final class InputTextView: NSTextView {
     var channelID = ""
     var onFocus: () -> Void = {}
     var wantsFocus: () -> Bool = { false }
+    /// The session asked for this input by name: a click, ⌘K, ⌥↑ and ⌥↓ do.
+    var isAskedFor = false
 
     // Only the input in use: two of them can appear at once.
     override func viewDidMoveToWindow() {
@@ -133,10 +137,8 @@ final class InputTextView: NSTextView {
     }
 
     func takeFocus() {
-        // Someone who walks through the sidebar with the arrow keys wants to stay there.
-        if window?.firstResponder is NSTableView, let event = NSApp.currentEvent, event.type == .keyDown,
-           event.specialKey == .upArrow || event.specialKey == .downArrow,
-           !event.modifierFlags.contains(.option) { return }
+        // Someone who walks through a list, by keys or by VoiceOver, wants to stay there.
+        if window?.firstResponder is NSTableView, !isAskedFor { return }
         window?.makeFirstResponder(self)
     }
 
@@ -186,6 +188,8 @@ final class TypeAnywhereView: NSView {
     func redirect(_ event: NSEvent) {
         guard let window, event.window === window, window.attachedSheet == nil,
               (window.firstResponder as? NSTextView)?.isEditable != true,
+              // A list searches by typing, and a focused control has its own keys.
+              !(window.firstResponder is NSControl),
               event.modifierFlags.isDisjoint(with: [.command, .control]),
               // A dead key, such as Option-E, has no characters yet.
               let first = (event.characters.flatMap { $0.isEmpty ? nil : $0 } ?? event.charactersIgnoringModifiers)?.unicodeScalars.first,

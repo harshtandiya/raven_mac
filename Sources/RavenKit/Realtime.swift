@@ -15,6 +15,12 @@ public enum RealtimeEvent: Sendable {
     /// A message that mentioned the user was deleted. The server does not say in which channel.
     case mentionRemoved(messageID: String)
     case channelListChanged
+    /// Somebody replied to a thread, or a reply was deleted. Sent to every user. `parentID` is the channel the thread
+    /// hangs in, when the server says. A `lastReplyAt` of nil means a delete.
+    case threadReply(threadID: String, parentID: String?, replyCount: Int?, lastReplyAt: String?)
+    /// A thread the user is a member of has something new.
+    case unreadThread(threadID: String, senderID: String?)
+    case presenceChanged(userID: String, isActive: Bool)
 }
 
 /// `message_edited` leaves out id fields and author, so it is a patch and not a `Message`.

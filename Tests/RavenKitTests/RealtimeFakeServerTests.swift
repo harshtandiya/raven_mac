@@ -150,13 +150,16 @@ final class EventLog: Sendable {
         case .disconnected: "disconnected"
         case .rejected(let reason): "rejected: \(reason)"
         case .messageCreated(let message): "message \(message.channelID): \(message.plainText)"
-        case .messageEdited(let edit): "edit \(edit.messageID)"
+        case .messageEdited(let edit): "edit \(edit.messageID)\(edit.isThread ? " in thread" : "")"
         case .messageDeleted(_, let id): "delete \(id)"
         case .reactionsChanged(_, let id, let reactions): "reactions \(id): \(reactions.map(\.key).joined())"
         case .channelActivity(let activity): "activity \(activity.channelID)"
         case .mentioned(_, let id): "mention \(id)"
         case .mentionRemoved(let id): "mention removed \(id)"
         case .channelListChanged: "channels"
+        case .threadReply(let id, _, let count, let at): "thread reply \(id): \(count ?? -1)\(at == nil ? " after delete" : "")"
+        case .unreadThread(let id, _): "unread thread \(id)"
+        case .presenceChanged(let id, let isActive): "presence \(id): \(isActive)"
         }
     }
 }

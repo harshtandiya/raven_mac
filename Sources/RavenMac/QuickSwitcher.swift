@@ -73,6 +73,6 @@ struct QuickSwitcher: View {
 
     private func open(_ id: String) {
         session.isSwitcherShown = false
-        session.select(id)
+        session.open(id)
     }
 }

@@ -75,6 +75,7 @@ final class AppModel {
         let started = nextGeneration()
         session?.stop()
         UserDefaults.standard.removeObject(forKey: Session.lastChannelKey)
+        UserDefaults.standard.removeObject(forKey: Session.lastAreaKey)
         notifier.clearAll()
         URLCache.shared.removeAllCachedResponses()
         AvatarCache.clear()

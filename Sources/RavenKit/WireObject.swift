@@ -42,6 +42,11 @@ struct WireObject {
         return number.flatMap { $0.isFinite ? $0 : nil }
     }
 
+    /// A number as a whole count, kept within bounds that are safe to convert and to show.
+    func count(_ key: String) -> Int? {
+        number(key).map { Int(min(max($0, 0), 1_000_000)) }
+    }
+
     func object(_ key: String) -> WireObject? { WireObject(fields[key]) }
 }
 

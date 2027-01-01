@@ -85,7 +85,25 @@ extension RealtimeEvent {
             self = .mentionRemoved(messageID: messageID)
             return
         }
+        if name == "raven:user_active_state_updated" {
+            guard let userID = payload?.string("user"), let isActive = payload?.flag("active") else { return nil }
+            self = .presenceChanged(userID: userID, isActive: isActive)
+            return
+        }
         guard let payload, let channelID = payload.string("channel_id") else { return nil }
+        if name == "thread_reply" {
+            // Here `channel_id` is the thread. The server does not name the parent.
+            self = .threadReply(
+                threadID: channelID, parentID: nil, replyCount: payload.count("number_of_replies"),
+                lastReplyAt: payload.string("last_message_timestamp"))
+            return
+        }
+        if name == "raven:unread_thread_count_updated" {
+            // A delete can only lower the count. Its `thread_reply` (without a time) covers it.
+            guard payload.string("event_type") != "message_deleted" else { return nil }
+            self = .unreadThread(threadID: channelID, senderID: payload.string("sent_by"))
+            return
+        }
         if name == "raven:unread_channel_count_updated" {
             self = .channelActivity(ChannelActivity(payload, channelID: channelID))
             return

@@ -18,9 +18,11 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 | Path | Job |
 |---|---|
 | `Sources/RavenKit/RavenClient.swift` | REST calls |
+| `Sources/RavenKit/RavenClient+Pages.swift` | REST calls for workspaces, threads, notifications, saved, presence |
 | `Sources/RavenKit/Realtime.swift` | Socket.IO client over `URLSessionWebSocketTask` |
 | `Sources/RavenKit/MessageHTML.swift` | Message HTML to plain values |
-| `Sources/RavenMac/` | Login, sidebar, composer, notifications |
+| `Sources/RavenMac/` | Login, columns, lists, composer, notifications |
+| `Sources/RavenMac/Session*.swift` | State of one login. `Session+Areas`, `+Threads`, `+Lists`, `+Presence` |
 | `Sources/RavenMac/Transcript/` | Message list and rows |
 
 ## Commands
@@ -37,3 +39,12 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 - **`NSTableView` for the transcript.** It keeps the scroll position when older pages load. `LazyVStack` guesses heights and jumps.
 - **Ad-hoc signing.** There is no certificate on this Mac. After a rebuild, macOS asks once before the app can read its Keychain item. Debug builds can take a login from the environment to avoid that.
 - **`@ViewState` instead of `@State`.** In the macOS 27 SDK `@State` is a macro whose plugin ships only with Xcode. `ViewState` in `App.swift` is an alias for the old property wrapper.
+- **Columns.** `NavigationSplitView` with three columns, and `.inspector` for a thread beside a channel. A thread in the Threads area takes column 3 instead (`selectedID` is nil). Column 1 folds away when a thread does not fit and comes back when it does. When the system shuts the thread panel itself, it is opened again once; the second time the thread is closed, or the two could loop. The spec is `docs/two-tier.md`.
+- **Window.** Hidden title bar, so the cards reach the top. A background next to the top edge needs `ignoresSafeAreaEdges: []`, or it paints over the header above it.
+- **System divider lines stay.** There is no public SwiftUI way to hide the lines between the columns.
+- **Focus.** Only a click, ⌘K and ⌥↑/⌥↓ ask for the composer. A row picked any other way keeps the list focused, so arrow keys and type select go on working.
+- **Row text color.** In a focused `List`, AppKit marks the selected row as emphasized and SwiftUI then draws `.primary` white, on our pale fill. `backgroundProminence` does not stop it. Rows are drawn with `NSColor.textColor`.
+- **`PagedList`.** Threads, Notifications and Saved share one pager. A reload drops the answers of earlier requests. Their search covers loaded rows only, except Threads, which the server searches.
+- **Presence.** "Away" is reported after two minutes without the window, not at once. The server forgets an active user after 15 minutes, so "active" repeats every 10. A failed "active" report is sent again on reconnect.
+- **Self-test pictures.** `cacheDisplay` cannot draw glass or vibrancy. A debug build captures its own off-screen window through the window server, only when screen capture is already allowed.
+- **Self-test for state.** `SelfTest+Fixes.swift` answers REST calls from a `URLProtocol`, so races and failures can be ordered by hand.

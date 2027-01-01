@@ -7,43 +7,57 @@ struct ComposerView: View {
 
     var body: some View {
         Group {
-            if let channel = session.channelToJoin(for: channelID) {
-                joinBar(channel)
+            if session.mustJoin(channelID) {
+                joinBar
             } else {
                 input
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 14)
+        .padding(10)
+        .overlay { RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous).strokeBorder(Theme.border) }
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 10)
     }
 
     private var input: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                if let message = session.drafts[channelID]?.replyTo {
-                    replyBanner(message)
-                    Divider()
-                }
-                HStack(alignment: .bottom, spacing: 8) {
-                    ChatTextView(
-                        text: text, placeholder: placeholder,
-                        focus: session.composerFocus.id == channelID ? session.composerFocus.count : nil,
-                        channelID: channelID, onFocus: { session.lastComposerID = channelID },
-                        isActive: { session.activeComposerID == channelID }, onCommand: handle
-                    )
-                        .id(channelID)
-                        .padding(.vertical, 4)
-                    Button("Send", systemImage: "arrow.up", action: { session.send(in: channelID) })
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.circle)
-                        .disabled(!session.canSend(in: channelID))
-                        .help("Send (Return)")
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            if let message = session.drafts[channelID]?.replyTo {
+                replyBanner(message)
+                Divider()
             }
-            .padding(4)
+            ChatTextView(
+                text: text, placeholder: placeholder,
+                focus: session.composerFocus.id == channelID ? session.composerFocus.count : nil,
+                channelID: channelID, onFocus: { session.lastComposerID = channelID },
+                isActive: { session.activeComposerID == channelID }, onCommand: handle
+            )
+            .id(channelID)
+            .frame(minHeight: 22, alignment: .top)
+            HStack(spacing: 12) {
+                Button("Emoji & Symbols", systemImage: "face.smiling", action: pickEmoji)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Emoji & Symbols")
+                Spacer(minLength: 0)
+                Button {
+                    session.send(in: channelID)
+                } label: {
+                    Label("Send", systemImage: "arrow.up")
+                        .foregroundStyle(session.canSend(in: channelID) ? AnyShapeStyle(Theme.buttonInk) : AnyShapeStyle(.secondary))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.button)
+                .disabled(!session.canSend(in: channelID))
+                .help("Send (Return)")
+            }
         }
+    }
+
+    /// The system's palette types into the view that has the focus.
+    private func pickEmoji() {
+        session.focusComposer(channelID)
+        Task { NSApp.orderFrontCharacterPalette(nil) }
     }
 
     private var text: Binding<String> {
@@ -64,7 +78,7 @@ struct ComposerView: View {
         case #selector(NSResponder.cancelOperation):
             if session.drafts[channelID]?.replyTo != nil {
                 session.drafts[channelID]?.replyTo = nil
-            } else if session.thread?.id == channelID {
+            } else if session.thread?.id == channelID, session.selectedID != nil {
                 session.closeThread()
             }
         default:
@@ -78,7 +92,7 @@ struct ComposerView: View {
             Capsule().fill(.tint).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Replying to \(session.name(of: message.authorID))").font(.callout.weight(.medium))
-                Text(message.plainText.isEmpty ? "Attachment" : message.plainText)
+                Text(previewText(message))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -92,14 +106,14 @@ struct ComposerView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func joinBar(_ channel: Channel) -> some View {
-        GroupBox {
-            HStack {
-                Text("You are not a member of #\(channel.name).").foregroundStyle(.secondary)
-                Spacer()
-                Button("Open in Browser to Join") { session.openInBrowser() }
-            }
-            .padding(4)
+    private var joinBar: some View {
+        HStack {
+            Text(session.channels[channelID].map { "You are not a member of #\($0.name)." } ?? "You are not in this thread.")
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer()
+            Button("Join") { session.join(channelID) }
+                .buttonStyle(.borderedProminent)
         }
     }
 }

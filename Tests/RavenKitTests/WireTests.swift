@@ -102,6 +102,15 @@ struct WireDecodingTests {
         #expect(try Channel(row(#"{"name": "c1", "is_archived": 1}"#)) == nil)
     }
 
+    @Test func channelLastSenderIsTheUserOrTheBot() throws {
+        func sender(_ details: String) -> String? {
+            (try? row(#"{"name": "c1", "last_message_details": \#(details)}"#)).flatMap(Channel.init)?.lastMessageSenderID
+        }
+        #expect(sender(#""{\"content\": \"Hey\", \"owner\": \"bob@x.y\", \"is_bot_message\": 0}""#) == "bob@x.y")
+        #expect(sender(#"{"content": "Hey", "owner": "Administrator", "is_bot_message": 1, "bot": "helper"}"#) == "helper")
+        #expect(sender(#"{"content": "Hey"}"#) == nil)
+    }
+
     @Test func errorTextIsReadable() {
         func text(_ json: String) -> String { WireError.text(in: Data(json.utf8), status: 417) }
         #expect(text(#"{"_server_messages": "[\"{\\\"message\\\": \\\"You need the <b>Raven User</b> role &amp; more.<br>Ask.\\\"}\", \"plain\"]"}"#)
@@ -179,6 +188,37 @@ struct WireSocketTests {
         guard case .channelActivity(let activity) = event(#"42/chat.example.com,["raven:unread_channel_count_updated",{"channel_id":"c","sent_by":"bob","is_dm_channel":true,"is_thread":1,"event_type":"\#(type)","last_message_details":"{\"content\":\"Hey\"}"}]"#)
         else { Issue.record("no activity"); return }
         #expect(activity == ChannelActivity(channelID: "c", kind: kind, senderID: "bob", isDirectMessage: true, at: nil, preview: "Hey", isThread: true))
+    }
+
+    @Test func threadReplies() {
+        guard case .threadReply("t", nil, 3, "2026") = event(#"42/chat.example.com,["thread_reply",{"channel_id":"t","sent_by":"b","number_of_replies":3,"last_message_timestamp":"2026"}]"#)
+        else { Issue.record("no reply"); return }
+        // A delete has no time.
+        guard case .threadReply("t", nil, 2, nil) = event(#"42/chat.example.com,["thread_reply",{"channel_id":"t","number_of_replies":"2"}]"#)
+        else { Issue.record("no delete"); return }
+        guard case .threadReply("t", nil, nil, nil) = event(#"42/chat.example.com,["thread_reply",{"channel_id":"t","number_of_replies":"many"}]"#)
+        else { Issue.record("no count"); return }
+    }
+
+    @Test func unreadThreadsAndPresence() {
+        guard case .unreadThread("t", "b") = event(#"42/chat.example.com,["raven:unread_thread_count_updated",{"channel_id":"t","sent_by":"b","event_type":"new_message"}]"#)
+        else { Issue.record("no unread"); return }
+        guard case .unreadThread("t", nil) = event(#"42/chat.example.com,["raven:unread_thread_count_updated",{"channel_id":"t"}]"#)
+        else { Issue.record("no unread without a type"); return }
+        #expect(event(#"42/chat.example.com,["raven:unread_thread_count_updated",{"channel_id":"t","event_type":"message_deleted"}]"#) == nil)
+        guard case .presenceChanged("a@x", true) = event(#"42/chat.example.com,["raven:user_active_state_updated",{"user":"a@x","active":true}]"#)
+        else { Issue.record("not active"); return }
+        guard case .presenceChanged("a@x", false) = event(#"42/chat.example.com,["raven:user_active_state_updated",{"user":"a@x","active":0}]"#)
+        else { Issue.record("not inactive"); return }
+    }
+
+    @Test(arguments: [
+        #"["thread_reply"]"#, #"["thread_reply",{"number_of_replies":1}]"#, #"["thread_reply",[1]]"#,
+        #"["raven:unread_thread_count_updated",{"channel_id":""}]"#, #"["raven:user_active_state_updated",{"user":"a"}]"#,
+        #"["raven:user_active_state_updated",{"active":true}]"#, #"["raven:user_active_state_updated",{"user":{},"active":1}]"#,
+    ])
+    func brokenEventsAreDropped(json: String) {
+        #expect(event("42/chat.example.com," + json) == nil)
     }
 
     @Test func otherEvents() {

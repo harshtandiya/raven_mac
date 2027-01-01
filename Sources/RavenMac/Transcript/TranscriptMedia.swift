@@ -116,8 +116,8 @@ struct RemoteImage: View {
             }
             .aspectRatio(box.width / box.height, contentMode: .fit)
             .frame(maxWidth: box.width, maxHeight: box.height)
-            .clipShape(.rect(cornerRadius: 8, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.1)) }
+            .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.border) }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -167,7 +167,7 @@ struct ImagePreview: View {
             HStack {
                 Text(item.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 Spacer()
-                SaveButton(path: item.path, name: item.name, loadData: loadData)
+                SaveButton(path: item.path, name: item.name, loadData: loadData).labelStyle(.titleOnly)
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(12)
@@ -195,7 +195,8 @@ struct SaveButton: View {
                 Text(problem).font(.caption).foregroundStyle(.red).lineLimit(1).help(problem)
             }
             if isSaving { ProgressView().controlSize(.small) }
-            Button("Save…", action: save).disabled(isSaving).accessibilityLabel("Save \(name)")
+            Button("Save…", systemImage: "arrow.down.to.line", action: save)
+                .disabled(isSaving).help("Save…").accessibilityLabel("Save \(name)")
         }
     }
 

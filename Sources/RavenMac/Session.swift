@@ -23,21 +23,63 @@ final class Session {
     let site: SiteInfo
     let me: User
     private(set) var users: [String: User]
-    private(set) var channels: [String: Channel] = [:] {
+    var channels: [String: Channel] = [:] {
         didSet {
             channelNames = channels.mapValues { title(of: $0) }
-            sections = ChatLogic.sections(Array(channels.values)) { channelNames[$0.id] ?? $0.name }
             updateBadge()
         }
     }
     private(set) var channelNames: [String: String] = [:]
-    private(set) var sections: [SidebarSection] = []
-    private(set) var unread: [String: Int] { didSet { updateBadge() } }
+    var unread: [String: Int] { didSet { updateBadge() } }
     /// Unread mentions by channel or thread id.
-    private(set) var mentions: [String: Set<String>] = [:] { didSet { updateBadge() } }
+    var mentions: [String: Set<String>] = [:] { didSet { updateBadge() } }
 
+    /// The conversation in column 3. Nil when column 3 is empty or shows a thread on its own.
     private(set) var selectedID: String?
+    /// A thread: beside `selectedID`, or in column 3 when that is nil.
     private(set) var thread: OpenThread?
+    /// Goes up each time a thread is opened, the same one included.
+    @ObservationIgnored private(set) var threadOpenings = 0
+
+    // State of the columns. Only the Session extensions write it.
+    var area = Area.directMessages {
+        didSet {
+            rememberArea()
+            // Its field is empty when the area comes back.
+            if oldValue == .threads, area != .threads { threadSearch = "" }
+        }
+    }
+    var workspaces: [Workspace] = []
+    var pinnedIDs: Set<String> = []
+    /// Who is in a channel, for the faces in its header.
+    var memberIDs: [String: [String]] = [:]
+    var threadSummaries: [String: ThreadSummary] = [:]
+    var unreadThreads: [String: Int] = [:]
+    var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
+    var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
+    var threadUnreadOnly = false { didSet { if oldValue != threadUnreadOnly { threadList.restart() } } }
+    var onlineIDs: Set<String> = []
+    /// A message to scroll to. A new count asks again.
+    var reveal: (id: String, count: Int)?
+    @ObservationIgnored var wantedReveal: String?
+    @ObservationIgnored var revealCount = 0
+    /// The row of Notifications or Saved that column 3 was opened from.
+    var openedRow: String?
+    @ObservationIgnored private(set) lazy var threadList = makeThreadList()
+    @ObservationIgnored private(set) lazy var notificationList = makeNotificationList()
+    @ObservationIgnored private(set) lazy var savedList = makeSavedList()
+    /// The conversation last shown in each area that has its own.
+    @ObservationIgnored var lastSelected: [Area: String] = [:]
+    @ObservationIgnored var requestedSummaries: Set<String> = []
+    /// By thread. Only the answer to the latest request counts.
+    @ObservationIgnored var summaryRevisions: [String: Int] = [:]
+    /// Ids of threads and messages with a request on its way, so a second click does nothing.
+    @ObservationIgnored var busyIDs: Set<String> = []
+    @ObservationIgnored var reportedActive = false
+    @ObservationIgnored var lastReport: ContinuousClock.Instant?
+    @ObservationIgnored var lastPresenceLoad: ContinuousClock.Instant?
+    /// Presence events that came in while the whole list was loading.
+    @ObservationIgnored var presenceDuringLoad: [String: Bool] = [:]
     /// The "New" divider by conversation. Stays in place while the conversation is open.
     private(set) var firstUnreadIDs: [String: String] = [:]
     private(set) var windows: [String: ChannelWindow] = [:]
@@ -50,6 +92,8 @@ final class Session {
     private(set) var rejection: String?
     /// A short message about something that failed, gone after a few seconds.
     private(set) var notice: String?
+    /// Where the browser can do what the notice says this app cannot.
+    private(set) var noticeURL: URL?
     var isSwitcherShown = false { didSet { if !isSwitcherShown { focusComposer(activeComposerID) } } }
     /// A change moves the keyboard focus to the composer of `id`.
     private(set) var composerFocus = (id: String?.none, count: 0)
@@ -60,13 +104,15 @@ final class Session {
     var isWindowActive = false {
         didSet {
             guard oldValue != isWindowActive else { return }
+            notePresence()
             if isWindowActive {
+                refreshStale()
                 // The transcript can notice the change before this session does.
                 for (id, message) in visibleWhileInactive where visibleIDs.contains(id) { didSee(message) }
                 visibleWhileInactive = [:]
             } else {
                 flushReads()
-                dividerCanMove = Set(visibleIDs.filter { unread[$0] == nil })
+                dividerCanMove = Set(visibleIDs.filter { unreadCount(of: $0) == 0 })
             }
         }
     }
@@ -79,6 +125,9 @@ final class Session {
 
     @ObservationIgnored let client: RavenClient
     @ObservationIgnored let notifier: Notifier
+    /// The running loads of a conversation, for those who wait for them.
+    @ObservationIgnored private var loadTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var olderTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var connection: RealtimeConnection?
     @ObservationIgnored private var connectionWork: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
@@ -92,13 +141,13 @@ final class Session {
     @ObservationIgnored private var lastCatchUp: [String: ContinuousClock.Instant] = [:]
     /// Furthest position the user has read, and the part of it the server does not know yet.
     @ObservationIgnored private var readUpTo: [String: String] = [:]
-    @ObservationIgnored private var unsentReads: [String: String] = [:]
+    @ObservationIgnored private(set) var unsentReads: [String: String] = [:]
     /// Mentions this app has shown that the server does not know are read.
     @ObservationIgnored private var unsentMentionReads: Set<String> = []
     @ObservationIgnored private var isSendingMentionReads = false
     @ObservationIgnored private var visibleWhileInactive: [String: Message] = [:]
     /// Goes up with every local change of `unread`, so a count fetched before the change is thrown away.
-    @ObservationIgnored private var unreadRevision = 0
+    @ObservationIgnored private(set) var unreadRevision = 0
     @ObservationIgnored private var dividerCanMove: Set<String> = []
     @ObservationIgnored private var sendingIDs: Set<String> = []
     /// My own live messages that came in while a send was running. One of them may be that send.
@@ -109,14 +158,14 @@ final class Session {
     @ObservationIgnored private var unknownIDs: Set<String> = []
 
     private static let warmLimit = 10
-    private static let pageLimit = 4
+    static let pageLimit = 4
     /// How long the transcript gets to show a new message at the bottom before it counts as unread.
     private static let timeToSee = Duration.seconds(1)
     static let lastChannelKey = "lastChannel"
 
     init(
         credentials: Credentials, site: SiteInfo, me: User, users: [User], channels: [Channel],
-        unread: [String: Int], mentions: [String: [String: String]] = [:], notifier: Notifier
+        unread: [String: Int], mentions: [String: [String: String]] = [:], notifier: Notifier, client: RavenClient? = nil
     ) {
         self.credentials = credentials
         self.site = site
@@ -124,7 +173,7 @@ final class Session {
         self.users = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         self.unread = unread
         self.notifier = notifier
-        client = RavenClient(credentials: credentials)
+        self.client = client ?? RavenClient(credentials: credentials)
         setChannels(channels)
         addMentions(mentions)
     }
@@ -149,17 +198,47 @@ final class Session {
         updateBadge()
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Receiving messages")
         connect()
-        let last = TestMode.isOn ? nil : UserDefaults.standard.string(forKey: Self.lastChannelKey)
-        if let id = last.flatMap({ channels[$0]?.id }) ?? sections.first?.channels.first?.id { select(id) }
+        restoreSelection()
+        refreshExtras()
     }
 
     /// Ends the login for good.
     func stop() {
+        leavePresence()
         isStopped = true
         eventsTask?.cancel()
         timers.values.forEach { $0.cancel() }
+        timers = [:]
+        loadTasks.values.forEach { $0.cancel() }
+        olderTasks.values.forEach { $0.cancel() }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         tellConnection { await $0.stop() }
+    }
+
+    // MARK: Lists
+
+    private func makeThreadList() -> PagedList<ThreadItem> {
+        PagedList { [weak self] offset, limit in
+            guard let self else { throw CancellationError() }
+            // Only threads I am in can be unread.
+            let unreadOnly = threadScope == .mine && threadUnreadOnly
+            return try await client.threads(
+                threadScope, search: threadSearch, unreadOnly: unreadOnly, offset: offset, limit: limit)
+        }
+    }
+
+    private func makeNotificationList() -> PagedList<NotificationItem> {
+        PagedList { [weak self] offset, limit in
+            guard let self else { throw CancellationError() }
+            return try await client.notifications(offset: offset, limit: limit)
+        }
+    }
+
+    private func makeSavedList() -> PagedList<SavedItem> {
+        PagedList { [weak self] offset, limit in
+            guard let self else { throw CancellationError() }
+            return try await client.savedMessages(offset: offset, limit: limit)
+        }
     }
 
     // MARK: Names
@@ -215,7 +294,10 @@ final class Session {
             cancelTimer("offline")
             isOffline = false
             for id in warmIDs where !visibleIDs.contains(id) { evict(id) }
-            visibleIDs.forEach(load)
+            visibleIDs.forEach { load($0) }
+            if case .connected(true) = event { refreshExtras() }
+            // A report that did not get through while offline goes out now.
+            if isWindowActive, lastReport == nil { notePresence() }
             // Channels first: a mention in a channel joined while away counts only when the channel is known.
             Task {
                 await refreshChannels()
@@ -232,47 +314,71 @@ final class Session {
             receive(message)
         case .messageEdited(let edit):
             windows[edit.channelID]?.apply(event)
-        case .reactionsChanged(let channelID, _, _):
+        case .reactionsChanged(let channelID, let messageID, _):
             windows[channelID]?.apply(event)
+            // The server has no event for the reaction notification this may have made.
+            if windows[channelID]?.items.contains(where: { $0.message.id == messageID && $0.message.authorID == me.id }) == true {
+                refreshNotifications()
+            }
         case .messageDeleted(let channelID, let messageID):
             windows[channelID]?.apply(event)
             forgetMention(messageID)
+            forgetListed(messageID)
         case .mentionRemoved(let messageID):
             forgetMention(messageID)
         case .channelActivity(let activity):
             receive(activity)
         case .mentioned(let channelID, let messageID):
+            refreshNotifications()
             Task { await receiveMention(messageID, in: channelID) }
         case .channelListChanged:
             unknownIDs = []
             refetchChannels(after: .milliseconds(500))
+        case .threadReply(let threadID, _, let replyCount, let lastReplyAt):
+            receiveReply(in: threadID, count: replyCount, at: lastReplyAt)
+        case .unreadThread(let threadID, let senderID):
+            receiveUnreadThread(threadID, from: senderID)
+        case .presenceChanged(let userID, let isActive):
+            setOnline(userID, isActive)
         }
     }
 
     // MARK: Channels and unread counts
 
-    private func setChannels(_ list: [Channel]) {
-        channels = Dictionary(list.map { fetched in
+    func setChannels(_ list: [Channel]) {
+        let next = Dictionary(list.map { fetched in
             var channel = fetched
             // Live activity can be newer than the answer.
             if let old = channels[channel.id], (old.lastMessageAt ?? "") > (channel.lastMessageAt ?? "") {
                 channel.lastMessageAt = old.lastMessageAt
                 channel.lastMessagePreview = old.lastMessagePreview
+                channel.lastMessageSenderID = old.lastMessageSenderID
             }
             return (channel.id, channel)
         }, uniquingKeysWith: { $1 })
-        if let selectedID, channels[selectedID] == nil {
-            evict(selectedID)
-            self.selectedID = nil
-            if thread?.parentID == selectedID { thread = nil }
+        let gone = Set(channels.keys).subtracting(next.keys)
+        // Before the windows go: they are one way to know where the open thread hangs.
+        let threadParent = thread.flatMap { parentID(ofThread: $0.id) }
+        channels = next
+        // A channel I lost takes its open thread and its rows with it.
+        if let thread, let threadParent, gone.contains(threadParent) {
+            self.thread = nil
+            reveal = nil
+            evict(thread.id)
         }
+        if let selectedID, gone.contains(selectedID) {
+            self.selectedID = nil
+            thread = nil
+        }
+        gone.forEach(evict)
+        if !gone.isEmpty { threadList.items.removeAll { gone.contains($0.root.channelID) } }
     }
 
     private func refetchChannels(after delay: Duration) {
         later("channels", after: delay) { Task { await self.refreshChannels() } }
     }
 
-    private func refreshChannels() async {
+    func refreshChannels() async {
         guard let list = try? await client.channels(), !isStopped else { return }
         setChannels(list)
     }
@@ -322,7 +428,7 @@ final class Session {
         }
     }
 
-    private func markMentionsRead(_ messageIDs: Set<String>) {
+    func markMentionsRead(_ messageIDs: Set<String>) {
         unsentMentionReads.formUnion(messageIDs)
         sendMentionReads()
     }
@@ -342,20 +448,34 @@ final class Session {
         }
     }
 
-    private func setUnread(_ count: Int, for channelID: String) {
+    /// I left: nothing there is unread, and an answer already on its way does not know that.
+    func forgetUnread(_ id: String) {
+        unreadRevision += 1
+        unread[id] = nil
+        unreadThreads[id] = nil
+        mentions[id] = nil
+        notifier.clear(channelID: id)
+    }
+
+    func setUnread(_ count: Int, for channelID: String) {
         guard count != unread[channelID] ?? 0 else { return }
         unreadRevision += 1
         unread[channelID] = count > 0 ? count : nil
     }
 
     /// In front of the user, who may still be scrolled up in the history.
-    private func isInFront(_ channelID: String) -> Bool { isWindowActive && visibleIDs.contains(channelID) }
+    func isInFront(_ channelID: String) -> Bool { isWindowActive && visibleIDs.contains(channelID) }
 
     private func receive(_ activity: ChannelActivity) {
         let id = activity.channelID
         if activity.kind == .newMessage, let at = activity.at { catchUp(id, to: at) }
         guard !activity.isThread else { return }
         guard var channel = channels[id] else {
+            // My own read on another device. For a thread the server does not say that it is one.
+            if activity.kind == .other {
+                refetchUnreadThreads()
+                if unreadThreads[id] != nil || threadSummaries[id] != nil { return }
+            }
             // This event also comes for private channels of other people, so ask only once per channel.
             // DMs go to their two people only. A new one must not lose its first message.
             guard unknownIDs.insert(id).inserted || activity.isDirectMessage else { return }
@@ -370,12 +490,16 @@ final class Session {
         case .newMessage:
             let isNewest = (activity.at ?? "~") > (channel.lastMessageAt ?? "")
             if isNewest { channel.lastMessageAt = activity.at ?? channel.lastMessageAt }
-            if isNewest, let preview = activity.preview { channel.lastMessagePreview = preview }
+            if isNewest, let preview = activity.preview {
+                channel.lastMessagePreview = preview
+                channel.lastMessageSenderID = activity.senderID
+            }
         case .edited:
             if let preview = activity.preview { channel.lastMessagePreview = preview }
         case .deleted:
             channel.lastMessageAt = activity.at ?? channel.lastMessageAt
             channel.lastMessagePreview = activity.preview
+            channel.lastMessageSenderID = nil
         case .other:
             break
         }
@@ -437,7 +561,7 @@ final class Session {
         )
     }
 
-    private func forgetMention(_ messageID: String) {
+    func forgetMention(_ messageID: String) {
         for id in mentions.keys where mentions[id]?.remove(messageID) != nil {
             if mentions[id]?.isEmpty == true { mentions[id] = nil }
         }
@@ -451,13 +575,14 @@ final class Session {
 
     // MARK: Navigation
 
-    /// Opens a channel, or a thread when the id is not a known channel.
+    /// From ⌘K, a notification or a mention: the conversation and the area it belongs to.
+    /// An id that is no known channel is a thread.
     func open(_ id: String) {
-        if channels[id] != nil { select(id) } else { showThread(OpenThread(id: id)) }
+        if channels[id] != nil { go(to: id) } else { openThread(id: id) }
     }
 
     func openMentionedChannel(_ id: String) {
-        if channels[id] != nil { select(id) } else { show(notice: "You don't have access to this channel.") }
+        if channels[id] != nil { go(to: id) } else { show(notice: "You don't have access to this channel.") }
     }
 
     func focusComposer(_ id: String?) {
@@ -465,13 +590,51 @@ final class Session {
         composerFocus = (id, composerFocus.count + 1)
     }
 
-    func select(_ id: String) {
-        guard id != selectedID else { return focusComposer(id) }
+    /// Without `focus`, an earlier request is dropped too, so a composer that appears later leaves a list alone.
+    private func ask(toFocus id: String, _ focus: Bool) {
+        if focus { focusComposer(id) } else { composerFocus.id = nil }
+    }
+
+    /// Shows a channel or DM in column 3 and leaves the area as it is.
+    /// `focus: false` when the list is being walked with the keyboard, which would lose the focus otherwise.
+    func select(_ id: String, focus: Bool = true) {
+        reveal = nil
+        if let channel = channels[id] { lastSelected[areaOf(channel)] = id }
+        guard id != selectedID else { return ask(toFocus: id, focus) }
         flushReads()
         thread = nil
         selectedID = id
         if !TestMode.isOn { UserDefaults.standard.set(id, forKey: Self.lastChannelKey) }
-        show(id)
+        show(id, focus: focus)
+    }
+
+    /// A thread is about to take column 3 for itself. The channel is remembered for its area.
+    func selectedConversationGivesWay() {
+        guard selectedID != nil else { return }
+        flushReads()
+        selectedID = nil
+        thread = nil
+    }
+
+    func markThread(_ messageID: String, in id: String) { windows[id]?.markThread(messageID) }
+
+    /// Moves the read position without the transcript.
+    func advanceReadPosition(_ id: String, to createdAt: String) {
+        readUpTo[id] = createdAt
+        firstUnreadIDs[id] = nil
+        setUnread(0, for: id)
+        unsentReads[id] = createdAt
+        flushReads()
+    }
+
+    func openInBrowser(url: URL) { NSWorkspace.shared.open(url) }
+
+    /// Empties column 3.
+    func closeConversation() {
+        reveal = nil
+        flushReads()
+        selectedID = nil
+        thread = nil
     }
 
     func openThread(_ root: Message) { showThread(OpenThread(id: root.id, root: root, parentID: root.channelID)) }
@@ -479,33 +642,31 @@ final class Session {
     func closeThread() {
         guard thread != nil else { return }
         flushReads()
+        reveal = nil
         thread = nil
         focusComposer(selectedID)
     }
 
-    /// Steps through the sidebar from top to bottom.
-    func selectNeighbor(_ step: Int) {
-        let ids = sections.filter { $0.kind != .notJoined }.flatMap(\.channels).map(\.id)
-        guard !ids.isEmpty else { return }
-        guard let index = selectedID.flatMap(ids.firstIndex) else { return select(ids[0]) }
-        select(ids[min(max(index + step, 0), ids.count - 1)])
-    }
-
-    private func showThread(_ thread: OpenThread) {
-        guard thread.id != self.thread?.id else { return focusComposer(thread.id) }
+    func showThread(_ thread: OpenThread, focus: Bool = true) {
+        reveal = nil
+        guard thread.id != self.thread?.id else { return ask(toFocus: thread.id, focus) }
         flushReads()
+        threadOpenings += 1
         self.thread = thread
-        show(thread.id)
+        // Says whether I am in it, so the composer or the Join bar shows.
+        loadSummary(thread.id)
+        show(thread.id, focus: focus)
     }
 
     /// Starts a conversation that has just come on screen.
-    private func show(_ id: String) {
-        if unread[id] == nil { dividerCanMove.insert(id) } else { dividerCanMove.remove(id) }
+    private func show(_ id: String, focus: Bool) {
+        if unreadCount(of: id) == 0 { dividerCanMove.insert(id) } else { dividerCanMove.remove(id) }
         firstUnreadIDs[id] = nil
         visibleWhileInactive[id] = nil
         // Another device may have marked it as unread since.
         readUpTo[id] = unsentReads[id]
-        focusComposer(id)
+        ask(toFocus: id, focus)
+        loadMembers(id)
         warmIDs.removeAll { $0 == id }
         warmIDs.insert(id, at: 0)
         for old in warmIDs.dropFirst(Self.warmLimit) where !visibleIDs.contains(old) { evict(old) }
@@ -519,8 +680,10 @@ final class Session {
 
     private func placeDivider(_ id: String) {
         guard visibleIDs.contains(id), let items = windows[id]?.items else { return }
-        firstUnreadIDs[id] = ChatLogic.firstUnread(in: items, count: unread[id] ?? 0, me: me.id)
+        firstUnreadIDs[id] = ChatLogic.firstUnread(in: items, count: unreadCount(of: id), me: me.id)
     }
+
+    private func unreadCount(of id: String) -> Int { unread[id] ?? unreadThreads[id] ?? 0 }
 
     // MARK: Message windows
 
@@ -535,12 +698,12 @@ final class Session {
     }
 
     /// Fetches the latest messages, and older pages until they meet what is already there.
-    func load(_ id: String) {
+    @discardableResult func load(_ id: String) -> Task<Void, Never> {
         let isFirstLoad = windows[id]?.isLoaded != true
         let loadID = windows[id, default: ChannelWindow()].beginLoad()
         // ponytail: with more than 90 unread the divider sits at the oldest loaded message.
-        let limit = isFirstLoad ? min(max(30, (unread[id] ?? 0) + 10), 100) : 50
-        Task {
+        let limit = isFirstLoad ? min(max(30, unreadCount(of: id) + 10), 100) : 50
+        let task = Task {
             // Subscribe first, or a message that comes in between is missed.
             await connectionWork?.value
             do {
@@ -561,7 +724,12 @@ final class Session {
                 }
             }
         }
+        loadTasks[id] = task
+        return task
     }
+
+    /// Returns when the latest load of the conversation is done.
+    func waitForLoad(_ id: String) async { await loadTasks[id]?.value }
 
     private func latestPages(in id: String, limit: Int, until isEnough: ([Message]) -> Bool) async throws -> MessagePage {
         var page = try await client.messages(in: id, limit: limit)
@@ -574,11 +742,13 @@ final class Session {
         return page
     }
 
-    func loadOlder(in id: String) {
-        guard let window = windows[id], window.isLoaded, window.hasOlder, !window.isLoadingOlder,
-              var anchor = window.items.first?.message.id else { return }
+    /// Returns the running load, or nil when there is nothing older to fetch.
+    @discardableResult func loadOlder(in id: String) -> Task<Void, Never>? {
+        guard let window = windows[id], window.isLoaded, window.hasOlder else { return nil }
+        if window.isLoadingOlder { return olderTasks[id] }
+        guard var anchor = window.items.first?.message.id else { return nil }
         windows[id]?.isLoadingOlder = true
-        Task {
+        let task = Task {
             do {
                 var page = try await client.messages(in: id, before: anchor, limit: 50)
                 // Also empty when the anchor was deleted while we were offline. Then its neighbour does not find it either.
@@ -599,6 +769,8 @@ final class Session {
             }
             windows[id]?.isLoadingOlder = false
         }
+        olderTasks[id] = task
+        return task
     }
 
     /// A subscription takes a moment to start and has no confirmation, so a live message can be missed.
@@ -651,6 +823,8 @@ final class Session {
     /// The only way a message gets read. The transcript calls it for the newest message on screen.
     func didSee(_ message: Message) {
         let id = message.channelID
+        // A late report from a conversation that has left the screen, or one I only look into.
+        guard visibleIDs.contains(id), !mustJoin(id) else { return }
         guard isWindowActive else {
             visibleWhileInactive[id] = message
             return
@@ -661,11 +835,13 @@ final class Session {
         setUnread(min(unread[id] ?? 0, ChatLogic.unread(after: message.createdAt, in: window.items, me: me.id)), for: id)
         if message.createdAt >= window.newestAt {
             // Older ones that were never loaded here stay unread for the browser.
-            if let seen = mentions.removeValue(forKey: id) { markMentionsRead(seen.intersection(window.items.map(\.message.id))) }
+            if let seen = mentions.removeValue(forKey: id) {
+                markMentionsRead(seen.intersection(window.items.map(\.message.id)))
+                markListedRead(seen)
+            }
+            if channels[id] == nil, unreadThreads.removeValue(forKey: id) != nil { unreadRevision += 1 }
             notifier.clear(channelID: id)
         }
-        // The server ignores this for a channel that the user has not joined, except for an open one: that makes them a member.
-        if let channel = channels[id], !channel.isMember, channel.kind != .open { return }
         unsentReads[id] = message.createdAt
         if timers["reads"] == nil { later("reads", after: .seconds(1)) { self.flushReads() } }
     }
@@ -685,15 +861,8 @@ final class Session {
 
     // MARK: Sending
 
-    /// Nil when the user can write here. Otherwise the channel they would have to join first.
-    func channelToJoin(for id: String) -> Channel? {
-        let channel = id == thread?.id ? thread?.parentID.flatMap { channels[$0] } : channels[id]
-        guard let channel, !channel.isMember, !channel.isDirectMessage, channel.kind != .open else { return nil }
-        return channel
-    }
-
     func canSend(in id: String) -> Bool {
-        guard windows[id]?.isLoaded == true, channelToJoin(for: id) == nil else { return false }
+        guard windows[id]?.isLoaded == true, !mustJoin(id) else { return false }
         return !(drafts[id]?.text ?? "").allSatisfy(\.isWhitespace)
     }
 
@@ -801,14 +970,13 @@ final class Session {
         }
     }
 
+    /// The page of a message, or of the conversation in column 3.
     func webURL(for message: Message? = nil) -> URL? {
         // A thread has no page of its own here: show its first message in the parent channel.
-        guard let thread, thread.id == message?.channelID else {
-            return selectedChannel.map { client.webURL(channel: $0, messageID: message?.id) }
+        if let thread, thread.id == message?.channelID || (message == nil && selectedID == nil) {
+            return parentID(ofThread: thread.id).flatMap { channels[$0] }.map { client.webURL(channel: $0, messageID: thread.id) }
         }
-        // A notification does not name the parent. A loaded channel with the first message does.
-        let parentID = thread.parentID ?? windows.first { $0.value.items.contains { $0.message.id == thread.id } }?.key
-        return parentID.flatMap { channels[$0] }.map { client.webURL(channel: $0, messageID: thread.id) }
+        return selectedChannel.map { client.webURL(channel: $0, messageID: message?.id) }
     }
 
     func openInBrowser(_ message: Message? = nil) {
@@ -819,9 +987,10 @@ final class Session {
         }
     }
 
-    func show(notice text: String) {
+    func show(notice text: String, url: URL? = nil) {
         notice = text
-        later("notice", after: .seconds(5)) { self.notice = nil }
+        noticeURL = url
+        later("notice", after: url == nil ? .seconds(5) : .seconds(12)) { self.notice = nil }
     }
 
     #if DEBUG
@@ -837,7 +1006,8 @@ final class Session {
     // MARK: Timers
 
     /// Runs `work` after the delay. A second call with the same key starts the wait again.
-    private func later(_ key: String, after delay: Duration, _ work: @escaping () -> Void) {
+    func later(_ key: String, after delay: Duration, _ work: @escaping () -> Void) {
+        guard !isStopped else { return }
         timers[key]?.cancel()
         timers[key] = Task {
             try? await Task.sleep(for: delay)
@@ -847,7 +1017,11 @@ final class Session {
         }
     }
 
-    private func cancelTimer(_ key: String) { timers.removeValue(forKey: key)?.cancel() }
+    func cancelTimer(_ key: String) { timers.removeValue(forKey: key)?.cancel() }
+
+    #if DEBUG
+    var timerKeys: Set<String> { Set(timers.keys) }
+    #endif
 }
 
 /// Frappe's timestamp format, for local sends until the server gives them a real one.

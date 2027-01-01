@@ -13,7 +13,7 @@ struct RowView: View {
         case .unread: UnreadDivider()
         case .message(let item, let date, let isFirst):
             if item.message.kind == .system {
-                SystemMessage(text: item.message.plainText)
+                SystemMessage(rowID: row.id, text: item.message.plainText, date: date, model: model)
             } else {
                 MessageRow(rowID: row.id, item: item, date: date, isFirst: isFirst, model: model)
             }
@@ -21,21 +21,28 @@ struct RowView: View {
     }
 }
 
+/// The room around a message, as in the web app. The fill of hover and reveal stops at the inner edge.
+private enum RowMetrics {
+    static let side: CGFloat = 12, inset: CGFloat = 14, vertical: CGFloat = 8
+}
+
 private struct DaySeparator: View {
     let date: Date
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
             line
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary).fixedSize()
+            Text(title).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize()
+                .padding(.horizontal, 9).frame(height: 20)
+                .background(Theme.fill, in: .capsule)
             line
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 4)
+        .padding(.horizontal, RowMetrics.side + 6).padding(.vertical, RowMetrics.vertical)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
 
-    private var line: some View { Rectangle().fill(.separator).frame(height: 1) }
+    private var line: some View { Rectangle().fill(Theme.border).frame(height: 1) }
 
     private var title: String {
         let calendar = Calendar.current
@@ -50,25 +57,40 @@ private struct DaySeparator: View {
 
 private struct UnreadDivider: View {
     var body: some View {
-        HStack(spacing: 8) {
-            Rectangle().fill(.red.opacity(0.6)).frame(height: 1)
-            Text("New").font(.caption.weight(.semibold)).foregroundStyle(.red)
+        HStack(spacing: 0) {
+            line
+            Text("New").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ownInk)
+                .padding(.horizontal, 9).frame(height: 20)
+                .background(Theme.ownFill, in: .capsule)
+            line
         }
-        .padding(.horizontal, 16).padding(.top, 6)
+        .padding(.horizontal, RowMetrics.side + 6).padding(.vertical, RowMetrics.vertical)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("New messages")
         .accessibilityAddTraits(.isHeader)
     }
+
+    private var line: some View { Rectangle().fill(Theme.unreadDot.opacity(0.35)).frame(height: 1) }
 }
 
 private struct SystemMessage: View {
+    let rowID: String
     let text: String
+    let date: Date
+    let model: TranscriptModel
 
     var body: some View {
-        Text(text).font(.caption).foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 58).padding(.vertical, 5)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(date, format: .dateTime.hour().minute()).monospacedDigit().fixedSize()
+            Text(text)
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, RowMetrics.inset).padding(.vertical, RowMetrics.vertical)
+        .background { RowBackground(rowID: rowID, model: model) }
+        .padding(.horizontal, RowMetrics.side)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -84,15 +106,15 @@ private struct MessageRow: View {
     var body: some View {
         let author = model.users[message.authorID]
         let name = author?.fullName ?? message.authorID
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 12) {
             ZStack(alignment: .topLeading) {
                 // Holds the column open: a frame around nothing takes no space.
                 Color.clear.frame(height: 0)
                 if isFirst {
-                    AvatarView(user: author, name: name, size: 32) { path in
-                        guard let load = model.actions?.loadData else { throw CancellationError() }
-                        return try await load(path)
-                    }
+                    AvatarView(
+                        user: author, name: name, size: 32, isOnline: model.onlineIDs.contains(message.authorID),
+                        load: model.load)
+                        .padding(.top, 2)
                 } else {
                     GutterTime(rowID: rowID, date: date, model: model)
                 }
@@ -105,26 +127,39 @@ private struct MessageRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, isFirst ? 9 : 2).padding(.bottom, 3)
-        .frame(minHeight: 24, alignment: .top)
-        .background { HoverHighlight(rowID: rowID, model: model) }
+        .overlay(alignment: .topLeading) {
+            // From under the avatar to the middle of the thread line, which is the last thing in the row.
+            if message.isThread {
+                ThreadConnector().stroke(Theme.border, lineWidth: 1.5)
+                    .frame(width: 23)
+                    .padding(.top, 39).padding(.bottom, ThreadLine.height / 2).padding(.leading, 16)
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, RowMetrics.inset).padding(.vertical, RowMetrics.vertical)
+        .background { RowBackground(rowID: rowID, model: model) }
+        .padding(.horizontal, RowMetrics.side)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel(name))
         .accessibilityAction(named: "Reply") { if item.state == .sent { model.actions?.reply(message) } }
-        .accessibilityActions { if message.hasText { Button("Copy Text") { message.copyText() } } }
+        .accessibilityActions {
+            if item.allowsThread(model.canCreateThread) {
+                Button("Create Thread") { model.actions?.createThread(message) }
+            }
+            if message.hasText { Button("Copy Text") { message.copyText() } }
+        }
     }
 
     private func header(_ name: String, isBot: Bool) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(name).font(.body.weight(.semibold)).lineLimit(1)
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
             if isBot {
                 Text("Bot").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
                     .padding(.horizontal, 4).padding(.vertical, 1)
-                    .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: 3))
+                    .background(Theme.fill, in: .rect(cornerRadius: 4))
             }
             Text(date, format: .dateTime.hour().minute())
-                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary)
                 .help(date.formatted(date: .complete, time: .standard))
         }
     }
@@ -155,16 +190,7 @@ private struct MessageRow: View {
         case .unknown: notice("This message can't be shown here", "questionmark.bubble")
         }
         if !message.reactions.isEmpty { ReactionChips(message: message, model: model) }
-        if message.isThread {
-            Button { model.actions?.openThread(message) } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "bubble.left.and.bubble.right").imageScale(.small)
-                    Text("View thread")
-                }
-                .font(.callout.weight(.medium))
-            }
-            .buttonStyle(.link)
-        }
+        if message.isThread { ThreadLine(message: message, model: model) }
     }
 
     @ViewBuilder private var text: some View {
@@ -179,16 +205,17 @@ private struct MessageRow: View {
         HStack(spacing: 6) {
             Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
             Text(message.plainText.isEmpty || message.plainText == title ? title : "\(title): \(message.plainText)").lineLimit(2)
-            Button("Open in browser") { model.actions?.openInBrowser(message) }.buttonStyle(.link).fixedSize()
+            Button("Open in browser") { model.actions?.openInBrowser(message) }.controlSize(.small).fixedSize()
         }
+        .font(.system(size: 14))
     }
 
     private func failure(_ reason: String) -> some View {
         HStack(spacing: 8) {
             Label(reason.isEmpty ? "Not sent" : "Not sent. \(reason)", systemImage: "exclamationmark.circle.fill")
                 .foregroundStyle(.red).lineLimit(2)
-            Button("Retry") { model.actions?.retry(item) }.buttonStyle(.link)
-            Button("Discard") { model.actions?.discard(item) }.buttonStyle(.link)
+            Button("Retry") { model.actions?.retry(item) }.controlSize(.small)
+            Button("Discard") { model.actions?.discard(item) }.controlSize(.small)
         }
         .font(.callout)
     }
@@ -206,11 +233,20 @@ private struct MessageRow: View {
 // MARK: - Hover
 // Separate views, so moving the pointer redraws only these and not the message.
 
-private struct HoverHighlight: View {
+private struct RowBackground: View {
     let rowID: String
     let model: TranscriptModel
 
-    var body: some View { Color.primary.opacity(model.hoveredID == rowID ? 0.04 : 0) }
+    var body: some View {
+        let isFlashed = model.flashedID == rowID
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        ZStack {
+            shape.fill(Theme.hover.opacity(model.hoveredID == rowID ? 0.45 : 0))
+            // Comes at once and leaves slowly. Only the color changes, so it suits Reduce Motion.
+            shape.fill(Theme.reveal).opacity(isFlashed ? 1 : 0)
+                .animation(isFlashed ? nil : .easeOut(duration: 0.7), value: isFlashed)
+        }
+    }
 }
 
 private struct GutterTime: View {
@@ -221,8 +257,9 @@ private struct GutterTime: View {
     var body: some View {
         if model.hoveredID == rowID {
             Text(date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
-                .font(.caption2).monospacedDigit().foregroundStyle(.tertiary).fixedSize()
-                .padding(.top, 2)
+                .font(.system(size: 11)).monospacedDigit().foregroundStyle(.tertiary).fixedSize()
+                .frame(width: 32)
+                .padding(.top, 3)
                 .accessibilityHidden(true)
         }
     }
@@ -231,29 +268,32 @@ private struct GutterTime: View {
 /// One for the whole transcript. It lies over the table, so it can stand out of its row.
 struct HoverToolbar: View {
     let message: Message?
+    let canCreateThread: Bool
     let model: TranscriptModel
 
-    private static let quickReactions = ["👍", "❤️", "😂", "🎉", "👀"]
+    private static let quickReactions = ["👍", "✅", "👀", "🎉"]
     private static let moreReactions = [
-        "✅", "🙏", "🙌", "👏", "🔥", "💯", "🚀", "😄", "😊", "😍", "🤔", "😅", "😢", "😮", "👎", "💪", "➕", "⭐️",
+        "❤️", "😂", "🙏", "🙌", "👏", "🔥", "💯", "🚀", "😄", "😊", "😍", "🤔", "😅", "😢", "😮", "👎", "💪", "➕", "⭐️",
     ]
 
     var body: some View {
         if let message {
-            HStack(spacing: 0) {
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            HStack(spacing: 1) {
                 ForEach(Self.quickReactions, id: \.self) { emoji in
                     button("React with \(emoji)", action: { model.actions?.react(message, emoji) }) { Text(emoji) }
                 }
-                Divider().frame(height: 14)
                 button("Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }
+                if canCreateThread {
+                    button("Create Thread", action: { model.actions?.createThread(message) }) { Image(systemName: "text.bubble") }
+                }
                 more(message)
             }
             .buttonStyle(.accessoryBar)
             .controlSize(.small)
-            .padding(1)
-            // The default continuous curve leaves a stray tick at each end of the outline.
-            .background(.background, in: Capsule(style: .circular))
-            .overlay { Capsule(style: .circular).strokeBorder(.separator).allowsHitTesting(false) }
+            .padding(2)
+            .background(Theme.card, in: shape)
+            .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
             .fixedSize()
         }
     }
@@ -266,10 +306,13 @@ struct HoverToolbar: View {
                     Button(emoji) { model.actions?.react(message, emoji) }
                 }
             }
+            if canCreateThread {
+                Button("Create Thread", systemImage: "text.bubble") { model.actions?.createThread(message) }
+            }
             Button("Copy Text", systemImage: "doc.on.doc") { message.copyText() }.disabled(!message.hasText)
             Button("Open in Browser", systemImage: "safari") { model.actions?.openInBrowser(message) }
         } label: {
-            Image(systemName: "ellipsis")
+            Image(systemName: "ellipsis").frame(width: 18, height: 20)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
@@ -278,7 +321,7 @@ struct HoverToolbar: View {
     }
 
     private func button(_ title: String, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
-        Button(action: action, label: label)
+        Button(action: action) { label().frame(width: 18, height: 20) }
             .help(title)
             .accessibilityLabel(title)
     }
@@ -302,15 +345,17 @@ private struct ReplyQuote: View {
     let name: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(name ?? quote.authorID).font(.caption.weight(.semibold))
-            Text(quote.preview.isEmpty ? "Attachment" : quote.preview).font(.callout).lineLimit(2)
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Replying to \(name ?? quote.authorID)").font(.system(size: 13, weight: .medium)).lineLimit(1)
+            Text(quote.preview.isEmpty ? "Attachment" : quote.preview).font(.system(size: 14)).lineLimit(2)
         }
         .foregroundStyle(.secondary)
-        .padding(.leading, 11)
-        .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
-        .accessibilityElement(children: .combine)
-        .padding(.vertical, 1)
+        .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.canvas)
+        .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
+        .clipShape(.rect(cornerRadius: 4))
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Replying to \(name ?? quote.authorID): \(quote.preview)")
     }
 }
@@ -321,26 +366,102 @@ private struct FileCard: View {
 
     var body: some View {
         let name = message.safeFileName
-        GroupBox {
-            HStack(spacing: 10) {
-                Image(systemName: "doc").font(.title3).foregroundStyle(.secondary).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(name)
-                    Text(kind(of: name)).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 12)
-                if let path = message.filePath, let load = model.actions?.loadData {
-                    SaveButton(path: path, name: name, loadData: load).controlSize(.small)
-                }
+        let type = (name as NSString).pathExtension
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        HStack(spacing: 10) {
+            badge(type.lowercased())
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(name)
+                // The message does not say how large the file is.
+                Text(type.isEmpty || type.count > 8 ? "File" : "\(type.uppercased()) file")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
             }
-            .padding(4)
+            Spacer(minLength: 8)
+            if let path = message.filePath, let load = model.actions?.loadData {
+                SaveButton(path: path, name: name, loadData: load)
+                    .labelStyle(.iconOnly).buttonStyle(.borderless)
+            }
         }
-        .frame(maxWidth: 360)
+        .padding(8).padding(.trailing, 4)
+        .frame(maxWidth: 300)
+        .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
     }
 
-    private func kind(of name: String) -> String {
-        let type = (name as NSString).pathExtension
-        return type.isEmpty || type.count > 8 ? "File" : "\(type.uppercased()) file"
+    private func badge(_ type: String) -> some View {
+        let color = switch type {
+        case "pdf": Theme.badge
+        case "xls", "xlsx", "csv", "ods", "numbers": Theme.online
+        case "doc", "docx", "odt", "rtf", "txt", "md", "pages": Theme.unreadDot
+        default: Color.gray
+        }
+        return Group {
+            if type.isEmpty || type.count > 4 && !["numbers", "pages"].contains(type) {
+                Image(systemName: "doc.fill")
+            } else {
+                Text(type.prefix(3).uppercased()).font(.system(size: 9, weight: .bold))
+            }
+        }
+        .foregroundStyle(.white)
+        .frame(width: 32, height: 32)
+        .background(color, in: .rect(cornerRadius: 7, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+/// Faces and reply count under the first message of a thread. One height, so nothing moves when they arrive.
+private struct ThreadLine: View {
+    static let height: CGFloat = 28
+
+    let message: Message
+    let model: TranscriptModel
+
+    var body: some View {
+        let summary = model.threads[message.id]
+        let isOpen = model.openThreadID == message.id
+        let background = isOpen ? Theme.fill : Theme.card
+        let count = summary.map { $0.replyCount == 1 ? "1 reply" : "\($0.replyCount) replies" }
+        Button { model.actions?.openThread(message) } label: {
+            HStack(spacing: 8) {
+                if let summary {
+                    let faces = summary.memberIDs.map { (user: model.users[$0], name: model.name(of: $0) ?? $0) }
+                    if !faces.isEmpty {
+                        AvatarStack(users: faces, size: 24, limit: 4, ring: background, load: model.load)
+                    }
+                } else {
+                    HStack(spacing: -8) {
+                        ForEach(0..<2, id: \.self) { _ in
+                            Circle().fill(isOpen ? Theme.border : Theme.fill).frame(width: 24, height: 24)
+                                .background(background, in: Circle().inset(by: -2))
+                        }
+                    }
+                    .accessibilityHidden(true)
+                }
+                Text(count ?? "View thread").monospacedDigit()
+            }
+            .font(.system(size: 13, weight: isOpen ? .semibold : .regular))
+            .foregroundStyle(isOpen ? Color.primary : Color.secondary)
+            .padding(.leading, 4).padding(.trailing, 8)
+            .frame(height: Self.height)
+            .background(isOpen ? Theme.fill : .clear, in: .rect(cornerRadius: 8, style: .continuous))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, -4)
+        .accessibilityLabel(count.map { "\($0), view thread" } ?? "View thread")
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+    }
+}
+
+/// Down from the avatar, round the corner, to the thread line.
+private nonisolated struct ThreadConnector: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addArc(
+            tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.maxX, y: rect.maxY),
+            radius: 12)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        return path
     }
 }
 
@@ -349,10 +470,10 @@ private struct ReactionChips: View {
     let model: TranscriptModel
 
     var body: some View {
-        FlowLayout(spacing: 4) {
+        FlowLayout(spacing: 5) {
             ForEach(message.reactions) { reaction in
                 let isMine = reaction.userIDs.contains(model.currentUserID)
-                Toggle(isOn: Binding(get: { isMine }, set: { _ in model.actions?.react(message, reaction.value) })) {
+                Button { model.actions?.react(message, reaction.value) } label: {
                     HStack(spacing: 4) {
                         if reaction.isCustom {
                             CustomEmoji(path: reaction.value, name: reaction.key, model: model)
@@ -361,15 +482,21 @@ private struct ReactionChips: View {
                         }
                         Text("\(reaction.userIDs.count)").monospacedDigit()
                     }
+                    .font(.system(size: 12, weight: isMine ? .medium : .regular))
+                    .foregroundStyle(isMine ? Theme.ownInk : Color.secondary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 25)
+                    .background(isMine ? Theme.ownFill : Theme.fill, in: .capsule)
+                    .contentShape(.capsule)
                 }
-                .toggleStyle(.button)
-                .buttonBorderShape(.capsule)
-                .controlSize(.small)
+                .buttonStyle(.plain)
                 .help(names(reaction))
                 .accessibilityLabel("\(reaction.key), \(reaction.userIDs.count)")
                 .accessibilityHint(isMine ? "Removes your reaction" : "Adds your reaction")
+                .accessibilityAddTraits(isMine ? .isSelected : [])
             }
         }
+        .padding(.top, 1)
     }
 
     private func names(_ reaction: Reaction) -> String {

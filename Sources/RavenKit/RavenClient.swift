@@ -3,7 +3,7 @@ import Foundation
 /// Frappe REST calls. Stateless and safe to share.
 public struct RavenClient: Sendable {
     public let credentials: Credentials
-    private let http: SiteHTTP
+    let http: SiteHTTP
 
     public init(credentials: Credentials) { self.init(credentials: credentials, session: SiteHTTP.sharedSession) }
 
@@ -68,11 +68,7 @@ public struct RavenClient: Sendable {
     /// Channel id to unread count. Channels with nothing unread are absent.
     public func unreadCounts() async throws -> [String: Int] {
         let rows = try rows(await http.get("raven.api.raven_message.get_unread_count_for_channels"))
-        let counts = rows.compactMap { row -> (String, Int)? in
-            guard let id = row.string("name"), let count = row.number("unread_count"), count >= 1 else { return nil }
-            return (id, Int(min(count, 1_000_000)))
-        }
-        return Dictionary(counts) { first, _ in first }
+        return unreadByID(rows)
     }
 
     /// Channel or thread id to the unread messages that mention me, each with its creation time. Only the latest 100.
@@ -167,12 +163,21 @@ public struct RavenClient: Sendable {
         return page
     }
 
-    private func rows(_ reply: Any?) throws -> [WireObject] {
+    /// Rows of {name, unread_count}.
+    func unreadByID(_ rows: [WireObject]) -> [String: Int] {
+        let counts = rows.compactMap { row -> (String, Int)? in
+            guard let id = row.string("name"), let count = row.count("unread_count"), count >= 1 else { return nil }
+            return (id, count)
+        }
+        return Dictionary(counts) { first, _ in first }
+    }
+
+    func rows(_ reply: Any?) throws -> [WireObject] {
         guard reply is [Any] else { throw RavenError.badResponse }
         return WireObject.list(reply)
     }
 
-    private func decoded<Value>(_ reply: Any?, _ decode: (WireObject) -> Value?) throws -> Value {
+    func decoded<Value>(_ reply: Any?, _ decode: (WireObject) -> Value?) throws -> Value {
         guard let value = WireObject(reply).flatMap(decode) else { throw RavenError.badResponse }
         return value
     }

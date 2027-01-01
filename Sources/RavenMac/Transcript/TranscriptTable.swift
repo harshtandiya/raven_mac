@@ -46,8 +46,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     /// Above the table, not inside a row, which would clip it and lose its clicks.
     let toolbar: NSHostingView<HoverToolbar>
     private var hoveredID: String?
-    /// The same for every message, and too slow to ask for on every scroll step.
-    private lazy var toolbarSize = toolbar.fittingSize
+    /// Without and with "Create Thread". Too slow to ask for on every scroll step.
+    private var toolbarSizes: [Bool: NSSize] = [:]
     /// While a menu is open the hover stays, so the toolbar does not go from under it.
     private var openMenu: NSMenu?
 
@@ -59,6 +59,9 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     private var viewportHeight: CGFloat = 0
     private var position = Position.bottom(slack: 0)
     private var hasUserScrolled = false
+    /// A message to bring to the middle as soon as the view has a size.
+    private var pendingReveal: String?
+    private var flashTask: Task<Void, Never>?
     private var isUpdating = false
     private var hasResizedDuringUpdate = false
     private var reported: [String: CGFloat] = [:]
@@ -80,7 +83,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     init(model: TranscriptModel) {
         self.model = model
         isActive = { false }
-        toolbar = NSHostingView(rootView: HoverToolbar(message: nil, model: model))
+        toolbar = NSHostingView(rootView: HoverToolbar(message: nil, canCreateThread: false, model: model))
         super.init()
         isActive = { [weak self] in self?.scrollView.window?.isKeyWindow == true }
         pointerLocation = { [weak self] in
@@ -117,6 +120,12 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         scrollView.pointerMoved = { [weak self] in self?.updateHover() }
         toolbar.safeAreaRegions = []
         toolbar.isHidden = true
+        toolbar.wantsLayer = true
+        let shadow = NSShadow()
+        shadow.shadowColor = .black.withAlphaComponent(0.1)
+        shadow.shadowOffset = NSSize(width: 0, height: -2)
+        shadow.shadowBlurRadius = 5
+        toolbar.shadow = shadow
         scrollView.addSubview(toolbar)
 
         clip.postsBoundsChangedNotifications = true
@@ -137,6 +146,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     func stop() {
         idleTask?.cancel()
+        flashTask?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -150,6 +160,16 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         if model.users != new.users { model.users = new.users; needsMeasuring = true }
         if model.channelNames != new.channelNames { model.channelNames = new.channelNames; needsMeasuring = true }
         if model.currentUserID != new.currentUserID { model.currentUserID = new.currentUserID; needsMeasuring = true }
+        // None of these changes a height.
+        if model.threads != new.threads { model.threads = new.threads }
+        if model.onlineIDs != new.onlineIDs { model.onlineIDs = new.onlineIDs }
+        if model.canCreateThread != new.canCreateThread { model.canCreateThread = new.canCreateThread }
+        if model.openThreadID != new.openThreadID { model.openThreadID = new.openThreadID }
+        // Only a message that is loaded now: one that comes later must not pull the reader away.
+        if let reveal = new.reveal, reveal.count != old?.reveal?.count,
+           new.items.contains(where: { $0.message.id == reveal.id }) {
+            pendingReveal = reveal.id
+        }
 
         let isReset = old?.channelID != new.channelID
         if isReset {
@@ -171,7 +191,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         } else if needsMeasuring {
             settle()
         }
-        if !isReset, !hasNewRows { afterMove() }
+        if pendingReveal != nil { settle() } else if !isReset, !hasNewRows { afterMove() }
         if rows.isEmpty { hover(nil) }
     }
 
@@ -217,7 +237,9 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             for (index, row) in new.enumerated() {
                 guard let oldIndex = oldIndexes[row.id], old[oldIndex] != row, !inserted.contains(index) else { continue }
                 heights[row.id]?.isExact = false
-                cell(at: index)?.show(row)
+                guard let cell = cell(at: index) else { continue }
+                cell.show(row)
+                if old[oldIndex].item?.message.isThread != true { announceThread(row) }
             }
             for index in removed where indexes[old[index].id] == nil { heights[old[index].id] = nil }
         }
@@ -244,6 +266,25 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         indexes = Dictionary(uniqueKeysWithValues: new.enumerated().map { ($1.id, $0) })
     }
 
+    /// Puts the message of `pendingReveal` in the middle, or its top at the top when it is higher than the view.
+    private func reveal() {
+        guard let id = pendingReveal else { return }
+        pendingReveal = nil
+        guard let index = rows.firstIndex(where: { $0.item?.message.id == id }) else { return }
+        measure([index])
+        let row = rows[index].id
+        let offset = max(Self.inset, (viewportHeight - (heights[row]?.value ?? 0)) / 2)
+        position = .rows([Anchor(id: row, offset: offset.rounded(), height: -1)])
+        hasUserScrolled = true
+        flashTask?.cancel()
+        // Not now: SwiftUI can be in the middle of an update.
+        flashTask = Task { [model] in
+            model.flashedID = row
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled { model.flashedID = nil }
+        }
+    }
+
     private func jumpToNewest() {
         position = .bottom(slack: 0)
         settle()
@@ -260,6 +301,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     private func settle(prefersUnchangedRows: Bool = false) {
         guard width > 0, viewportHeight > 0, !rows.isEmpty else { return }
         updating {
+            reveal()
             // Exact heights can bring other rows into view, so go again until all of them are exact.
             for _ in 0..<12 {
                 restorePosition(prefersUnchangedRows: prefersUnchangedRows)
@@ -537,8 +579,12 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         else { return toolbar.isHidden = true }
         let row = table.convert(table.rect(ofRow: index), to: scrollView)
         guard row.intersects(scrollView.bounds) else { return toolbar.isHidden = true }
-        if toolbar.rootView.message != item.message { toolbar.rootView = HoverToolbar(message: item.message, model: model) }
-        let size = toolbarSize
+        let canCreate = item.allowsThread(view?.canCreateThread == true)
+        if toolbar.rootView.message != item.message || toolbar.rootView.canCreateThread != canCreate {
+            toolbar.rootView = HoverToolbar(message: item.message, canCreateThread: canCreate, model: model)
+        }
+        let size = toolbarSizes[canCreate] ?? toolbar.fittingSize
+        toolbarSizes[canCreate] = size
         let y = min(max(row.minY - size.height / 2, 0), scrollView.bounds.height - size.height)
         let frame = NSRect(x: scrollView.contentView.frame.maxX - 16 - size.width, y: y.rounded(), width: size.width, height: size.height)
         if toolbar.frame != frame { toolbar.frame = frame }
@@ -570,10 +616,11 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     }
 
     private static func estimate(_ row: TranscriptRow, width: CGFloat) -> CGFloat {
-        guard case .message(let item, _, let isFirst) = row.content else { return 34 }
-        let lines = max(1, CGFloat(item.message.plainText.utf16.count) * 7 / max(width - 74, 100)).rounded(.up)
+        guard case .message(let item, _, let isFirst) = row.content else { return 36 }
+        let lines = max(1, CGFloat(item.message.plainText.utf16.count) * 7 / max(width - 98, 100)).rounded(.up)
         let image = item.message.kind == .image ? RemoteImage.box(for: item.message.imageSize).height : 0
-        return (isFirst ? 32 : 5) + min(lines, 400) * 18 + image + (item.message.reactions.isEmpty ? 0 : 26)
+        let extras: CGFloat = (item.message.reactions.isEmpty ? 0 : 29) + (item.message.isThread ? 32 : 0)
+        return (isFirst ? 39 : 16) + min(lines, 400) * 21 + image + extras
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
@@ -589,6 +636,17 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     private func cell(at index: Int) -> RowCell? {
         table.view(atColumn: 0, row: index, makeIfNecessary: false) as? RowCell
+    }
+
+    /// Once each time a row with a thread comes on screen. Measuring copies never get here.
+    private func announceThread(_ row: TranscriptRow) {
+        guard let message = row.item?.message, message.isThread, let actions = model.actions else { return }
+        // Later, because this can run inside a SwiftUI update.
+        DispatchQueue.main.async { actions.threadAppeared(message.id) }
+    }
+
+    func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow index: Int) {
+        if rows.indices.contains(index) { announceThread(rows[index]) }
     }
 
     // MARK: Menu
@@ -611,6 +669,9 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             menu.addItem(MenuAction.item("Discard", symbol: "trash") { actions.discard(item) })
         case .sent:
             menu.addItem(MenuAction.item("Reply", symbol: "arrowshape.turn.up.left") { actions.reply(message) })
+            if item.allowsThread(view?.canCreateThread == true) {
+                menu.addItem(MenuAction.item("Create Thread", symbol: "text.bubble") { actions.createThread(message) })
+            }
             if message.isThread {
                 menu.addItem(MenuAction.item("View Thread", symbol: "bubble.left.and.bubble.right") { actions.openThread(message) })
             }

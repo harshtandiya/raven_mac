@@ -34,7 +34,8 @@ extension Channel {
             isDirectMessage: row.flag("is_direct_message") ?? false, peerID: row.string("peer_user_id"),
             isMember: row.string("member_id") != nil, isMuted: row.flag("muted") ?? false,
             lastMessageAt: row.string("last_message_timestamp"),
-            lastMessagePreview: row.object("last_message_details").flatMap(Message.preview)
+            lastMessagePreview: row.object("last_message_details").flatMap(Message.preview),
+            lastMessageSenderID: row.object("last_message_details").flatMap(Message.author)
         )
     }
 }
@@ -139,5 +140,70 @@ extension MessagePage {
         let messages = WireObject.list(page.fields["messages"]).compactMap { Message($0, channelID: channelID) }
         self.init(messages: messages.reversed(), hasOlder: !messages.isEmpty && page.flag("has_old_messages") ?? false,
             lastVisit: page.string("last_visit"))
+    }
+}
+
+extension Workspace {
+    /// A public workspace the user has not joined is in the reply too, without a member name.
+    init?(_ row: WireObject) {
+        guard let id = row.string("name"), row.string("workspace_member_name") != nil else { return nil }
+        self.init(id: id, name: row.string("workspace_name") ?? id, logoPath: row.string("logo"))
+    }
+}
+
+extension ThreadSummary {
+    init?(_ row: WireObject) {
+        guard let members = row.object("members"), let replyCount = row.count("message_count") else { return nil }
+        self.init(memberIDs: members.fields.keys.sorted(), replyCount: replyCount)
+    }
+}
+
+extension ThreadItem {
+    /// A row is the thread's channel joined with its first message: `name` is both ids,
+    /// and `channel_id` and `creation` are the message's.
+    init?(_ row: WireObject) {
+        guard row.flag("is_ai_thread") != true, var root = Message(row) else { return nil }
+        root.isThread = true
+        self.init(
+            id: root.id, root: root, workspace: row.string("workspace"),
+            lastReplyAt: row.string("last_message_timestamp"), replyCount: row.count("reply_count") ?? 0,
+            isDirectMessage: row.flag("is_dm_thread") ?? false)
+    }
+}
+
+extension NotificationItem {
+    init?(_ row: WireObject) {
+        guard let messageID = row.string("message_id"), let channelID = row.string("channel_id"),
+              let createdAt = row.string("creation")
+        else { return nil }
+        let id: String, kind: Kind, senderID: String
+        switch row.string("notification_type") {
+        case "mention":
+            guard let name = row.string("name"), let author = Message.author(row) else { return nil }
+            (id, kind, senderID) = ("mention-\(name)", .mention, author)
+        case "reaction":
+            // One row for all reactions on a message. Both lists are newest first.
+            guard let reactor = (row.fields["reactors"] as? [Any])?.first as? String else { return nil }
+            let latest = WireObject.list(row.fields["reactions"]).first
+            // A custom emoji's value is an image path, which is no text to show.
+            let emoji = latest?.flag("is_custom") == true ? "" : latest?.string("reaction") ?? ""
+            (id, kind, senderID) = ("reaction-\(messageID)", .reaction(emoji), reactor)
+        default:
+            return nil
+        }
+        let html = row.string("text").map { MessageHTML.plainText(MessageHTML.parse($0)) }
+        self.init(
+            id: id, kind: kind, senderID: senderID, createdAt: createdAt, isRead: row.flag("is_read") ?? false,
+            messageID: messageID, channelID: channelID, preview: Message.preview(row) ?? html ?? "")
+    }
+}
+
+extension SavedItem {
+    /// `is_thread` in these rows is about the channel the message is in, not about the message.
+    init?(_ row: WireObject) {
+        guard var message = Message(row) else { return nil }
+        let isInThread = message.isThread
+        message.isThread = false
+        self.init(message: message, parentChannelID: isInThread ? row.string("parent_channel_id") : nil)
     }
 }

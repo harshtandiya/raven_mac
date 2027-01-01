@@ -8,6 +8,11 @@ struct TranscriptItem: Identifiable, Hashable {
     var state: SendState = .sent
     /// Stays the same when a local send becomes a server message, so the row does not flicker.
     var id: String
+
+    /// A thread starts from a sent message that has none yet.
+    func allowsThread(_ canCreateThread: Bool) -> Bool {
+        canCreateThread && state == .sent && !message.isThread && message.kind != .system
+    }
 }
 
 struct TranscriptActions {
@@ -23,6 +28,9 @@ struct TranscriptActions {
     var openInBrowser: (Message) -> Void
     /// Authenticated download of a site file or image.
     var loadData: (String) async throws -> Data
+    var createThread: (Message) -> Void
+    /// A row with a thread came on screen: load its summary once.
+    var threadAppeared: (String) -> Void
 }
 
 /// Scrolling history of one channel. Opens at the bottom, or at the unread divider.
@@ -39,6 +47,14 @@ struct TranscriptView: View {
     let isLoadingOlder: Bool
     /// Show a "New" divider above this item.
     let firstUnreadID: String?
+    /// By the id of the first message.
+    var threads: [String: ThreadSummary]
+    var onlineIDs: Set<String>
+    var canCreateThread: Bool
+    /// Its thread line is shown as active.
+    var openThreadID: String?
+    /// A new count scrolls to the message and marks it briefly.
+    var reveal: (id: String, count: Int)?
     let actions: TranscriptActions
 
     @ViewState private var model = TranscriptModel()
@@ -46,6 +62,8 @@ struct TranscriptView: View {
 
     var body: some View {
         TranscriptTable(view: self, model: model)
+            // Not into the safe area: the header above reaches as far as the title bar.
+            .background(Theme.card, ignoresSafeAreaEdges: [])
             .overlay(alignment: .top) {
                 if isLoadingOlder {
                     ProgressView().controlSize(.small).padding(6)
@@ -81,7 +99,7 @@ struct TranscriptView: View {
         .buttonBorderShape(.capsule)
         .controlSize(.large)
         // An inactive window draws the button see-through, over the messages.
-        .background(.background, in: .capsule)
+        .background(Theme.card, in: .capsule)
         .padding(.bottom, 12)
         .accessibilityHint("Jumps to the newest message")
     }
@@ -99,6 +117,12 @@ final class TranscriptModel {
     var users: [String: User] = [:]
     var channelNames: [String: String] = [:]
     var currentUserID = ""
+    var threads: [String: ThreadSummary] = [:]
+    var onlineIDs: Set<String> = []
+    var canCreateThread = false
+    var openThreadID: String?
+    /// The row a reveal marks, until the mark fades.
+    var flashedID: String?
     @ObservationIgnored var actions: TranscriptActions?
 
     var hoveredID: String?
@@ -111,4 +135,10 @@ final class TranscriptModel {
     @ObservationIgnored var jumpToNewest: () -> Void = {}
 
     func name(of userID: String) -> String? { users[userID]?.fullName }
+
+    /// For avatars, which can ask after the transcript is gone.
+    func load(_ path: String) async throws -> Data {
+        guard let load = actions?.loadData else { throw CancellationError() }
+        return try await load(path)
+    }
 }

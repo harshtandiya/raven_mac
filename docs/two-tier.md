@@ -1,0 +1,141 @@
+# Two-tier redesign: spec and contract
+
+The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. Goal: Raven's look and full threads, with Apple's own controls. Values measured in the web app are in `.local/webui/shell.md`, `messages.md` and `pages.md`. `docs/ARCHITECTURE.md` still binds.
+
+## Layout
+
+`NavigationSplitView` with three columns, plus `.inspector` for a thread beside a channel.
+
+| Column | Width (min / ideal / max) | Content |
+|---|---|---|
+| 1. Areas | 140 / 160 / 200 | DMs, Threads, Notifications, Saved. Section "Workspaces": one row per workspace. At the bottom: me, with my presence |
+| 2. List | 220 / 252 / 340 | Title, search field, then the list of the selected area |
+| 3. Conversation | rest | Rounded card with header, transcript, composer |
+| Inspector | 280 / 318 / 480 | Rounded card with the thread |
+
+- Columns 1 and 2 are Apple `List`s. Keep arrow keys, type select, VoiceOver and the system sidebar button.
+- A row picked by keyboard or VoiceOver leaves the focus in its list. A click, ⌘K, ⌥↑ and ⌥↓ put it in the composer. Typing goes to the composer only when no list or control has the focus.
+- When there is not enough width for a thread, hide column 1 first. Bring it back when there is room again, unless the user hid it.
+- Area shortcuts: ⌘1 DMs, ⌘2 Threads, ⌘3 Notifications, ⌘4 Saved, ⌘5 to ⌘9 workspaces. ⌘K stays.
+- Column 1 counts are plain gray numbers. DMs: unread messages. Threads: number of unread threads. Notifications: unread ones. Workspace: unread mentions in its channels.
+- Column 2 shows a red count only for DMs and mentions. An unread channel has a semibold name.
+- Every column 1 label fits in full at the ideal width with a two-digit count. Counts above 99 show "99+".
+- With exactly one workspace, column 1 has no "Workspaces" header and its row is called "Channels".
+- Labels are "DMs" in column 1 and "Direct Messages" as the column 2 title.
+
+## Areas
+
+- **Workspace:** sections Favourites (channels pinned in Raven), Channels, Not Joined (folded). Icons: `number`, `lock.fill`, `globe` (open channels). "Add to Favourites" / "Remove from Favourites" in the channel's context menu and header menu. The row moves at once, and moves back if the server says no. A private channel that I leave is removed.
+- **DMs:** 34 pt avatar with presence dot, name, time, one line of preview ("You: " for mine), red count. Newest first. "+" starts a DM with any enabled user.
+- **Threads:** segmented Mine / Other, search, "Unread only" in a menu. Row: channel and time, unread dot, two lines of the first message, faces and reply count. Loads more at the end. Selecting a row shows the thread in column 3.
+- **Notifications:** mentions and reactions, newest first, unread marked. Who did what wraps to three lines. "Mark All as Read". Selecting a row opens the conversation at that message.
+- **Saved:** saved messages, newest first. Selecting a row opens the conversation at that message.
+- A list loads more at its end only while its search field is empty, when the search is local.
+- Every list has a loading, an empty and a failed state (`ContentUnavailableView` with "Try Again").
+
+## Threads
+
+- Under a message with a thread: curved line from the avatar, up to 4 faces, "1 reply" / "3 replies". Updates live.
+- "Create Thread" in the hover toolbar and the More menu, for sent messages in a channel or DM I am a member of, that have no thread and are not in a thread.
+- Thread panel and page: header "Thread" ("in #channel" on the page), menu with Leave Thread and Open in Browser, close button on the panel. The first message stays on top, clipped to a few lines, click to expand. "3 replies", then the replies.
+- Not a member: a bar with "Join" in place of the composer. The same bar joins a public channel.
+
+## Look
+
+- Surfaces come from `Theme`. Text uses system styles (`.primary`, `.secondary`, `.tertiary`) and the system font.
+- Cards: radius 12, 5 pt gap, hairline outline and a faint shadow, on the canvas color.
+- The selected row in column 2 is a raised card-colored pill with an outline. In column 1 it is a flat gray fill. Row text uses `NSColor.textColor`, not `.primary`: a focused list turns `.primary` white on a selected row.
+- Avatars are circles: one initial, pastel fill, ink from the same hue. Presence dot bottom right with a ring in the color behind it.
+- Color appears only in mentions, my reactions, unread marks, presence, avatars and file icons.
+- Composer: rounded outline, text area on top, tools and a dark "Send" button below. Show only tools that work today (emoji through the system palette). No dead buttons.
+- No animation on things done from the keyboard. Respect Reduce Motion, Increase Contrast and both appearances.
+
+## Contract
+
+Names and types below are fixed. Extra members are fine.
+
+```swift
+// RavenKit
+public struct Workspace: Identifiable, Sendable, Hashable { public var id: String; public var name: String; public var logoPath: String? }
+public struct ThreadSummary: Sendable, Hashable { public var memberIDs: [String]; public var replyCount: Int }
+public struct ThreadItem: Identifiable, Sendable, Hashable {
+    public var id: String            // thread channel id == first message id
+    public var root: Message         // root.channelID is the parent conversation
+    public var workspace: String?
+    public var lastReplyAt: String?
+    public var replyCount: Int
+    public var isDirectMessage: Bool
+}
+public enum ThreadScope: Sendable { case mine, other }
+public struct NotificationItem: Identifiable, Sendable, Hashable {
+    public enum Kind: Sendable, Hashable { case mention, reaction(String) }
+    public var id: String; public var kind: Kind
+    public var senderID: String; public var createdAt: String; public var isRead: Bool
+    public var messageID: String; public var channelID: String   // channelID may be a thread
+    public var parentChannelID: String?                          // set when channelID is a thread, if the server says so
+    public var preview: String
+}
+public struct SavedItem: Identifiable, Sendable, Hashable { public var id: String { message.id }; public var message: Message; public var parentChannelID: String? }
+
+extension RavenClient {
+    public func workspaces() async throws -> [Workspace]                 // only those I am in
+    public func pinnedChannelIDs() async throws -> Set<String>
+    public func togglePinnedChannel(_ channelID: String) async throws -> Set<String>   // the pinned channels after it
+    public func memberIDs(of channelID: String) async throws -> [String]
+    public func threadSummary(_ id: String) async throws -> ThreadSummary
+    public func threads(_ scope: ThreadScope, search: String, unreadOnly: Bool, offset: Int, limit: Int) async throws -> [ThreadItem]
+    public func unreadThreads() async throws -> [String: Int]
+    public func createThread(on messageID: String) async throws -> String
+    public func join(_ channelID: String) async throws
+    public func leave(_ channelID: String) async throws
+    public func openDirectMessage(with userID: String) async throws -> String
+    public func notifications(offset: Int, limit: Int) async throws -> [NotificationItem]
+    public func markAllNotificationsRead() async throws
+    public func savedMessages(offset: Int, limit: Int) async throws -> [SavedItem]
+    public func activeUserIDs() async throws -> Set<String>
+    public func reportActive(_ isActive: Bool) async throws
+}
+// RealtimeEvent, new cases
+case threadReply(threadID: String, parentID: String?, replyCount: Int?, lastReplyAt: String?)
+case unreadThread(threadID: String, senderID: String?)
+case presenceChanged(userID: String, isActive: Bool)
+
+// RavenMac
+struct AvatarView { init(user: User?, name: String, size: CGFloat, isOnline: Bool = false, ring: Color = Theme.card, load: @escaping (String) async throws -> Data) }
+struct AvatarStack { init(users: [(user: User?, name: String)], size: CGFloat, limit: Int = 3, ring: Color = Theme.card, load: @escaping (String) async throws -> Data) }
+// TranscriptView, new parameters
+let threads: [String: ThreadSummary]      // by first message id
+let onlineIDs: Set<String>
+let canCreateThread: Bool
+let openThreadID: String?                 // its thread line is shown as active
+let reveal: (id: String, count: Int)?     // a new count scrolls to the message and marks it briefly
+// TranscriptActions, new members
+var createThread: (Message) -> Void
+var threadAppeared: (String) -> Void      // a row with a thread came on screen: load its summary once
+```
+
+`Theme` (file `Sources/RavenMac/Theme.swift`), light / dark:
+
+| Name | Light | Dark | | Name | Light | Dark |
+|---|---|---|---|---|---|---|
+| `canvas` | F8F8F8 | 1F1F1F | | `badge` | E03434 | B03030 |
+| `card` | FFFFFF | 171717 | | `online` | 43AC79 | 1F9A5C |
+| `selected` | FFFFFF | 383838 | | `mentionInk` | B87408 | E39A3A |
+| `hover` | EEEEED | 383838 | | `mentionFill` | FDF6E3 | 331C06 |
+| `fill` | F3F3F3 | 292A29 | | `ownInk` | 0B6BCB | 7CBCF5 |
+| `border` | E2E2E2 | 383838 | | `ownFill` | E6F2FE | 0D2A45 |
+| `button` / `buttonInk` | 171717 / FFFFFF | D9D9DA / 171717 | | `unreadDot` | 1A86F0 | 1A86F0 |
+
+Column 1 selection is `areaSelected`, DCDCDB / 404040. With Increase Contrast: `selected` DCDCDB / 555555, `hover` DADADA / 555555, `areaSelected` C4C4C4 / 5C5C5C.
+
+Plus `Theme.avatar(for name: String) -> (fill: Color, ink: Color)` with the palette and hash of the web app (`shell.md`), `Theme.cardRadius = 12`, `Theme.gap = 5`, and a `View.card()` modifier (fill, clip, outline, shadow).
+
+## Who owns what
+
+| Builder | Files |
+|---|---|
+| Kit | `Sources/RavenKit/`, `Tests/` |
+| Transcript | `Theme.swift`, `AvatarView.swift`, `Sources/RavenMac/Transcript/` |
+| Shell | every other file in `Sources/RavenMac/`, `scripts/`, `docs/ARCHITECTURE.md` |
+
+Out of scope now: polls, link previews, voice, attachments, edit, delete, pin, search page.

@@ -65,6 +65,9 @@ struct ChannelWindow {
         hasOlder = page.hasOlder && !page.messages.isEmpty
     }
 
+    /// A thread I made myself. The server's event for it can take a while.
+    mutating func markThread(_ messageID: String) { update(messageID) { $0.isThread = true } }
+
     mutating func apply(_ event: RealtimeEvent) {
         if loadID != nil { eventsDuringLoad.append(event) }
         patch(event)
@@ -144,12 +147,19 @@ struct PendingSend {
     }
 }
 
+/// A part of a workspace's channel list.
 struct SidebarSection: Identifiable {
-    enum Kind: Hashable { case workspace(String), directMessages, notJoined }
+    enum Kind: Hashable { case favourites, channels, notJoined }
     var kind: Kind
-    var title: String
     var channels: [Channel]
     var id: Kind { kind }
+    var title: String {
+        switch kind {
+        case .favourites: "Favourites"
+        case .channels: "Channels"
+        case .notJoined: "Not Joined"
+        }
+    }
 }
 
 enum ChatLogic {
@@ -189,27 +199,22 @@ enum ChatLogic {
         return direct.values.reduce(0, +) + elsewhere.values.reduce(0) { $0 + $1.count }
     }
 
-    /// Channels by name, DMs by latest message, channels the user has not joined last.
-    static func sections(_ channels: [Channel], name: (Channel) -> String) -> [SidebarSection] {
-        func byName(_ list: [Channel]) -> [Channel] {
-            list.sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
-        }
-        let direct = channels.filter(\.isDirectMessage).sorted {
-            ($0.lastMessageAt ?? "", $1.id) > ($1.lastMessageAt ?? "", $0.id)
-        }
-        let rooms = channels.filter { !$0.isDirectMessage }
-        let joined = Dictionary(grouping: rooms.filter { $0.isMember || $0.kind == .open }) { $0.workspace ?? "" }
-        let workspaces = joined.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        var result = workspaces.map { workspace in
-            SidebarSection(
-                kind: .workspace(workspace),
-                title: workspaces.count > 1 && !workspace.isEmpty ? workspace : "Channels",
-                channels: byName(joined[workspace]!)
-            )
-        }
-        result.append(SidebarSection(kind: .directMessages, title: "Direct Messages", channels: direct))
-        result.append(SidebarSection(kind: .notJoined, title: "Not Joined", channels: byName(rooms.filter { !$0.isMember && $0.kind != .open })))
-        return result.filter { !$0.channels.isEmpty }
+    /// One workspace: pinned channels, the others, and those the user has not joined. By name, empty parts left out.
+    static func sections(_ channels: [Channel], workspace: String, pinned: Set<String>, name: (Channel) -> String) -> [SidebarSection] {
+        let rooms = channels
+            .filter { !$0.isDirectMessage && ($0.workspace ?? "") == workspace }
+            .sorted { name($0).localizedStandardCompare(name($1)) == .orderedAscending }
+        let joined = rooms.filter { $0.isMember || $0.kind == .open }
+        return [
+            SidebarSection(kind: .favourites, channels: joined.filter { pinned.contains($0.id) }),
+            SidebarSection(kind: .channels, channels: joined.filter { !pinned.contains($0.id) }),
+            SidebarSection(kind: .notJoined, channels: rooms.filter { !$0.isMember && $0.kind != .open }),
+        ].filter { !$0.channels.isEmpty }
+    }
+
+    /// Newest first.
+    static func directMessages(_ channels: [Channel]) -> [Channel] {
+        channels.filter(\.isDirectMessage).sorted { ($0.lastMessageAt ?? "", $1.id) > ($1.lastMessageAt ?? "", $0.id) }
     }
 
     /// Quick switcher order: name starts with the query, then every typed word starts a word in the name,

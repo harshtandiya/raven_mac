@@ -8,7 +8,7 @@ import SwiftUI
 /// No window ever appears.
 enum SelfTest {
     private static var failures = 0
-    private static var snapshotFolder: URL {
+    static var snapshotFolder: URL {
         let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let isSandboxed = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
         return isSandboxed ? .temporaryDirectory : repo.appending(path: ".local/snapshots")
@@ -30,9 +30,15 @@ enum SelfTest {
                 checkOrdering()
                 await checkThreads()
                 await checkThreadViews()
+                checkAreas()
+                await checkLists()
+                await checkColumns()
+                await checkStateFixes()
+                await checkFocusAndColumns()
                 await checkWrappedDraft()
                 await checkRealWindow()
                 await takeSnapshots()
+                await takeScreens()
             }
             print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
             exit(failures == 0 ? 0 : 1)
@@ -41,14 +47,14 @@ enum SelfTest {
         exit(1)
     }
 
-    private static func check(_ name: String, _ isTrue: Bool) {
+    static func check(_ name: String, _ isTrue: Bool) {
         print(isTrue ? "ok    \(name)" : "FAIL  \(name)")
         if !isTrue { failures += 1 }
     }
 
     // MARK: Logic
 
-    private static func message(_ number: Int, by author: String = "bob", _ text: String? = nil) -> Message {
+    static func message(_ number: Int, by author: String = "bob", _ text: String? = nil) -> Message {
         Message(
             id: "m\(number)", channelID: "general", authorID: author, html: "<p>\(text ?? "Message \(number)")</p>",
             plainText: text ?? "Message \(number)", createdAt: String(format: "2026-12-31 10:%02d:%02d.000000", number / 60, number % 60)
@@ -232,12 +238,15 @@ enum SelfTest {
             Channel(id: "4", name: "old", isDirectMessage: true, lastMessageAt: "2026-01"),
             Channel(id: "5", name: "new", isDirectMessage: true, lastMessageAt: "2026-02"),
         ]
-        check("sidebar order", ChatLogic.sections(list, name: \.name).map { $0.channels.map(\.name) } == [["apple", "zebra"], ["new", "old"], ["closed"]])
+        let parts = ChatLogic.sections(list, workspace: "Acme", pinned: ["1"], name: \.name)
+        check("column 2: favourites, channels, not joined", parts.map(\.kind) == [.favourites, .channels, .notJoined]
+            && parts.map { $0.channels.map(\.name) } == [["zebra"], ["apple"], ["closed"]])
+        check("column 2: DMs newest first", ChatLogic.directMessages(list).map(\.name) == ["new", "old"])
     }
 
     // MARK: Channel and thread side by side
 
-    private static func reply(_ number: Int, in channel: String, by author: String = "u1") -> Message {
+    static func reply(_ number: Int, in channel: String, by author: String = "u1") -> Message {
         var reply = message(number, by: author)
         reply.id = "\(channel)-\(number)"
         reply.channelID = channel
@@ -245,8 +254,8 @@ enum SelfTest {
     }
 
     /// A DM with two unread messages, and a thread on its second message.
-    private static func seededSession() -> (Session, root: Message) {
-        let session = syntheticSession()
+    static func seededSession(client: RavenClient? = nil) -> (Session, root: Message) {
+        let session = syntheticSession(client: client)
         let history = (1...4).map { reply($0, in: "dm1") }
         session.seed(history, in: "dm1")
         session.seed([reply(10, in: "dm1-2")], in: "dm1-2")
@@ -324,7 +333,7 @@ enum SelfTest {
         session.select(main)
         for number in 100..<112 {
             session.seed([], in: "t\(number)")
-            session.open("t\(number)")
+            session.showThread(Session.OpenThread(id: "t\(number)", parentID: main))
         }
         check("threads: the channel is never evicted while on screen", session.windows[main] != nil && session.windows["t100"] == nil)
         let loads = [main, "t111"].map { session.windows[$0]?.loadID }
@@ -343,7 +352,7 @@ enum SelfTest {
         let orphan = syntheticSession()
         orphan.seed([reply(1, in: "gone")], in: "gone")
         orphan.open("gone")
-        check("threads: from a notification, with no channel selected", orphan.visibleIDs == ["gone"] && orphan.channelToJoin(for: "gone") == nil)
+        check("threads: from a notification, with no channel selected", orphan.visibleIDs == ["gone"] && !orphan.mustJoin("gone"))
         orphan.select("design")
         orphan.seed([reply(1, in: "design")], in: "design")
         orphan.open("gone")
@@ -355,7 +364,7 @@ enum SelfTest {
         orphan.stop()
     }
 
-    private static func inputs(in view: NSView) -> [InputTextView] {
+    static func inputs(in view: NSView) -> [InputTextView] {
         (view as? InputTextView).map { [$0] } ?? view.subviews.flatMap(inputs)
     }
 
@@ -470,11 +479,15 @@ enum SelfTest {
     // To look into one without the system's crash dialog, run the self-test under lldb.
 
     /// Ordered in, so AppKit lays it out and animates it as on screen, but far outside every screen.
-    private final class OffscreenWindow: NSWindow {
+    class OffscreenWindow: NSWindow {
+        /// Draws as the key window does, without being it: the app never takes the keyboard from anyone.
+        var looksKey = false
+        override var isKeyWindow: Bool { looksKey || super.isKeyWindow }
+        override var isMainWindow: Bool { looksKey || super.isMainWindow }
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     }
 
-    private static func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
+    static func views<View: NSView>(_ type: View.Type, in view: NSView) -> [View] {
         // Also inside a match: the split views are nested.
         ((view as? View).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
@@ -600,22 +613,22 @@ enum SelfTest {
 
     // MARK: Snapshots
 
-    private static func syntheticSession() -> Session {
+    static func syntheticSession(client: RavenClient? = nil) -> Session {
         let people = ["Alice Tester", "Bob Builder", "Carol Danvers", "प्रिया शर्मा", "Maximiliane Featherstonehaugh-Cholmondeley"]
         let users = people.enumerated().map { User(id: "u\($0.offset)", fullName: $0.element) }
         let channels = [
-            Channel(id: "general", name: "general", workspace: "Acme", about: "Everything and anything", lastMessageAt: "2026-12-31 10"),
-            Channel(id: "design", name: "design", kind: .private, workspace: "Acme", lastMessageAt: "2026-12-31 09"),
+            Channel(id: "general", name: "general", workspace: "Acme", about: "Everything and anything", lastMessageAt: "2026-12-31 10:00:00"),
+            Channel(id: "design", name: "design", kind: .private, workspace: "Acme", lastMessageAt: "2026-12-31 09:00:00"),
             Channel(id: "random", name: "random", kind: .open, workspace: "Acme", isMuted: true),
             Channel(id: "launch", name: "launch-planning-for-the-very-big-release", workspace: "Side Project"),
             Channel(id: "news", name: "company-news", workspace: "Acme", isMember: false),
         ] + (1...4).map {
-            Channel(id: "dm\($0)", name: "dm", isDirectMessage: true, peerID: "u\($0)", isMuted: $0 == 3, lastMessageAt: "2026-12-31 0\($0)")
+            Channel(id: "dm\($0)", name: "dm", isDirectMessage: true, peerID: "u\($0)", isMuted: $0 == 3, lastMessageAt: "2026-12-31 0\($0):00:00")
         }
         return Session(
             credentials: Credentials(siteURL: URL(string: "http://127.0.0.1:9")!, apiKey: "", apiSecret: ""),
             site: SiteInfo(siteName: "chat.example.com", timeZone: .gmt), me: users[0], users: users, channels: channels,
-            unread: ["design": 3, "dm2": 120, "random": 9], notifier: Notifier()
+            unread: ["design": 3, "dm2": 120, "random": 9], notifier: Notifier(), client: client
         )
     }
 
@@ -624,7 +637,7 @@ enum SelfTest {
         let general = "general"
         await snapshot("login", LoginView(message: nil) { _ in }, width: 640, height: 560)
         await snapshot("login-error", LoginView(message: "The site no longer accepts your key. Please log in again.") { _ in }, width: 640, height: 560)
-        await snapshot("sidebar", SidebarView(session: session), width: 230, height: 480)
+        await snapshot("sidebar", ListColumn(session: session, isUnderTitleBar: true), width: 252, height: 480)
         await snapshot("switcher", QuickSwitcher(session: session).padding(40), width: 540, height: 480)
         await snapshot("switcher-query", QuickSwitcher(session: session, query: "des").padding(40), width: 540, height: 200)
 
@@ -640,7 +653,7 @@ enum SelfTest {
         await checkInput()
     }
 
-    private static func offscreenWindow(_ view: some View, width: CGFloat, height: CGFloat, appearance: NSAppearance.Name = .aqua) -> NSWindow {
+    static func offscreenWindow(_ view: some View, width: CGFloat, height: CGFloat, appearance: NSAppearance.Name = .aqua) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance)
@@ -664,7 +677,7 @@ enum SelfTest {
         }
     }
 
-    private static func save(_ content: NSView, as name: String) {
+    static func save(_ content: NSView, as name: String) {
         guard let bitmap = NSBitmapImageRep(
                   bitmapDataPlanes: nil, pixelsWide: Int(content.bounds.width) * 2, pixelsHigh: Int(content.bounds.height) * 2, bitsPerSample: 8, samplesPerPixel: 4,
                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
@@ -712,7 +725,7 @@ enum SelfTest {
 
     // MARK: Live server
 
-    private static func wait(_ name: String, _ isTrue: () -> Bool) async {
+    static func wait(_ name: String, _ isTrue: () -> Bool) async {
         let deadline = ContinuousClock.now + .seconds(15)
         while !isTrue(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
         check(name, isTrue())
@@ -729,6 +742,7 @@ enum SelfTest {
               let room = alice.channels.values.first(where: { $0.kind == .public && !$0.isDirectMessage && $0.isMember && bob.channels[$0.id]?.isMember == true })?.id
         else { return check("both sessions open and share a DM and a channel", false) }
         await checkSessions(alice, bob, dm: dm, room: room)
+        await checkThreadsLive(aliceLogin, bobLogin, room: room)
         await checkFirstMessage(alice, bob, dm: dm)
         await checkLogin(aliceLogin)
         for channel in [dm, room] {
@@ -955,7 +969,7 @@ enum SelfTest {
         model.logOut()
     }
 
-    private static func delete(_ ids: [String], as session: Session) async {
+    static func delete(_ ids: [String], as session: Session) async {
         guard !ids.isEmpty else { return }
         let login = session.credentials
         var request = URLRequest(url: login.siteURL.appending(path: "api/method/raven.api.raven_message.delete_messages"))
@@ -967,7 +981,7 @@ enum SelfTest {
         check("test messages deleted", response?.statusCode == 200)
     }
 
-    private static func deleteTestMessages(of session: Session, in channel: String) async {
+    static func deleteTestMessages(of session: Session, in channel: String) async {
         let messages = (try? await session.client.messages(in: channel, limit: 100).messages) ?? []
         await delete(messages.filter { $0.authorID == session.me.id && $0.html.contains("selftest") }.map(\.id), as: session)
     }

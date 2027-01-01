@@ -72,7 +72,7 @@ struct MessageContent: View {
         let parsed = Self.parsed(html)
         let pieces = Piece.pieces(parsed.blocks)
         let endsInText = if case .text = pieces.last { true } else { false }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             if Self.isJumbo(parsed.blocks), case .paragraph(let inlines) = parsed.blocks[0] {
                 Text(inlines[0].text).font(.system(size: 34)).textSelection(.enabled)
                 if isEdited { editedMark }
@@ -83,11 +83,14 @@ struct MessageContent: View {
             if parsed.isCut {
                 HStack(spacing: 6) {
                     Text("This message is too long to show here.").foregroundStyle(.secondary)
-                    Button("Open in Browser", action: openInBrowser).buttonStyle(.link)
+                    Button("Open in Browser", action: openInBrowser).controlSize(.small)
                 }
                 .font(.callout)
             }
         }
+        .font(.system(size: InlineStyle.size))
+        // Links are text with an underline, not the accent color.
+        .tint(.primary)
         .environment(\.openURL, OpenURLAction { url in open(url) })
     }
 
@@ -193,7 +196,7 @@ private struct PieceList: View {
                 switch pieces[index] {
                 case .text(let lines, let isRightToLeft):
                     Text(style.string(lines, editedMark: editedMark && index == pieces.count - 1))
-                        .lineSpacing(2)
+                        .lineSpacing(4)
                         .textSelection(.enabled)
                         .reading(rightToLeft: isRightToLeft)
                 case .block(let block): BlockView(block: block, style: style)
@@ -223,8 +226,8 @@ private struct BlockView: View {
         case .quote(let inner):
             PieceList(pieces: Piece.pieces(inner), style: style)
                 .foregroundStyle(.secondary)
-                .padding(.leading, 12)
-                .overlay(alignment: .leading) { Capsule().fill(.tertiary).frame(width: 3) }
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
                 .reading(rightToLeft: Piece.isRightToLeft(inner))
         case .list(let isOrdered, let start, let items):
             // Wide enough for the last number, so all of them line up.
@@ -253,6 +256,7 @@ private struct InlineStyle {
     // The parser lets only http, https and mailto through, so a message can't contain these.
     static let channelScheme = "x-raven-channel"
     static let spoilerScheme = "x-raven-spoiler"
+    static let size: CGFloat = 14
 
     let messageID: String
     let model: TranscriptModel
@@ -266,8 +270,8 @@ private struct InlineStyle {
             switch line {
             case .paragraph(let inlines): output += string(inlines)
             case .heading(let level, let inlines):
-                let font: Font = level == 1 ? .title2 : level == 2 ? .title3 : .headline
-                output += string(inlines, font: font.weight(.semibold))
+                let size: CGFloat = level == 1 ? 17 : level == 2 ? 16 : 15
+                output += string(inlines, font: .system(size: size, weight: .semibold))
             default: break
             }
         }
@@ -280,7 +284,7 @@ private struct InlineStyle {
         return output
     }
 
-    func string(_ inlines: [MessageHTML.Inline], font: Font = .body) -> AttributedString {
+    func string(_ inlines: [MessageHTML.Inline], font: Font = .system(size: InlineStyle.size)) -> AttributedString {
         inlines.reduce(into: AttributedString()) { $0 += run($1, font: font) }
     }
 
@@ -293,28 +297,33 @@ private struct InlineStyle {
             return cover
         }
         var run = AttributedString(inline.text)
-        var font = inline.isCode ? Font.system(size: 12, design: .monospaced) : font
+        var font = inline.isCode ? Font.system(size: 13, design: .monospaced) : font
         if inline.isBold { font = font.weight(.semibold) }
         if inline.isItalic { font = font.italic() }
-        if inline.isCode { run.backgroundColor = .primary.opacity(0.08) }
+        if inline.isCode {
+            run.backgroundColor = Theme.fill
+            run.foregroundColor = .secondary
+        }
         if inline.isStruck { run.strikethroughStyle = .single }
         if inline.isUnderlined { run.underlineStyle = .single }
         switch inline.target {
         case nil: break
         case .link(let url):
             run.link = url
-            run.foregroundColor = .accentColor
+            run.foregroundColor = .primary
+            run.underlineStyle = Text.LineStyle(color: .secondary.opacity(0.7))
         case .user(let id):
-            let isMe = id == model.currentUserID
             run.characters = AttributedString(model.name(of: id).map { "@" + $0 } ?? inline.text).characters
-            run.foregroundColor = .accentColor
-            font = font.weight(isMe ? .semibold : .medium)
-            run.backgroundColor = .accentColor.opacity(isMe ? 0.22 : 0.08)
+            font = font.weight(.medium)
+            if id == model.currentUserID {
+                run.foregroundColor = Theme.mentionInk
+                run.backgroundColor = Theme.mentionFill
+            }
         case .channel(let id):
             run.characters = AttributedString(model.channelNames[id].map { "#" + $0 } ?? inline.text).characters
-            run.foregroundColor = .accentColor
+            run.foregroundColor = .primary
             font = font.weight(.medium)
-            run.backgroundColor = .accentColor.opacity(0.08)
+            run.backgroundColor = Theme.fill
             run.link = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
                 .flatMap { URL(string: "\(Self.channelScheme):\($0)") }
         }
@@ -340,7 +349,8 @@ private struct CodeBlock: View {
         let canFold = lines.count > Self.unfoldedLimit
         let isOpen = model.opened.contains(key)
         let shown = lines.prefix(canFold && !isOpen ? Self.foldedLines : Self.maximumLines)
-        GroupBox {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 ScrollView(.horizontal) {
                     Text(shown.map { $0.count > Self.maximumColumns ? $0.prefix(Self.maximumColumns) + "…" : $0 }.joined(separator: "\n"))
@@ -348,7 +358,7 @@ private struct CodeBlock: View {
                         .lineSpacing(2)
                         .textSelection(.enabled)
                         .fixedSize()
-                        .padding(.horizontal, 6).padding(.vertical, 4)
+                        .padding(12)
                         .padding(.trailing, 30)
                 }
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
@@ -357,13 +367,16 @@ private struct CodeBlock: View {
                     Button(isOpen ? "Show less" : "Show all \(lines.count) lines") {
                         if isOpen { model.opened.remove(key) } else { model.opened.insert(key) }
                     }
-                    .buttonStyle(.link).font(.callout)
-                    .padding(.horizontal, 6).padding(.bottom, 2)
+                    .controlSize(.small)
+                    .padding(.horizontal, 12).padding(.vertical, 6)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(Theme.codeFill, in: shape)
+        .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
         .overlay(alignment: .topTrailing) { copyButton }
+        .padding(.vertical, 2)
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(language.map { "Code, \($0)" } ?? "Code")
@@ -376,8 +389,8 @@ private struct CodeBlock: View {
             didCopy = true
         }
         .labelStyle(.iconOnly)
-        .controlSize(.small)
-        .padding(5)
+        .buttonStyle(.borderless)
+        .padding(10)
         .help("Copy code")
         .task(id: didCopy) {
             guard didCopy else { return }
@@ -396,16 +409,16 @@ private struct TableBlock: View {
         ScrollView(.horizontal) {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 if !header.isEmpty {
-                    line(header, font: .body.weight(.semibold), background: .primary.opacity(0.06))
+                    line(header, font: .system(size: InlineStyle.size, weight: .semibold), background: Theme.codeFill)
                 }
                 ForEach(rows.indices, id: \.self) { index in
                     if index > 0 || !header.isEmpty { Divider().gridCellUnsizedAxes(.horizontal) }
-                    line(rows[index], font: .body)
+                    line(rows[index], font: .system(size: InlineStyle.size))
                 }
             }
             .fixedSize()
-            .clipShape(.rect(cornerRadius: 6, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary.opacity(0.12)) }
+            .clipShape(.rect(cornerRadius: 8, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.border) }
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }

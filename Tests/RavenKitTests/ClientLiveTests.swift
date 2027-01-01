@@ -152,6 +152,132 @@ struct ClientLiveTests {
         }
     }
 
+    /// Threads, notifications, saved messages, presence and their events. Messages and threads go away after.
+    @Test func threadsNotificationsSavedAndPresence() async throws {
+        let connection = RealtimeConnection(credentials: server.credentials(server.alice), siteName: server.site)
+        let log = EventLog(connection)
+        await connection.subscribe(to: random)
+        await connection.start()
+        try await eventually { log.all.first == "connected" }
+        let asAlice = SiteHTTP(siteURL: server.url, credentials: server.credentials(server.alice))
+        let asBob = SiteHTTP(siteURL: server.url, credentials: server.credentials(server.bob))
+        let me = server.alice.user
+
+        #expect(try await alice.workspaces().contains { $0.id == "Acme" })
+        #expect(try await alice.memberIDs(of: random).contains(server.bob.user))
+        #expect(try await alice.openDirectMessage(with: server.bob.user) == server.channels["dm_alice_bob"])
+
+        let pinned = try await alice.pinnedChannelIDs()
+        if !pinned.contains(random) {
+            try await asAlice.post("raven.api.raven_channel.toggle_pinned_channel", ["channel_id": random])
+            let now = try await alice.pinnedChannelIDs()
+            try await asAlice.post("raven.api.raven_channel.toggle_pinned_channel", ["channel_id": random])
+            #expect(now == pinned.union([random]))
+        }
+
+        var threads: [String] = []
+        var replies: [String] = []
+        try await cleaningUp { sent in
+            // The server has no answer for a subscription, so send until one arrives.
+            for number in 1...10 where !log.all.contains(where: { $0.hasPrefix("message \(random): probe ") }) {
+                sent.append(try await bob.send(html: "<p>probe \(number)</p>", to: random).id)
+                try? await eventually(within: 1) { log.all.contains("message \(random): probe \(number)") }
+            }
+            do {
+                let token = "kit\(Int.random(in: 100_000...999_999))"
+                let theirs = try await alice.send(html: "<p>\(token) one</p>", to: random)
+                let mine = try await alice.send(html: "<p>\(token) two</p>", to: random)
+                sent += [theirs.id, mine.id]
+
+                // Somebody else makes a thread on my message: the live edit says so.
+                threads.append(theirs.id)
+                #expect(try await bob.createThread(on: theirs.id) == theirs.id)
+                try await eventually { log.all.contains("edit \(theirs.id) in thread") }
+                #expect(try await alice.messages(in: random).messages.first { $0.id == theirs.id }?.isThread == true)
+                let summary = try await alice.threadSummary(theirs.id)
+                #expect(Set(summary.memberIDs) == [me, server.bob.user] && summary.replyCount == 0)
+
+                threads.append(mine.id)
+                #expect(try await alice.createThread(on: mine.id) == mine.id)
+                try await eventually { log.all.contains("edit \(mine.id) in thread") }
+                #expect(try await alice.threadSummary(mine.id).memberIDs == [me])
+
+                try await bob.join(mine.id)
+                try await bob.join(mine.id)
+                let mention = #"<p><span class="mention" data-type="userMention" data-id="\#(me)">@Alice</span> look</p>"#
+                let reply = try await bob.send(html: mention, to: mine.id)
+                replies.append(reply.id)
+                try await eventually { log.all.contains("thread reply \(mine.id): 1") }
+                try await eventually { log.all.contains("unread thread \(mine.id)") }
+                #expect(try await alice.unreadThreads()[mine.id] == 1)
+
+                let unread = try await alice.threads(.mine, search: token, unreadOnly: true, offset: 0, limit: 10)
+                let item = try #require(unread.first { $0.id == mine.id })
+                #expect(unread.count == 1 && item.replyCount == 1 && item.root.channelID == random && item.root.isThread)
+                #expect(item.workspace == "Acme" && !item.isDirectMessage && item.lastReplyAt != nil)
+                #expect(item.root.plainText == "\(token) two" && item.root.authorID == me)
+
+                let second = try await bob.send(html: "<p>again</p>", to: mine.id)
+                try await eventually { log.all.contains("thread reply \(mine.id): 2") }
+                try await asBob.post("raven.api.raven_message.delete_messages", ["message_ids": [second.id]])
+                try await eventually { log.all.contains("thread reply \(mine.id): 1 after delete") }
+
+                try await alice.markRead(mine.id, upTo: second.createdAt)
+                #expect(try await alice.unreadThreads()[mine.id] == nil)
+
+                try await alice.leave(mine.id)
+                let other = try await alice.threads(.other, search: token, unreadOnly: false, offset: 0, limit: 10)
+                #expect(other.map(\.id) == [mine.id])
+                #expect(try await alice.threads(.mine, search: token, unreadOnly: false, offset: 0, limit: 10).map(\.id) == [theirs.id])
+                try await alice.join(mine.id)
+                #expect(try await alice.threadSummary(mine.id).memberIDs.contains(me))
+                #expect(try await alice.threads(.other, search: token, unreadOnly: false, offset: 0, limit: 10).isEmpty)
+
+                try await bob.toggleReaction("🎉", on: theirs.id)
+                let notifications = try await alice.notifications(offset: 0, limit: 20)
+                let mentioned = try #require(notifications.first { $0.messageID == reply.id })
+                #expect(mentioned.kind == .mention && mentioned.senderID == server.bob.user && !mentioned.isRead)
+                #expect(mentioned.channelID == mine.id && mentioned.parentChannelID == random)
+                #expect(mentioned.preview.contains("look") && !mentioned.preview.contains("<"))
+                let reacted = try #require(notifications.first { $0.messageID == theirs.id })
+                #expect(reacted.kind == .reaction("🎉") && reacted.senderID == server.bob.user)
+                #expect(reacted.channelID == random && reacted.parentChannelID == nil && reacted.preview == "\(token) one")
+
+                // Mark all on Bob, so Alice's seeded unread notifications stay as they are.
+                let forBob = #"<p><span class="mention" data-type="userMention" data-id="\#(server.bob.user)">@Bob</span></p>"#
+                let note = try await alice.send(html: forBob, to: random)
+                sent.append(note.id)
+                #expect(try await bob.notifications(offset: 0, limit: 5).first { $0.messageID == note.id }?.isRead == false)
+                try await bob.markAllNotificationsRead()
+                #expect(try await bob.notifications(offset: 0, limit: 5).first { $0.messageID == note.id }?.isRead == true)
+
+                try await asAlice.post("raven.api.raven_message.save_message", ["message_id": reply.id, "add": "Yes"])
+                let saved = try await alice.savedMessages(offset: 0, limit: 20).first { $0.id == reply.id }
+                try await asAlice.post("raven.api.raven_message.save_message", ["message_id": reply.id, "add": "No"])
+                #expect(saved?.parentChannelID == random && saved?.message.channelID == mine.id)
+
+                try await alice.reportActive(true)
+                #expect(try await alice.activeUserIDs().contains(me))
+                try await eventually { log.all.contains("presence \(me): true") }
+                try await alice.reportActive(false)
+                #expect(try await !alice.activeUserIDs().contains(me))
+                try await eventually { log.all.contains("presence \(me): false") }
+            } catch {
+                Issue.record(error, "events: \(log.all)")
+            }
+            // Deleting a thread skips its messages' own cleanup, so the replies go first.
+            _ = try? await asBob.post("raven.api.raven_message.delete_messages", ["message_ids": replies])
+            // Bob is an admin of both threads: of one he made, and of the one Alice left.
+            for id in threads {
+                _ = try? await asBob.post("frappe.client.delete", ["doctype": "Raven Channel", "name": id])
+            }
+        }
+        for id in threads {
+            await #expect(throws: (any Error).self) { try await alice.threadSummary(id) }
+        }
+        await connection.stop()
+    }
+
     /// Node words this like a crash and Python like a refusal. Both must end as a rejection.
     @Test func badKeyIsRejectedByTheSocket() async throws {
         var wrong = server.credentials(server.alice)

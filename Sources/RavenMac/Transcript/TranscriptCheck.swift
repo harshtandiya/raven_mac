@@ -11,6 +11,8 @@ enum TranscriptCheck {
         let check = Run(folder: folder)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         check.rowsAndDates()
+        check.groupingRule()
+        check.avatarColors()
         await check.hostileMessages()
         await check.openingAndShortContent()
         await check.prepending()
@@ -21,6 +23,9 @@ enum TranscriptCheck {
         await check.callbacks()
         await check.pointer()
         await check.hoverToolbar()
+        await check.threadLines()
+        await check.creatingThreads()
+        await check.revealing()
         await check.jumpButton()
         check.copying()
         await check.manyRows()
@@ -38,6 +43,13 @@ private final class Stage {
     var hasOlder = false
     var isLoadingOlder = false
     var firstUnreadID: String?
+    var threads: [String: ThreadSummary] = [:]
+    var onlineIDs: Set<String> = []
+    var canCreateThread = false
+    var openThreadID: String?
+    var reveal: (id: String, count: Int)?
+    @ObservationIgnored var appeared: [String] = []
+    @ObservationIgnored var created: [String] = []
     @ObservationIgnored var olderCalls = 0
     @ObservationIgnored var seen: [String] = []
     @ObservationIgnored var replies: [String] = []
@@ -51,7 +63,9 @@ private struct StageView: View {
         TranscriptView(
             channelID: stage.channelID, items: stage.items, users: stage.users, channelNames: ["random": "random"],
             currentUserID: "me", timeZone: TimeZone(identifier: "Asia/Kolkata")!, hasOlder: stage.hasOlder,
-            isLoadingOlder: stage.isLoadingOlder, firstUnreadID: stage.firstUnreadID,
+            isLoadingOlder: stage.isLoadingOlder, firstUnreadID: stage.firstUnreadID, threads: stage.threads,
+            onlineIDs: stage.onlineIDs, canCreateThread: stage.canCreateThread, openThreadID: stage.openThreadID,
+            reveal: stage.reveal,
             actions: TranscriptActions(
                 loadOlder: { stage.olderCalls += 1 }, didSee: { stage.seen.append($0.id) }, retry: { _ in }, discard: { _ in },
                 reply: { stage.replies.append($0.id) }, react: { _, _ in }, openThread: { _ in }, openChannel: { _ in },
@@ -59,10 +73,10 @@ private struct StageView: View {
                 loadData: { path in
                     try await Task.sleep(for: stage.imageDelay)
                     return try Sample.image(path)
-                }
+                },
+                createThread: { stage.created.append($0.id) }, threadAppeared: { stage.appeared.append($0) }
             )
         )
-        .background(Color(nsColor: .textBackgroundColor))
     }
 }
 
@@ -73,9 +87,14 @@ private final class Theater {
     var isKey = false
     let menuStandIn = NSMenu()
 
-    init(size: CGSize = CGSize(width: 720, height: 600), items: [TranscriptItem], unread: String? = nil, dark: Bool = false) {
+    init(
+        size: CGSize = CGSize(width: 720, height: 600), items: [TranscriptItem], unread: String? = nil, dark: Bool = false,
+        reveal: (id: String, count: Int)? = nil, configure: (Stage) -> Void = { _ in }
+    ) {
         stage.items = items
         stage.firstUnreadID = unread
+        stage.reveal = reveal
+        configure(stage)
         window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -168,7 +187,7 @@ private final class Run {
         expect("not a date", ServerDate.parse("soon", in: kolkata) == nil && ServerDate.parse("2026-99-99 99:99:99", in: kolkata) == nil, is: true)
 
         // 23:50, 23:52, 23:58 and 00:02 in Kolkata are one evening in UTC, and two days in Kolkata.
-        let items = [("a", 830), ("b", 832), ("c", 838), ("d", 842)].map { Sample.item($0, "alice", "<p>x</p>", minute: $1) }
+        let items = [("a", 830), ("b", 832), ("c", 838), ("d", 840)].map { Sample.item($0, "alice", "<p>x</p>", minute: $1) }
         func shape(_ zone: String) -> String {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(identifier: zone)!
@@ -183,6 +202,33 @@ private final class Run {
         expect("rows in Kolkata", shape("Asia/Kolkata"), is: "day A b new C day D")
         expect("rows in UTC", shape("UTC"), is: "day A b new C d")
         expect("file name", Message.safeFileName("../..\u{202E}/etc:x\u{7}.pdf"), is: "etcx.pdf")
+    }
+
+    func groupingRule() {
+        let kolkata = TimeZone(identifier: "Asia/Kolkata")!
+        func shape(_ items: [TranscriptItem]) -> String {
+            TranscriptRow.rows(for: items, in: kolkata, firstUnreadID: nil).compactMap { row in
+                guard case .message(let item, _, let isFirst) = row.content else { return nil }
+                return isFirst ? item.id.uppercased() : item.id
+            }.joined(separator: " ")
+        }
+        func alice(_ id: String, _ minute: Int) -> TranscriptItem { Sample.item(id, "alice", "<p>x</p>", minute: minute) }
+        expect("group: 2 minutes apart, 10 in all", shape([0, 2, 4, 6, 8, 10, 12, 13].enumerated().map { alice("m\($0)", $1) }),
+               is: "M0 m1 m2 m3 m4 m5 M6 m7")
+        expect("group: more than 2 minutes apart", shape([alice("a", 0), alice("b", 3)]), is: "A B")
+        var thread = alice("t", 1)
+        thread.message.isThread = true
+        expect("group: a thread stands alone", shape([alice("a", 0), thread, alice("b", 2)]), is: "A T B")
+        expect("group: another author", shape([alice("a", 0), Sample.item("b", "bob", "<p>x</p>", minute: 1)]), is: "A B")
+    }
+
+    func avatarColors() {
+        // The web app's colors for these names: amber, cyan, blue, cyan.
+        let names = ["Alice Tester", "Bob Builder", "Carol Jones", "Administrator"]
+        expect("avatar colors", names.map(Theme.avatarIndex), is: [1, 5, 3, 5])
+        expect("avatar colors again", names.map(Theme.avatarIndex), is: [1, 5, 3, 5])
+        expect("avatar color of no name and a long one", [Theme.avatarIndex(for: ""), Theme.avatarIndex(for: String(repeating: "ü", count: 5000))]
+            .allSatisfy { (0..<7).contains($0) }, is: true)
     }
 
     func hostileMessages() async {
@@ -300,10 +346,12 @@ private final class Run {
         // The picture is cut by the top edge.
         theater.scroll(by: row.maxY - 40 - theater.clip.bounds.minY)
         theater.layout()
+        // Measured now, because it is in view. On a busy machine `row` can still be the estimate.
+        let small = theater.table.rect(ofRow: index).height
         let anchor = theater.firstVisible()
         let before = theater.edges(of: anchor).top
         await theater.rest(40)
-        expect("late image: row grew", theater.table.rect(ofRow: index).height - row.height, near: 120, within: 2)
+        expect("late image: row grew", theater.table.rect(ofRow: index).height - small, near: 120, within: 2)
         expect("late image above: visible row moved", theater.edges(of: anchor).top - before)
 
         func edit(_ index: Int) { theater.stage.items[index].message.html = "<p>" + String(repeating: "Edited to be much longer. ", count: 40) + "</p>" }
@@ -426,7 +474,16 @@ private final class Run {
                     continue
                 }
                 expect("\(name): transcript moved", before - theater.clip.bounds.minY > 20, is: !isSideways)
-                if inner != nil { expect("\(name): code moved", (inner?.contentView.bounds.minX ?? 0) - innerBefore > 20, is: isSideways) }
+                guard let inner else { continue }
+                let target = (cell as? RowCell)?.wheelTargetForChecks
+                expect("\(name): goes to the code", target === inner, is: isSideways)
+                expect("\(name): code has room to move", inner.documentView!.frame.width - inner.contentView.bounds.width > 20, is: true)
+                // SwiftUI's scroll view moves on a display link, which does not tick while the display sleeps.
+                if isSideways, CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
+                    print("skip \(name): code moved, the display is asleep")
+                } else {
+                    expect("\(name): code moved", inner.contentView.bounds.minX - innerBefore > 20, is: isSideways)
+                }
             }
         }
         let cell = theater.table.view(atColumn: 0, row: index, makeIfNecessary: true)
@@ -438,7 +495,8 @@ private final class Run {
 
     func hoverToolbar() async {
         for width in [720.0, 300] {
-            let theater = Theater(size: CGSize(width: width, height: 600), items: Sample.many(40, sameAuthor: true))
+            // Narrow rows are high. The window has to hold the three last ones.
+            let theater = Theater(size: CGSize(width: width, height: width < 500 ? 1000 : 600), items: Sample.many(40, sameAuthor: true))
             theater.isKey = true
             await theater.rest()
             let controller = theater.controller, toolbar = controller.toolbar, scrollView = theater.table.enclosingScrollView!
@@ -502,6 +560,123 @@ private final class Run {
             controller.updateHover()
             expect("\(name): hidden without a pointer", toolbar.isHidden, is: true)
         }
+    }
+
+    func threadLines() async {
+        var items = Sample.many(60)
+        for index in [10, 55, 57] { items[index].message.isThread = true }
+        let theater = Theater(items: items)
+        await theater.rest(20)
+        let stage = theater.stage
+        expect("thread: asked for those on screen only", stage.appeared.sorted(), is: ["m55", "m57"])
+        func height(_ id: String) -> CGFloat { theater.edges(of: id).bottom - theater.edges(of: id).top }
+        let before = height("m55"), top = theater.edges(of: "m55").top, corrections = theater.controller.corrections
+        stage.threads = ["m55": ThreadSummary(memberIDs: ["alice", "bob", "me", "asha", "bot"], replyCount: 3)]
+        stage.onlineIDs = ["alice"]
+        stage.openThreadID = "m55"
+        await theater.rest(10)
+        expect("thread: height when the summary arrives", height("m55") - before, within: 0)
+        expect("thread: top moved", theater.edges(of: "m55").top - top, within: 0)
+        expect("thread: heights corrected", theater.controller.corrections, is: corrections)
+        stage.items[55].message.reactions = [Reaction(value: "👍", key: "👍", userIDs: ["me"])]
+        await theater.rest(10)
+        expect("thread: not asked again on a redraw", stage.appeared.count, is: 2)
+        stage.items[58].message.isThread = true
+        await theater.rest(10)
+        expect("thread: asked for one that starts on screen", stage.appeared.last ?? "", is: "m58")
+        theater.scroll(by: -100_000)
+        await theater.rest(10)
+        expect("thread: none at the top", stage.appeared.count, is: 3)
+        theater.scroll(by: theater.table.rect(ofRow: theater.controller.rows.firstIndex { $0.item?.id == "m10" }!).minY - theater.clip.bounds.minY - 100)
+        await theater.rest(10)
+        expect("thread: asked when it comes on screen", stage.appeared.last ?? "", is: "m10")
+    }
+
+    func creatingThreads() async {
+        let items = [
+            Sample.item("plain", "bob", "<p>A plain message</p>", minute: 0),
+            Sample.item("threaded", "bob", "<p>Has a thread</p>", minute: 10) { $0.isThread = true },
+            Sample.item("sending", "me", "<p>On its way</p>", minute: 20, state: .sending),
+            Sample.item("system", "bob", "", minute: 30, kind: .system) { $0.plainText = "Bob joined" },
+        ]
+        expect("create thread: allowed for", items.filter { $0.allowsThread(true) }.map(\.id), is: ["plain"])
+        expect("create thread: not without permission", items.contains { $0.allowsThread(false) }, is: false)
+
+        let theater = Theater(items: items)
+        await theater.rest()
+        let controller = theater.controller, scrollView = theater.table.enclosingScrollView!
+        controller.pointerLocation = { nil }
+        func menu(_ id: String) -> [String] {
+            let index = controller.rows.firstIndex { $0.item?.id == id }!
+            let cell = theater.table.view(atColumn: 0, row: index, makeIfNecessary: true)!
+            let click = NSEvent.mouseEvent(
+                with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: theater.window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            return cell.menu(for: click)?.items.map(\.title) ?? []
+        }
+        expect("create thread: not in the menu", menu("plain").contains("Create Thread"), is: false)
+        controller.hover("message plain")
+        await theater.rest()
+        let without = controller.toolbar.frame
+        theater.stage.canCreateThread = true
+        await theater.rest()
+        expect("create thread: in the menu", menu("plain").contains("Create Thread"), is: true)
+        expect("create thread: not for a thread", menu("threaded").contains("Create Thread"), is: false)
+        expect("create thread: in the toolbar", controller.toolbar.rootView.canCreateThread, is: true)
+        expect("create thread: the toolbar is wider", controller.toolbar.frame.width - without.width > 20, is: true)
+        expect("create thread: from the right edge", scrollView.contentView.frame.maxX - controller.toolbar.frame.maxX, near: 16)
+        controller.hover("message threaded")
+        await theater.rest()
+        expect("create thread: not in its toolbar", controller.toolbar.rootView.canCreateThread, is: false)
+        expect("create thread: the toolbar is narrow again", controller.toolbar.frame.width - without.width)
+    }
+
+    func revealing() async {
+        let items = Sample.many(120)
+        let theater = Theater(items: items)
+        await theater.rest(20)
+        let stage = theater.stage, model = theater.controller.modelForChecks
+        func fromMiddle(_ id: String) -> CGFloat {
+            let edges = theater.edges(of: id)
+            return (edges.top + edges.bottom) / 2 - theater.clip.bounds.height / 2
+        }
+        stage.reveal = (id: items[50].id, count: 1)
+        await theater.rest()
+        expect("reveal: from the middle", fromMiddle("m50"), within: 2)
+        expect("reveal: marked", model.flashedID ?? "", is: "message m50")
+        theater.picture(folder.appending(path: "reveal-light.png"))
+        await theater.rest(30)
+        expect("reveal: still in the middle after idle", fromMiddle("m50"), within: 2)
+        try? await Task.sleep(for: .seconds(1.2))
+        expect("reveal: mark gone", model.flashedID ?? "", is: "")
+
+        theater.scroll(by: -300)
+        await theater.rest()
+        stage.onlineIDs = ["bob"]
+        let origin = theater.clip.bounds.minY
+        await theater.rest()
+        expect("reveal: the same count does not scroll again", theater.clip.bounds.minY - origin)
+        stage.reveal = (id: "not loaded", count: 2)
+        await theater.rest()
+        expect("reveal: nothing for a message that is not there", theater.clip.bounds.minY - origin)
+        expect("reveal: and no mark", model.flashedID ?? "", is: "")
+        stage.reveal = (id: items[50].id, count: 3)
+        await theater.rest()
+        expect("reveal: a new count scrolls again", fromMiddle("m50"), within: 2)
+
+        // Another channel opens at the message, not at the bottom.
+        let other = Sample.many(80, prefix: "other")
+        stage.channelID = "random"
+        stage.items = other
+        stage.reveal = (id: other[30].id, count: 4)
+        await theater.rest(20)
+        expect("reveal with a channel change: from the middle", fromMiddle("other30"), within: 2)
+
+        // Set before the view has its first size.
+        let fresh = Theater(items: items, reveal: (id: items[40].id, count: 1))
+        await fresh.rest(20)
+        let edges = fresh.edges(of: "m40")
+        expect("reveal on opening: from the middle", (edges.top + edges.bottom) / 2 - fresh.clip.bounds.height / 2, within: 2)
     }
 
     func jumpButton() async {
@@ -612,7 +787,13 @@ private final class Run {
         for dark in [false, true] {
             let suffix = dark ? "dark" : "light"
             for (name, items, size) in Sample.scenes() {
-                let theater = Theater(size: size, items: items, unread: name == "conversation" ? "c4" : nil, dark: dark)
+                let theater = Theater(size: size, items: items, unread: name == "conversation" ? "c4" : nil, dark: dark) { stage in
+                    stage.threads = ["c6": ThreadSummary(memberIDs: ["alice", "bob", "asha", "me", "bot"], replyCount: 3),
+                                     "c6b": ThreadSummary(memberIDs: ["asha"], replyCount: 1)]
+                    stage.openThreadID = "c6b"
+                    stage.onlineIDs = ["alice", "asha"]
+                    stage.canCreateThread = true
+                }
                 await theater.rest(25)
                 let hovered = name != "conversation" ? nil : dark ? "message c5" : "message c3"
                 let row = theater.controller.rows.firstIndex { $0.id == hovered }
@@ -681,6 +862,7 @@ private enum Sample {
         var scenes = [
             ("conversation", conversation(), CGSize(width: 760, height: 1180)), ("content", rich(), CGSize(width: 760, height: 2150)),
             ("narrow", rich() + conversation(), CGSize(width: 380, height: 1500)),
+            ("threads", threaded(), CGSize(width: 620, height: 820)),
         ]
         let seeded = seeded()
         if !seeded.isEmpty { scenes.append(("seeded", seeded, CGSize(width: 820, height: 2400))) }
@@ -710,6 +892,30 @@ private enum Sample {
             item("c11", "alice", "<p>🎉🚀</p>", minute: 1500),
             item("c12", "me", "<p>On its way</p>", minute: 1501, state: .sending),
             item("c13", "me", "<p>This one did not make it</p>", minute: 1502, state: .failed("The site can't be reached.")),
+        ]
+    }
+
+    /// Thread lines with a summary, open and still loading, system lines, files and grouped messages.
+    static func threaded() -> [TranscriptItem] {
+        func system(_ id: String, _ minute: Int, _ text: String) -> TranscriptItem {
+            item(id, "alice", "", minute: minute, kind: .system) { $0.plainText = text }
+        }
+        func file(_ id: String, _ minute: Int, _ name: String) -> TranscriptItem {
+            item(id, "bob", "", minute: minute, kind: .file) { $0.filePath = "/private/files/\(name)" }
+        }
+        return [
+            system("s1", 0, "Alice Tester created this channel."),
+            system("s2", 0, "Alice Tester added Bob Builder."),
+            item("c6", "alice", "<p>Which database should we use for the search index?</p>", minute: 5) { $0.isThread = true },
+            item("c6b", "asha", "<p>What should the Mac app be called?</p>", minute: 6) {
+                $0.isThread = true
+                $0.reactions = [Reaction(value: "👍", key: "👍", userIDs: ["me", "alice"])]
+            },
+            item("c6c", "bob", "<p>This one is still loading its summary.</p>", minute: 7) { $0.isThread = true },
+            item("g1", "bob", "<p>Grouped messages come next.</p>", minute: 8),
+            item("g2", "bob", "<p>Same author, one minute later.</p>", minute: 9),
+            file("f1", 30, "report.pdf"), file("f2", 31, "budget.xlsx"), file("f3", 32, "notes.docx"),
+            file("f4", 33, "sources.zip"), file("f5", 34, "README"),
         ]
     }
 

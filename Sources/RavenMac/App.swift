@@ -18,7 +18,9 @@ struct RavenMacApp: App {
         Window("Raven", id: "main") {
             RootView(model: delegate.model)
         }
-        .defaultSize(width: 1000, height: 680)
+        // The cards reach up into the title bar.
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1180, height: 740)
         .defaultLaunchBehavior(.presented)
         .commands { AppCommands(model: delegate.model) }
 
@@ -39,13 +41,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let count = model.session?.unsentCount, count > 0 else { return .terminateNow }
+        guard let count = model.session?.unsentCount, count > 0 else { return quit(sender) }
         let alert = NSAlert()
         alert.messageText = count == 1 ? "A message has not been sent yet." : "\(count) messages have not been sent yet."
         alert.informativeText = "If you quit now, you lose the text."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : quit(sender)
+    }
+
+    /// Tells the site that I left, if it thinks I am here, and waits a moment for that.
+    private func quit(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let session = model.session, session.reportedActive else { return .terminateNow }
+        Task {
+            await session.leavePresenceBeforeQuit()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }
 
@@ -64,9 +76,18 @@ struct AppCommands: Commands {
                 }
                 .keyboardShortcut("k")
                 Divider()
-                Button("Previous Channel") { model.session?.selectNeighbor(-1) }
+                area(.directMessages, "DMs", "1")
+                area(.threads, "Threads", "2")
+                area(.notifications, "Notifications", "3")
+                area(.saved, "Saved", "4")
+                let workspaces = model.session?.workspaceList ?? []
+                ForEach(Array(workspaces.prefix(5).enumerated()), id: \.element.id) { index, workspace in
+                    area(.workspace(workspace.id), workspaces.count == 1 ? "Channels" : workspace.name, Character("\(index + 5)"))
+                }
+                Divider()
+                Button("Previous Conversation") { model.session?.selectNeighbor(-1) }
                     .keyboardShortcut(.upArrow, modifiers: .option)
-                Button("Next Channel") { model.session?.selectNeighbor(1) }
+                Button("Next Conversation") { model.session?.selectNeighbor(1) }
                     .keyboardShortcut(.downArrow, modifiers: .option)
                 Divider()
                 Button("Open in Browser") { model.session?.openInBrowser() }
@@ -75,8 +96,16 @@ struct AppCommands: Commands {
             .disabled(model.session == nil)
             Button("Close Thread") { model.session?.closeThread() }
                 .keyboardShortcut("[")
-                .disabled(model.session?.thread == nil)
+                .disabled(model.session?.thread == nil || model.session?.selectedID == nil)
         }
+    }
+
+    private func area(_ area: Area, _ title: String, _ key: Character) -> some View {
+        Button(title) {
+            model.openMainWindow()
+            model.session?.show(area)
+        }
+        .keyboardShortcut(KeyEquivalent(key))
     }
 }
 

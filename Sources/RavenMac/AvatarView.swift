@@ -2,29 +2,39 @@ import ImageIO
 import RavenKit
 import SwiftUI
 
-/// A person's picture, or the initials until it is there.
+/// A person's picture, or their initial until it is there.
 struct AvatarView: View {
     let user: User?
     let name: String
     let size: CGFloat
+    var isOnline = false
+    /// The color behind the avatar, around the presence dot.
+    var ring = Theme.card
     let load: (String) async throws -> Data
 
     @ViewState private var image: CGImage?
 
     var body: some View {
         ZStack {
-            // The cache first: a row that is built again while scrolling must not flash its initials.
+            // The cache first: a row that is built again while scrolling must not flash its initial.
             if let image = path.flatMap(AvatarCache.cached) ?? image {
                 Image(decorative: image, scale: 1).resizable().scaledToFill()
             } else {
-                Rectangle().fill(color.gradient)
-                Text(initials)
-                    .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
+                let colors = Theme.avatar(for: name)
+                Rectangle().fill(colors.fill)
+                Text(name.prefix(1).uppercased())
+                    .font(.system(size: (size * 0.41).rounded(), weight: .medium))
+                    .foregroundStyle(colors.ink)
             }
         }
         .frame(width: size, height: size)
-        .clipShape(.rect(cornerRadius: size * 0.28, style: .continuous))
+        .clipShape(.circle)
+        .overlay(alignment: .bottomTrailing) {
+            if isOnline {
+                Circle().fill(Theme.online).padding(2).background(ring, in: .circle)
+                    .frame(width: 10, height: 10).offset(x: 2, y: 2)
+            }
+        }
         .accessibilityHidden(true)
         .task(id: path) {
             guard path.flatMap(AvatarCache.cached) == nil else { return }
@@ -35,17 +45,23 @@ struct AvatarView: View {
     }
 
     private var path: String? { user?.imagePath }
+}
 
-    private var initials: String {
-        let letters = name.split(separator: " ").compactMap(\.first)
-        // Letters of other scripts can be wide, so one has to do.
-        return String(letters.prefix(letters.first?.isASCII == true ? 2 : 1)).uppercased()
-    }
+/// Faces that overlap, for the replies of a thread or the members of a channel.
+struct AvatarStack: View {
+    let users: [(user: User?, name: String)]
+    let size: CGFloat
+    var limit = 3
+    var ring = Theme.card
+    let load: (String) async throws -> Data
 
-    /// The same colour for the same name in every run, which `hashValue` does not promise.
-    private var color: Color {
-        let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .indigo, .green, .brown]
-        return palette[name.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % 997 } % palette.count]
+    var body: some View {
+        HStack(spacing: -(size / 3).rounded()) {
+            ForEach(Array(users.prefix(limit).enumerated()), id: \.offset) { _, person in
+                AvatarView(user: person.user, name: person.name, size: size, load: load)
+                    .background(ring, in: Circle().inset(by: -2))
+            }
+        }
     }
 }
 

@@ -67,11 +67,13 @@ public struct Channel: Identifiable, Sendable, Hashable {
     /// Raw server timestamp; compares correctly as a string.
     public var lastMessageAt: String?
     public var lastMessagePreview: String?
+    /// Who wrote it: a user, or a bot.
+    public var lastMessageSenderID: String?
 
     public init(
         id: String, name: String, kind: Kind = .public, workspace: String? = nil, about: String? = nil,
         isDirectMessage: Bool = false, peerID: String? = nil, isMember: Bool = true, isMuted: Bool = false,
-        lastMessageAt: String? = nil, lastMessagePreview: String? = nil
+        lastMessageAt: String? = nil, lastMessagePreview: String? = nil, lastMessageSenderID: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -84,6 +86,7 @@ public struct Channel: Identifiable, Sendable, Hashable {
         self.isMuted = isMuted
         self.lastMessageAt = lastMessageAt
         self.lastMessagePreview = lastMessagePreview
+        self.lastMessageSenderID = lastMessageSenderID
     }
 }
 
@@ -194,4 +197,96 @@ public enum RavenError: Error, Sendable, Equatable {
     /// Readable text from the server, already stripped of HTML.
     case server(status: Int, message: String)
     case badResponse
+}
+
+public struct Workspace: Identifiable, Sendable, Hashable {
+    public var id: String
+    public var name: String
+    public var logoPath: String?
+
+    public init(id: String, name: String, logoPath: String? = nil) {
+        self.id = id
+        self.name = name
+        self.logoPath = logoPath
+    }
+}
+
+/// Who is in a thread and how long it is, for the line under its first message.
+public struct ThreadSummary: Sendable, Hashable {
+    public var memberIDs: [String]
+    public var replyCount: Int
+
+    public init(memberIDs: [String], replyCount: Int) {
+        self.memberIDs = memberIDs
+        self.replyCount = replyCount
+    }
+}
+
+/// A row of the Threads list.
+public struct ThreadItem: Identifiable, Sendable, Hashable {
+    /// The thread's channel id, which is also the id of its first message.
+    public var id: String
+    /// The first message. Its `channelID` is the parent conversation.
+    public var root: Message
+    public var workspace: String?
+    public var lastReplyAt: String?
+    public var replyCount: Int
+    public var isDirectMessage: Bool
+
+    public init(
+        id: String, root: Message, workspace: String? = nil, lastReplyAt: String? = nil, replyCount: Int = 0,
+        isDirectMessage: Bool = false
+    ) {
+        self.id = id
+        self.root = root
+        self.workspace = workspace
+        self.lastReplyAt = lastReplyAt
+        self.replyCount = replyCount
+        self.isDirectMessage = isDirectMessage
+    }
+}
+
+public enum ThreadScope: Sendable { case mine, other }
+
+public struct NotificationItem: Identifiable, Sendable, Hashable {
+    public enum Kind: Sendable, Hashable { case mention, reaction(String) }
+
+    public var id: String
+    public var kind: Kind
+    public var senderID: String
+    public var createdAt: String
+    public var isRead: Bool
+    public var messageID: String
+    /// May be a thread.
+    public var channelID: String
+    /// Set when `channelID` is a thread, if the server says so.
+    public var parentChannelID: String?
+    public var preview: String
+
+    public init(
+        id: String, kind: Kind, senderID: String, createdAt: String, isRead: Bool, messageID: String, channelID: String,
+        parentChannelID: String? = nil, preview: String = ""
+    ) {
+        self.id = id
+        self.kind = kind
+        self.senderID = senderID
+        self.createdAt = createdAt
+        self.isRead = isRead
+        self.messageID = messageID
+        self.channelID = channelID
+        self.parentChannelID = parentChannelID
+        self.preview = preview
+    }
+}
+
+public struct SavedItem: Identifiable, Sendable, Hashable {
+    public var id: String { message.id }
+    public var message: Message
+    /// Set when the message is in a thread.
+    public var parentChannelID: String?
+
+    public init(message: Message, parentChannelID: String? = nil) {
+        self.message = message
+        self.parentChannelID = parentChannelID
+    }
 }
