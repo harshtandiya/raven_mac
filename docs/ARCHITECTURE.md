@@ -31,6 +31,7 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 | Command | Result |
 |---|---|
 | `scripts/build-app.sh` | `build/Raven.app` (release) |
+| `scripts/build-app.sh dmg` | `build/Raven-<version>.dmg` to give to other people |
 | `scripts/swift.sh test` | Unit tests |
 | `.local/server.sh start` | Local Raven test server, separate from any real site |
 
@@ -40,6 +41,8 @@ A small native macOS client for [Raven](https://github.com/frappe/raven). Person
 - **`NSTableView` for the transcript.** It keeps the scroll position when older pages load. `LazyVStack` guesses heights and jumps.
 - **Browser login.** Raven's mobile flow: OAuth code with PKCE in a normal tab of the default browser, never a web view; the callback comes back through our URL scheme, and a copy that does not wait for it hands it to the other running copy. Not `ASWebAuthenticationSession`, which opens Safari when the default browser does not support it. All copies of `Credentials` share one `OAuthLogin`, so the app refreshes once; Frappe rotates the refresh token. The socket server checks each new room with the token of the handshake, so the first room joined after a refresh opens a new connection.
 - **Ad-hoc signing.** There is no certificate on this Mac. After a rebuild, macOS asks once before the app can read its Keychain item. Debug builds can take a login from the environment to avoid that.
+- **App id.** `github.harshtandiya.frappe-raven`. The Keychain item, the settings and the notification permission hang on it, so it does not change once people have the app. The dev app is still `local.raven-mac.dev`.
+- **Updates.** `Updates.swift` asks GitHub for the newest release once a day and only tells. It does not install: without a Developer ID each version is a stranger to Gatekeeper and the Keychain anyway. The dev app asks only from the menu.
 - **`@ViewState` instead of `@State`.** In the macOS 27 SDK `@State` is a macro whose plugin ships only with Xcode. `ViewState` in `App.swift` is an alias for the old property wrapper.
 - **Columns.** Only column 1 is a `NavigationSplitView` column. The list, the conversation and a thread beside it are in the detail, side by side. A thread in the Threads area takes column 3 instead (`selectedID` is nil). Column 1 folds away when a thread does not fit and comes back when it does. The spec is `docs/two-tier.md`.
 - **Window.** Hidden title bar, so the cards reach the top. A background next to the top edge needs `ignoresSafeAreaEdges: []`, or it paints over the header above it.

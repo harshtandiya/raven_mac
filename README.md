@@ -7,52 +7,85 @@
 
 A small native macOS client for a Raven site. It uses SwiftUI and AppKit, has no third-party packages, and runs in the App Sandbox.
 
+## Requirements
+
+- A Mac with Apple silicon (M1 or later). It does not run on Intel Macs.
+- macOS 26 or later.
+- An account on a Frappe site with Raven. The app was tested only with Raven 3.3 on a local server.
+- The site must use https, except on localhost.
+
+## Install
+
+1. Download `Raven-<version>.dmg` from the [latest release](https://github.com/harshtandiya/raven_mac/releases/latest).
+2. Open it, and drag **Raven** into **Applications**.
+3. Open Raven from Applications. macOS says that it cannot check the app, because it is not signed with an Apple Developer account. Close that message. Do not move the app to the Trash.
+4. Open **System Settings**, **Privacy & Security**, and scroll down to **Security**. Next to the message about Raven, click **Open Anyway**, and confirm with your password.
+
+You do steps 3 and 4 once for each version. A Mac that your company manages can forbid them.
+
+If you do not trust a download, [build the app yourself](#build-it-yourself).
+
+### Log in
+
+1. Type the address of your Frappe site and press **Continue**.
+2. Log in on the site's own page, in your browser, and allow the access. The browser sends you back to Raven.
+
+A site with an older Raven asks for an API key and an API secret instead. You can also choose that yourself.
+
+Raven keeps your login in the macOS Keychain.
+
+### Update
+
+Raven asks GitHub once a day if there is a newer version, and tells you. It does not install it. You can switch this off in **Settings**, **General**, or ask at any time with **Raven**, **Check for Updates…**.
+
+1. Download the new DMG and quit Raven.
+2. Drag the new **Raven** into **Applications**, and choose **Replace**.
+3. Do steps 3 and 4 of the installation again.
+4. macOS can ask for your Mac's password, so that the new version can read your login. Click **Always Allow**.
+
+You stay logged in.
+
+### Remove
+
+Log out in Raven first. This removes your login from the Keychain. Then quit Raven and move it to the Trash.
+
 ## What works
 
-- Channels and direct messages
-- Threads that already exist, in a side panel
-- Sending messages and replies
-- Adding and removing reactions
-- Unread messages and mentions
+- Workspaces, channels, direct messages and threads, and making new channels
+- Sending, editing and deleting messages, with suggestions for @mentions
+- Files and images: upload, paste, drag and drop, Quick Look, share and save
+- Reactions, with the emoji picker of macOS, and who reacted
+- Polls: making one, voting and closing
+- Link previews
+- Search in messages, files and links (⌘F, and ⇧⌘F in one conversation)
+- Unread messages, mentions, saved messages and presence
 - Notifications for direct messages and mentions
 - Quick switcher (⌘K)
-- Viewing images, and saving images and files
 
 ## What does not work
 
-- Uploading files
-- Editing or deleting messages
 - Typing indicators
-- Message search
-- Suggestions when you type an @mention
-- Starting a new thread, channel or direct message
-- Joining a channel (the app sends you to the browser)
-- Polls and voice messages (you can open them in the browser)
+- Recording voice messages
+- Installing updates by itself
 
-## Requirements
+## Build it yourself
 
-- macOS 26 or later
-- Swift 6.4.2 was used to build it. The package needs Swift tools 6.2 or later.
-- The Command Line Tools are enough. You do not need Xcode.
-
-It was tested only against a local Raven 3.3 server.
-
-## Build and run
+You need the Command Line Tools with Swift 6.2 or later (`xcode-select --install`). Swift 6.4.2 was used. You do not need Xcode.
 
 ```sh
+git clone https://github.com/harshtandiya/raven_mac.git
+cd raven_mac
 scripts/build-app.sh
 open build/Raven.app
 ```
 
-Run the tests:
+| Command | Result |
+|---|---|
+| `scripts/build-app.sh` | `build/Raven.app` |
+| `scripts/build-app.sh dmg` | `build/Raven-<version>.dmg` |
+| `scripts/check.sh` | Runs the tests |
 
-```sh
-scripts/swift.sh test
-```
-
-The app is signed ad hoc. After a rebuild, macOS can ask you again to allow access to the Keychain.
-
-To log in, type the address of your Frappe site and press Continue. You log in on the site's own page, in your browser. A site with an older Raven asks for an API key and API secret instead, and you can choose that yourself. The site must use https, except on localhost.
+The app is signed ad hoc. After each rebuild, macOS can ask you again to allow access to the Keychain.
 
 ## More
 

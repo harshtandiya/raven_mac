@@ -9,7 +9,7 @@ nonisolated enum CredentialStore {
 
     /// By bundle id, so the dev app has a login of its own and the two can run side by side.
     private static var query: [CFString: Any] {
-        [kSecClass: kSecClassGenericPassword, kSecAttrService: Bundle.main.bundleIdentifier ?? "local.raven-mac", kSecAttrAccount: "login"]
+        [kSecClass: kSecClassGenericPassword, kSecAttrService: Bundle.main.bundleIdentifier ?? "github.harshtandiya.frappe-raven", kSecAttrAccount: "login"]
     }
 
     /// Returns nil when there is no saved login. Can wait for a long time: after a rebuild macOS asks the user.

@@ -10,6 +10,9 @@ enum OtherCopies {
         var processID: pid_t
     }
 
+    /// The app, and what it was called before 0.2, which the dev app still is.
+    private static let families = ["github.harshtandiya.frappe-raven", "local.raven-mac"]
+
     /// Where `url` goes: the copies that run and take it, except this one. Nowhere if it was passed on before, which
     /// is how it comes back when no copy waits for it.
     static func recipients(of url: URL, passedOn: URL?, claiming: [URL], running: [Running], me: pid_t) -> [URL] {
@@ -17,7 +20,8 @@ enum OtherCopies {
         let claiming = Set(claiming.map { $0.resolvingSymlinksInPath().path })
         return running.compactMap { app in
             // Our own identifiers only: any app may claim the scheme.
-            guard app.processID != me, let id = app.bundleID, id == "local.raven-mac" || id.hasPrefix("local.raven-mac."),
+            guard app.processID != me, let id = app.bundleID,
+                  families.contains(where: { id == $0 || id.hasPrefix($0 + ".") }),
                   let bundle = app.bundleURL, claiming.contains(bundle.resolvingSymlinksInPath().path)
             else { return nil }
             return bundle

@@ -47,6 +47,7 @@ final class AppModel {
     /// Set by the main window. Opens it again after the user closed it.
     @ObservationIgnored var openMainWindow: () -> Void = {}
     @ObservationIgnored let notifier = Notifier()
+    @ObservationIgnored let updates = Updates()
     /// A clicked notification can start the app, before there is a session to show it in.
     @ObservationIgnored private var channelToOpen: String?
     /// For the session that is still opening.

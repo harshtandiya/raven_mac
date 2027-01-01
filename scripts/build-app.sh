@@ -1,15 +1,16 @@
 #!/bin/bash
 # scripts/build-app.sh          build/Raven.app: the release build, only if scripts/check-release.sh passes it
 # scripts/build-app.sh debug    "build-dev/Raven Dev.app": for working on it, with its own bundle id and a badged icon
+# scripts/build-app.sh dmg      build/Raven-<version>.dmg from a release build that passed the same gate. Leaves build/Raven.app alone
 # scripts/build-app.sh --check  builds and checks the release, and keeps nothing
 # Ad-hoc signed with the App Sandbox on. A build that fails leaves the old app alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode="${1:-release}"
 case "$mode" in
-  release|--check) config=release ;;
+  release|dmg|--check) config=release ;;
   debug) config=debug ;;
-  *) echo "usage: scripts/build-app.sh [release|debug|--check]" >&2; exit 2 ;;
+  *) echo "usage: scripts/build-app.sh [release|debug|dmg|--check]" >&2; exit 2 ;;
 esac
 
 scripts/swift.sh build -c "$config" --product RavenMac
@@ -44,6 +45,19 @@ fi
 codesign --force --sign - --entitlements scripts/Raven.entitlements "$app"
 if [ "$config" = release ]; then scripts/check-release.sh "$app"; fi
 if [ "$mode" = --check ]; then exit 0; fi
+
+if [ "$mode" = dmg ]; then
+  version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+  mkdir "$tmp/dmg"
+  mv "$app" "$tmp/dmg/"
+  ln -s /Applications "$tmp/dmg/Applications"
+  hdiutil create -quiet -volname Raven -srcfolder "$tmp/dmg" -format ULFO "$tmp/Raven.dmg"
+  hdiutil verify -quiet "$tmp/Raven.dmg"
+  mkdir -p build
+  mv -f "$tmp/Raven.dmg" "build/Raven-$version.dmg"
+  echo "Built build/Raven-$version.dmg"
+  exit 0
+fi
 
 mkdir -p "$(dirname "$out")"
 rm -rf "$out"

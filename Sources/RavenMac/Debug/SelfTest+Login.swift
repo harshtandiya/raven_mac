@@ -50,19 +50,21 @@ extension SelfTest {
     private static func checkOtherCopies() {
         let callback = URL(string: "raven.thecommit.company://oauth?code=c&state=s")!
         let mine = URL(filePath: "/Applications/Raven.app"), other = URL(filePath: "/tmp/build-dev/Raven Dev.app")
-        let stranger = URL(filePath: "/Applications/Other.app"), old = URL(filePath: "/tmp/old/Raven.app")
+        let release = URL(filePath: "/tmp/new/Raven.app"), stranger = URL(filePath: "/Applications/Other.app"), old = URL(filePath: "/tmp/old/Raven.app")
         let running = [
-            OtherCopies.Running(bundleID: "local.raven-mac", bundleURL: mine, processID: 1),
+            OtherCopies.Running(bundleID: "github.harshtandiya.frappe-raven", bundleURL: mine, processID: 1),
             OtherCopies.Running(bundleID: "local.raven-mac" + ".dev", bundleURL: other, processID: 2),
+            OtherCopies.Running(bundleID: "github.harshtandiya.frappe-raven", bundleURL: release, processID: 6),
+            OtherCopies.Running(bundleID: "github.harshtandiya.frappe-ravener", bundleURL: stranger, processID: 7),
             OtherCopies.Running(bundleID: "com.example.other", bundleURL: stranger, processID: 3),
             OtherCopies.Running(bundleID: "local.raven-macros", bundleURL: stranger, processID: 4),
             // Runs, and does not take the scheme.
             OtherCopies.Running(bundleID: "local.raven-mac", bundleURL: old, processID: 5),
         ]
         func to(_ url: URL, passedOn: URL? = nil) -> [URL] {
-            OtherCopies.recipients(of: url, passedOn: passedOn, claiming: [mine, other, stranger], running: running, me: 1)
+            OtherCopies.recipients(of: url, passedOn: passedOn, claiming: [mine, other, release, stranger], running: running, me: 1)
         }
-        check("login: a callback for another copy goes to the other running one of ours only", to(callback) == [other])
+        check("login: a callback for another copy goes to the other running ones of ours only", to(callback) == [other, release])
         check("login: one that comes back is dropped", to(callback, passedOn: callback).isEmpty)
         check("login: a foreign address is never passed on",
               to(URL(string: "https://oauth?code=c&state=s")!).isEmpty && to(URL(string: "other.app://oauth")!).isEmpty)
@@ -73,7 +75,7 @@ extension SelfTest {
         model.handOver = { url, _ in handed.append(url) }
         model.openURL(callback)
         model.openURL(callback)
-        check("login: it is passed on once and not twice", handed == [callback])
+        check("login: it is passed on once to each and not twice", handed == [callback, callback])
     }
 
     /// The wait for the browser, without a site: the request is made here.

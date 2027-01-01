@@ -69,6 +69,7 @@ enum SelfTest {
         ("checkNewChannel", checkNewChannel),
         ("checkSettings", checkSettings),
         ("checkBrowserLogin", checkBrowserLogin),
+        ("checkUpdates", checkUpdates),
         ("checkSearch", checkSearch),
         ("checkAvatarCache", checkAvatarCache),
         ("checkPolls", checkPolls),

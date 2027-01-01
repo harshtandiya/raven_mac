@@ -86,6 +86,7 @@ A check waits for a state, never for a time, and does not depend on which group 
 |---|---|
 | `scripts/build-app.sh` | `build/Raven.app`, replaced only if `scripts/check-release.sh` passes it |
 | `scripts/build-app.sh debug` | `build-dev/Raven Dev.app`: own bundle id, login and preferences, badged icon |
+| `scripts/build-app.sh dmg` | `build/Raven-<version>.dmg`, through the same gate. Leaves `build/Raven.app` alone |
 | `scripts/build-app.sh --check` | Builds and gates the release, keeps nothing |
 
 The owner may have `build/Raven.app` open. Do not rebuild it unless asked, and try changes to
@@ -94,6 +95,11 @@ The owner may have `build/Raven.app` open. Do not rebuild it unless asked, and t
 1. A finished feature goes to the branch `two-tier` and into Raven Dev. The owner tries it there.
 2. Say what only a person can judge: real clicks, motion, sound, the browser, other sites.
 3. `main` and `build/Raven.app` change only when the owner says "ship it". That covers what they have seen, not later work.
+
+A release for other people, also only on "ship it": raise `CFBundleShortVersionString` and `CFBundleVersion` in
+`scripts/Info.plist`, build the DMG from `main`, then
+`gh release create v<version> build/Raven-<version>.dmg --target main --notes-file <notes>`. The tag must be `v` and the
+version in three parts, or the app's update check does not understand it.
 
 ## Git
 

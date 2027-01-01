@@ -341,7 +341,7 @@ struct UIScene {
         view("settings-failed", "saves that failed, and a very long name", width: 500, height: 520) {
             SelfTest.settingsPane(.profile, isFailing: true)
         },
-        view("settings-logged-out", "Settings, General, not logged in", width: 500, height: 210) {
+        view("settings-logged-out", "Settings, General, not logged in", width: 500, height: 280) {
             SelfTest.settingsPane(.general, isLoggedOut: true)
         },
         view("settings-account-logged-out", "Settings, Account, not logged in", width: 500, height: 90) {

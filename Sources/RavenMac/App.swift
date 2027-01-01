@@ -39,6 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func application(_ application: NSApplication, open urls: [URL]) { urls.forEach(model.openURL) }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        #if !DEBUG
+        Task { await model.updates.checkIfDue() }
+        #endif
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -71,6 +77,12 @@ struct AppCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") {
+                model.openMainWindow()
+                Task { await model.updates.check(isAsked: true) }
+            }
+        }
         CommandGroup(replacing: .newItem) {}
         CommandGroup(replacing: .help) {}
         CommandGroup(after: .textEditing) {
@@ -140,6 +152,7 @@ struct RootView: View {
         content
             // Room for the sidebar, the channel and a thread.
             .frame(minWidth: 880, minHeight: 420)
+            .updateAlert(model.updates)
             .onAppear { model.openMainWindow = { openWindow(id: "main") } }
             .onChange(of: appearsActive && model.session != nil, initial: true) { model.session?.isWindowActive = appearsActive }
             .onDisappear { model.session?.isWindowActive = false }

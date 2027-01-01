@@ -8,7 +8,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     var onOpenChannel: (String) -> Void = { _ in }
 
-    private let log = Logger(subsystem: "local.raven-mac", category: "notifications")
+    private let log = Logger(subsystem: "github.harshtandiya.frappe-raven", category: "notifications")
     /// The notification center crashes in a process without a bundle.
     private let center = isTestRun || Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
     /// One notification per message, also when two events tell about it.

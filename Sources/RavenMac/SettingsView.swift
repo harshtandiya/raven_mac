@@ -208,6 +208,7 @@ private struct GeneralSettings: View {
     let account: AccountStore?
     @AppStorage(LocalSettings.appearanceKey, store: LocalSettings.store) private var appearance = Appearance.automatic
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
+    @AppStorage(Updates.automaticKey, store: LocalSettings.store) private var checksForUpdates = true
 
     var body: some View {
         Section {
@@ -238,6 +239,11 @@ private struct GeneralSettings: View {
             Section {
                 account.toggle(.opensChannel, "Open the last channel automatically")
                 account.toggle(.opensDirectMessage, "Open the last direct message automatically")
+            }
+        }
+        Section {
+            Toggle(isOn: $checksForUpdates) {
+                settingLabel("Check for updates automatically", "Asks GitHub for the newest version once a day.")
             }
         }
     }
