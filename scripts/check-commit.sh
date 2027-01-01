@@ -29,6 +29,13 @@ print(", ".join(name for name, value in secrets if value and value.encode() in a
 ')" || die "the search for secrets did not run"
 [ -z "$found" ] || die "the staged changes hold $found"
 
+# Documents are in no build and no check reads them.
+if [ -z "$(git diff --cached --name-only --no-renames "$pushed" -- ':(exclude)*.md')" ]; then
+  echo "only documents changed, the app is not checked"
+  echo "passed: tree $tree"
+  exit
+fi
+
 copy="$(mktemp -d "$PWD/.local/commit.XXXXXX")"
 trap 'rm -rf "$copy"' EXIT
 git archive "$tree" | tar -xf - -C "$copy"
