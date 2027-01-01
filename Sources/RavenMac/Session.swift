@@ -101,13 +101,7 @@ final class Session {
     var onlineIDs: Set<String> = []
     /// Stored link previews keyed by raw URL. Explicit `nil` means server answered "no preview" for this session.
     var linkPreviews: [String: LinkPreview?] = [:]
-    @ObservationIgnored var previewByNormalized: [String: Set<String>] = [:]
-    @ObservationIgnored var pendingPreviewURLs: Set<String> = []
-    @ObservationIgnored var inFlightPreviewURLs: Set<String> = []
-    /// In-flight URLs for which `link_previews_updated` arrived while the request was running.
-    @ObservationIgnored var staleInFlightPreviewURLs: Set<String> = []
-    @ObservationIgnored var failedPreviewURLs: Set<String> = []
-    @ObservationIgnored var pendingPreviewHide: [String: Bool] = [:]
+    let previewQueue = PreviewQueue()
     /// A message to scroll to. A new count asks again.
     var reveal: (id: String, count: Int)?
     /// Per channel jump-to-latest trigger so overlapping latest pages still scroll all the way down.

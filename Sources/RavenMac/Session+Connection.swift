@@ -53,7 +53,7 @@ extension Session {
                 if windows[$0]?.hasNewer == true { refreshSlice($0) } else { load($0) }
             }
             if case .connected(true) = event {
-                failedPreviewURLs = []
+                previewQueue.failedPreviewURLs = []
                 refreshExtras(includeAccount: true)
                 refreshVisiblePolls()
             }

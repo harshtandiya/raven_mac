@@ -20,6 +20,17 @@ extension Message {
     }
 }
 
+/// Which preview links wait, load or failed. Nothing draws from it.
+final class PreviewQueue {
+    var previewByNormalized: [String: Set<String>] = [:]
+    var pendingPreviewURLs: Set<String> = []
+    var inFlightPreviewURLs: Set<String> = []
+    /// In-flight URLs for which `link_previews_updated` arrived while the request was running.
+    var staleInFlightPreviewURLs: Set<String> = []
+    var failedPreviewURLs: Set<String> = []
+    var pendingPreviewHide: [String: Bool] = [:]
+}
+
 extension Session {
     /// Debounce before sending one batched `get_previews` call. Matches the web app's 80 ms window.
     static let previewBatchDelay: Duration = .milliseconds(80)
@@ -32,10 +43,10 @@ extension Session {
         var changed = false
         for (raw, preview) in entries {
             if let existing = next[raw], existing != nil, preview == nil { continue }
-            pendingPreviewURLs.remove(raw)
+            previewQueue.pendingPreviewURLs.remove(raw)
             if let preview {
-                failedPreviewURLs.remove(raw)
-                previewByNormalized[preview.url, default: []].insert(raw)
+                previewQueue.failedPreviewURLs.remove(raw)
+                previewQueue.previewByNormalized[preview.url, default: []].insert(raw)
             }
             if next[raw] != .some(preview) {
                 next[raw] = .some(preview)
@@ -51,11 +62,11 @@ extension Session {
         var added = false
         for message in messages {
             guard let raw = message.previewLink(siteURL: credentials.siteURL) else { continue }
-            if linkPreviews.keys.contains(raw) || pendingPreviewURLs.contains(raw)
-                || inFlightPreviewURLs.contains(raw) || failedPreviewURLs.contains(raw) {
+            if linkPreviews.keys.contains(raw) || previewQueue.pendingPreviewURLs.contains(raw)
+                || previewQueue.inFlightPreviewURLs.contains(raw) || previewQueue.failedPreviewURLs.contains(raw) {
                 continue
             }
-            pendingPreviewURLs.insert(raw)
+            previewQueue.pendingPreviewURLs.insert(raw)
             added = true
         }
         if added { schedulePreviewFlush() }
@@ -67,7 +78,7 @@ extension Session {
         var next = linkPreviews
         var changed = false
         for preview in previews where preview.isDisplayable {
-            guard let raws = previewByNormalized[preview.url] else { continue }
+            guard let raws = previewQueue.previewByNormalized[preview.url] else { continue }
             for raw in raws {
                 if next[raw] != .some(preview) {
                     next[raw] = .some(preview)
@@ -85,13 +96,13 @@ extension Session {
         for message in candidates {
             guard let raw = message.previewLink(siteURL: credentials.siteURL) else { continue }
             if let existing = linkPreviews[raw], existing?.isDisplayable == true { continue }
-            if inFlightPreviewURLs.contains(raw) {
-                staleInFlightPreviewURLs.insert(raw)
+            if previewQueue.inFlightPreviewURLs.contains(raw) {
+                previewQueue.staleInFlightPreviewURLs.insert(raw)
                 continue
             }
-            failedPreviewURLs.remove(raw)
+            previewQueue.failedPreviewURLs.remove(raw)
             linkPreviews.removeValue(forKey: raw)
-            pendingPreviewURLs.insert(raw)
+            previewQueue.pendingPreviewURLs.insert(raw)
             requeued = true
         }
         if requeued { schedulePreviewFlush() }
@@ -104,12 +115,12 @@ extension Session {
         let key = "preview:\(message.id)"
         let previous = message.hideLinkPreview
         updateHideLinkPreview(hidden, on: message.id, in: message.channelID)
-        pendingPreviewHide[message.id] = hidden
+        previewQueue.pendingPreviewHide[message.id] = hidden
         guard busyIDs.insert(key).inserted else { return }
         Task {
             defer { busyIDs.remove(key) }
             var lastKnown = previous
-            while let next = pendingPreviewHide.removeValue(forKey: message.id) {
+            while let next = previewQueue.pendingPreviewHide.removeValue(forKey: message.id) {
                 do {
                     try await client.setLinkPreviewHidden(next, on: message.id)
                     guard !isStopped else { return }
@@ -117,7 +128,7 @@ extension Session {
                     if !next { requestPreviews(for: [message]) }
                 } catch {
                     guard !isStopped else { return }
-                    if pendingPreviewHide[message.id] == nil {
+                    if previewQueue.pendingPreviewHide[message.id] == nil {
                         updateHideLinkPreview(lastKnown, on: message.id, in: message.channelID)
                     }
                     show(notice: "Couldn't update the link preview. \(error.userText)")
@@ -134,21 +145,21 @@ extension Session {
     }
 
     private func schedulePreviewFlush() {
-        guard !isStopped, !hasTimer("previews"), !pendingPreviewURLs.isEmpty else { return }
+        guard !isStopped, !hasTimer("previews"), !previewQueue.pendingPreviewURLs.isEmpty else { return }
         later("previews", after: Self.previewBatchDelay) { self.flushPreviews() }
     }
 
     func flushPreviews() {
-        guard !isStopped, !pendingPreviewURLs.isEmpty else { return }
-        let batch = Array(pendingPreviewURLs.prefix(RavenClient.maxPreviewBatch))
+        guard !isStopped, !previewQueue.pendingPreviewURLs.isEmpty else { return }
+        let batch = Array(previewQueue.pendingPreviewURLs.prefix(RavenClient.maxPreviewBatch))
         for url in batch {
-            pendingPreviewURLs.remove(url)
-            inFlightPreviewURLs.insert(url)
+            previewQueue.pendingPreviewURLs.remove(url)
+            previewQueue.inFlightPreviewURLs.insert(url)
         }
         Task {
             defer {
-                for url in batch { inFlightPreviewURLs.remove(url) }
-                if !pendingPreviewURLs.isEmpty { schedulePreviewFlush() }
+                for url in batch { previewQueue.inFlightPreviewURLs.remove(url) }
+                if !previewQueue.pendingPreviewURLs.isEmpty { schedulePreviewFlush() }
             }
             do {
                 let result = try await client.linkPreviews(for: batch)
@@ -157,18 +168,18 @@ extension Session {
                 var changed = false
                 for url in batch {
                     let preview = result[url] ?? nil
-                    let wasStale = staleInFlightPreviewURLs.remove(url) != nil
+                    let wasStale = previewQueue.staleInFlightPreviewURLs.remove(url) != nil
                     if wasStale, preview?.isDisplayable != true {
                         // Event arrived while this older request was running; ask once more.
-                        failedPreviewURLs.remove(url)
+                        previewQueue.failedPreviewURLs.remove(url)
                         next.removeValue(forKey: url)
-                        pendingPreviewURLs.insert(url)
+                        previewQueue.pendingPreviewURLs.insert(url)
                         changed = true
                         continue
                     }
                     if let preview {
-                        failedPreviewURLs.remove(url)
-                        previewByNormalized[preview.url, default: []].insert(url)
+                        previewQueue.failedPreviewURLs.remove(url)
+                        previewQueue.previewByNormalized[preview.url, default: []].insert(url)
                     }
                     if next[url] != .some(preview) {
                         next[url] = .some(preview)
@@ -180,10 +191,10 @@ extension Session {
                 // Do not retry a failing batch in a tight loop; cleared on reconnect or link_previews_updated.
                 guard !isStopped else { return }
                 for url in batch {
-                    if staleInFlightPreviewURLs.remove(url) != nil {
-                        pendingPreviewURLs.insert(url)
+                    if previewQueue.staleInFlightPreviewURLs.remove(url) != nil {
+                        previewQueue.pendingPreviewURLs.insert(url)
                     } else {
-                        failedPreviewURLs.insert(url)
+                        previewQueue.failedPreviewURLs.insert(url)
                     }
                 }
             }
@@ -192,10 +203,10 @@ extension Session {
 
     #if DEBUG
     func setPreviewForChecks(_ preview: LinkPreview?, for rawURL: String) {
-        if let preview { previewByNormalized[preview.url, default: []].insert(rawURL) }
+        if let preview { previewQueue.previewByNormalized[preview.url, default: []].insert(rawURL) }
         linkPreviews[rawURL] = .some(preview)
     }
-    var pendingPreviewCountForChecks: Int { pendingPreviewURLs.count }
-    var failedPreviewURLsForChecks: Set<String> { failedPreviewURLs }
+    var pendingPreviewCountForChecks: Int { previewQueue.pendingPreviewURLs.count }
+    var failedPreviewURLsForChecks: Set<String> { previewQueue.failedPreviewURLs }
     #endif
 }
