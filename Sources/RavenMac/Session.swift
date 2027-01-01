@@ -47,6 +47,7 @@ final class Session {
     private(set) var selectedID: String? {
         didSet {
             if oldValue != selectedID {
+                if pollFormChannelID == oldValue { pollFormChannelID = nil }
                 releaseUnread()
                 syncInactiveDraftText()
             }
@@ -59,7 +60,10 @@ final class Session {
     /// A thread: beside `selectedID`, or in column 3 when that is nil.
     var thread: OpenThread? {
         didSet {
-            if oldValue?.id != thread?.id { syncInactiveDraftText() }
+            if oldValue?.id != thread?.id {
+                if pollFormChannelID == oldValue?.id { pollFormChannelID = nil }
+                syncInactiveDraftText()
+            }
         }
     }
     /// A click opened it, so its card may come in with motion.
@@ -81,6 +85,8 @@ final class Session {
     /// Who is in a channel, for the faces in its header.
     var memberIDs: [String: [String]] = [:]
     var threadSummaries: [String: ThreadSummary] = [:]
+    /// The conversation the Create Poll form was opened in. It closes when that one leaves the screen.
+    var pollFormChannelID: String?
     /// Poll state by message id, shared by transcript and thread head.
     var polls: [String: PollState] = [:]
     /// Last refusal reason from voting, retracting or closing, shown on the poll card.

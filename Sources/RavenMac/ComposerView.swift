@@ -7,8 +7,6 @@ struct ComposerView: View {
     let channelID: String
     /// The input with the keyboard. By channel, since this view outlives a switch.
     @ViewState private var focusedID: String?
-    /// Non-nil while the Create Poll popover is open, pinned to the conversation that opened it.
-    @ViewState private var pollChannelID: String?
     @ViewState private var insertAtCount = 0
     @ViewState private var mentionPopup = MentionPopupPresenter()
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
@@ -53,7 +51,6 @@ struct ComposerView: View {
         }
         .onDisappear { mentionPopup.close() }
         .onChange(of: channelID) { _, newID in
-            pollChannelID = nil
             mentionPopup.close()
             session.ensureMembersLoadedForMentions(in: newID)
         }
@@ -127,15 +124,16 @@ struct ComposerView: View {
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
                     .help("Emoji & Symbols")
-                Button("Create Poll", systemImage: "chart.bar.xaxis") { pollChannelID = channelID }
+                Button("Create Poll", systemImage: "chart.bar.xaxis") { session.pollFormChannelID = channelID }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
                     .help("Create Poll")
-                    .popover(isPresented: Binding(get: { pollChannelID != nil }, set: { if !$0 { pollChannelID = nil } })) {
-                        if let target = pollChannelID {
-                            CreatePollView(session: session, channelID: target) { pollChannelID = nil }
-                        }
+                    .popover(isPresented: Binding(
+                        get: { session.pollFormChannelID == channelID },
+                        set: { if !$0, session.pollFormChannelID == channelID { session.pollFormChannelID = nil } }
+                    )) {
+                        CreatePollView(session: session, channelID: channelID) { session.pollFormChannelID = nil }
                     }
                 Spacer(minLength: 0)
                 Button {

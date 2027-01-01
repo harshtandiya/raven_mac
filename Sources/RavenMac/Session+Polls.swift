@@ -107,6 +107,8 @@ extension Session {
                 continue
             }
             activePollLoads.insert(messageID)
+            // Cleared as the fetch goes out, so that an update which comes while it is out marks it again.
+            stalePollIDs.remove(messageID)
             let revision = nextPollRevision(for: messageID)
             Task { await finishPollLoad(messageID, revision: revision) }
         }
@@ -128,7 +130,6 @@ extension Session {
         do {
             let poll = try await client.poll(messageID: messageID)
             guard !isStopped, pollRevisions[messageID] == revision else { return }
-            stalePollIDs.remove(messageID)
             polls[messageID] = .loaded(poll)
             // If a lost mutation actually landed on the server, drop its stale error notice.
             if let matches = pendingPollExpectations.removeValue(forKey: messageID), matches(poll) {
@@ -138,7 +139,10 @@ extension Session {
             guard !isStopped, pollRevisions[messageID] == revision else { return }
             pendingPollExpectations.removeValue(forKey: messageID)
             // Keep showing a loaded poll if a background refresh fails.
-            if case .loaded = polls[messageID] { return }
+            if case .loaded = polls[messageID] {
+                stalePollIDs.insert(messageID)
+                return
+            }
             polls[messageID] = .failed(error.userText)
         }
     }

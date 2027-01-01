@@ -463,23 +463,56 @@ extension SelfTest {
             session.stop()
         }
 
-        // Point 2: CreatePollView closes when conversation changes (does not target new channel).
+        // Point 1, more: a channel that was evicted, and an update that comes while a fetch is out.
         do {
             let session = syntheticSession(client: FakeSite.client())
-            let form = CreatePollForm()
-            form.question = "Wrong channel?"
-            form.options[0].text = "A"
-            form.options[1].text = "B"
-            let boundChannel = "general"
-            var closed = 0
-            // Simulate channel switch while form is open.
-            FakeSite.answer("create_poll", #""p-ok""#)
+            session.seed([samplePollMessage(id: "p-ev", channelID: "design")], in: "design")
             session.select("design")
-            await form.create(in: boundChannel, of: session) { closed += 1 }
-            // Check ComposerView closes popover on channelID change (tested via source check below in view test).
-            let composer = ComposerView(session: session, channelID: "general")
-            _ = composer
-            check("p2: form bound to opened channel closes cleanly", closed == 1)
+            FakeSite.answer("get_poll", pollJSON(id: "ev", question: "Ev v1"))
+            session.pollAppeared("p-ev")
+            await wait("p1: poll loaded before eviction") { session.polls["p-ev"]?.poll != nil }
+            session.select("general")
+            // The first connect drops every channel that is not on screen.
+            session.handle(.connected(isReconnect: false))
+            FakeSite.answer("get_poll", pollJSON(id: "ev", question: "Ev v2"))
+            session.pollAppeared("p-ev")
+            await wait("p1: poll of an evicted channel refetches on reappear") {
+                session.polls["p-ev"]?.poll?.question == "Ev v2"
+            }
+
+            FakeSite.hold("get_poll")
+            let before = FakeSite.count("get_poll")
+            session.pollAppeared("p-flight")
+            await wait("p1: fetch is out") { FakeSite.count("get_poll") == before + 1 }
+            session.handle(.pollUpdated(channelID: "design", messageID: "p-flight", pollID: "f"))
+            FakeSite.release("get_poll", pollJSON(id: "f", question: "Old"))
+            await wait("p1: old answer arrives") { session.polls["p-flight"]?.poll?.question == "Old" }
+            session.pollAppeared("p-flight")
+            try? await Task.sleep(for: .milliseconds(80))
+            check("p1: an update during a fetch is not lost", FakeSite.count("get_poll") == before + 2)
+            FakeSite.release("get_poll", pollJSON(id: "f", question: "New"))
+            session.stop()
+        }
+
+        // Point 2: the form belongs to the conversation it was opened in and closes when that one leaves.
+        do {
+            let session = syntheticSession(client: FakeSite.client())
+            session.select("general")
+            session.pollFormChannelID = "general"
+            session.select("general")
+            check("p2: the form stays on the same conversation", session.pollFormChannelID == "general")
+            session.select("design")
+            check("p2: a channel switch closes the form", session.pollFormChannelID == nil)
+            let root = message(1, by: "u1")
+            session.seed([root], in: "design")
+            session.openThread(root)
+            session.pollFormChannelID = "design"
+            session.closeThread()
+            check("p2: closing a thread leaves the channel's form", session.pollFormChannelID == "design")
+            session.openThread(root)
+            session.pollFormChannelID = root.id
+            session.closeThread()
+            check("p2: closing a thread closes its form", session.pollFormChannelID == nil)
             session.stop()
         }
 
@@ -698,6 +731,48 @@ extension SelfTest {
             }
             win.orderOut(nil)
             win.contentView = nil
+
+            // Ticks: kept after a refusal, not carried to another poll.
+            let live = LiveCard.Model(message: msg, state: .loaded(multi))
+            let tWin = offscreenAXWindow(LiveCard(model: live), width: 420, height: 300)
+            func rows() -> [NSView] {
+                findFocusViews(tWin.contentView!).sorted { a, b in
+                    let ay = a.convert(NSPoint(x: 0, y: a.bounds.midY), to: tWin.contentView).y
+                    let by = b.convert(NSPoint(x: 0, y: b.bounds.midY), to: tWin.contentView).y
+                    return tWin.contentView!.isFlipped ? ay < by : ay > by
+                }
+            }
+            func press(_ index: Int) async {
+                let all = rows()
+                if all.indices.contains(index) { click(all[index], in: tWin, leftEdge: index < 3) }
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            for index in [0, 1, 3] { await press(index) }
+            // As the session does it: shown as voted at once, then taken back with the reason.
+            live.isBusy = true
+            live.state = .loaded(Session.applyingVote(["o1", "o2"], by: "u0", to: multi))
+            try? await Task.sleep(for: .milliseconds(80))
+            live.isBusy = false
+            live.state = .loaded(multi)
+            live.notice = "Refused."
+            try? await Task.sleep(for: .milliseconds(150))
+            await press(3)
+            check("p5: a refused vote keeps its ticks (\(live.votes))", live.votes == [["o1", "o2"], ["o1", "o2"]])
+            live.votes = []
+            live.notice = nil
+            var other = multi
+            other.id = "p-other"
+            live.message = samplePollMessage(id: "p-other", question: "Other?", options: ["Alpha", "Beta", "Gamma"])
+            live.state = .loaded(other)
+            try? await Task.sleep(for: .milliseconds(150))
+            await press(3)
+            check("p6: ticks are not carried to another poll (\(live.votes))", live.votes.isEmpty)
+            await press(0)
+            await press(3)
+            check("p6: and the other poll can be ticked (\(live.votes))", live.votes == [["o1"]])
+            tWin.orderOut(nil)
+            tWin.contentView = nil
 
             // Single-choice radio group: click, double-click, and check arrow-key behavior.
             var singleVotes: [[String]] = []
@@ -978,3 +1053,27 @@ extension SelfTest {
     }
 }
 #endif
+
+/// A card whose poll a check changes while it is on a window.
+private struct LiveCard: View {
+    @Observable final class Model {
+        var message: Message
+        var state: PollState
+        var notice: String?
+        var isBusy = false
+        var votes: [[String]] = []
+        init(message: Message, state: PollState) {
+            self.message = message
+            self.state = state
+        }
+    }
+
+    let model: Model
+
+    var body: some View {
+        PollCard(
+            message: model.message, state: model.state, notice: model.notice, isBusy: model.isBusy, canVote: true,
+            users: [:], timeZone: .gmt, load: { _ in throw CancellationError() },
+            onVote: { model.votes.append($0) }, onRetry: {}, onDismissNotice: {})
+    }
+}
