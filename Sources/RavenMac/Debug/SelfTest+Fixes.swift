@@ -40,12 +40,17 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 
     override func startLoading() {
-        let method = String(request.url?.path().split(separator: ".").last ?? "")
+        let full = String(request.url?.path().split(separator: "/").last ?? "")
+        let method = String(full.split(separator: ".").last ?? "")
         let (isHeld, message) = Self.state.withLock { state in
             state.calls[method, default: 0] += 1
-            let isHeld = state.held.contains(method)
-            if isHeld { state.waiting[method, default: []].append(self) }
-            return (isHeld, state.answers[method])
+            if full != method { state.calls[full, default: 0] += 1 }
+            let isHeld = state.held.contains(full) || state.held.contains(method)
+            if isHeld {
+                if state.held.contains(full) { state.waiting[full, default: []].append(self) }
+                if state.held.contains(method) { state.waiting[method, default: []].append(self) }
+            }
+            return (isHeld, state.answers[full] ?? state.answers[method])
         }
         if !isHeld { reply(message) }
     }
@@ -76,6 +81,7 @@ extension SelfTest {
         await checkJumps()
         await checkStopping()
         await checkRedraws()
+        await checkStartup()
     }
 
     /// Counts how often observation callbacks fire when nothing visible changed.
@@ -190,6 +196,108 @@ extension SelfTest {
         check("redraws: equal refreshPresence does not touch onlineIDs", refreshHits == 0)
 
         session.stop()
+    }
+
+    private static func checkStartup() async {
+        let siteURL = URL(string: "http://127.0.0.1:9")!
+        let credentials = Credentials(siteURL: siteURL, apiKey: "k", apiSecret: "s")
+        let meDoc = """
+            {"name": "u0", "full_name": "Alice Tester", "pinned_channels": [{"channel_id": "general"}]}
+            """
+        let usersDoc = #"[{"name": "u0", "full_name": "Alice Tester"}]"#
+        let channelsDoc = """
+            {"channels": [{"name": "general", "channel_name": "general", "type": "Public", "workspace": "Acme"}], "dm_channels": []}
+            """
+        let spacesDoc = """
+            [{"name": "Acme", "type": "Public", "workspace_member_name": "m1"},
+             {"name": "Book Club", "type": "Public"}]
+            """
+        func answerLogin(workspaces: String?) {
+            FakeSite.answer("get_client_id", #"{"sitename": "chat.test", "system_timezone": "UTC"}"#)
+            FakeSite.answer("get_current_raven_user", meDoc)
+            FakeSite.answer("raven.api.raven_users.get_list", usersDoc)
+            FakeSite.answer("get_all_channels", channelsDoc)
+            FakeSite.answer("get_unread_count_for_channels", "[]")
+            FakeSite.answer("get_notifications", "[]")
+            FakeSite.answer("raven.api.workspaces.get_list", workspaces)
+            FakeSite.answer("get_active_users", "[]")
+            FakeSite.answer("get_unread_threads_count", "[]")
+            FakeSite.answer("get_channel_members", "{}")
+        }
+
+        // 1) Normal login: 1 current-user request, pinned & workspaces ready right after open.
+        let client = FakeSite.client()
+        answerLogin(workspaces: spacesDoc)
+        guard let session = try? await Session.open(credentials, notifier: Notifier(), client: client) else {
+            return check("startup: login succeeds", false)
+        }
+        check("startup: login makes one request for the current user",
+              FakeSite.count("get_current_raven_user") == 1)
+        check("startup: login makes one request for workspaces",
+              FakeSite.count("raven.api.workspaces.get_list") == 1)
+        check("startup: pinned channels and workspaces are ready right after open",
+              session.pinnedIDs == ["general"]
+                  && session.workspaces.map(\.id) == ["Acme"]
+                  && session.joinableWorkspaces.map(\.id) == ["Book Club"])
+        session.start()
+        await pause(150)
+        check("startup: start does not refetch current user or workspaces",
+              FakeSite.count("get_current_raven_user") == 1
+                  && FakeSite.count("raven.api.workspaces.get_list") == 1)
+
+        // 2) Reconnect fetches workspaces and pinned channels side by side.
+        let userBefore = FakeSite.count("get_current_raven_user")
+        let spacesBefore = FakeSite.count("raven.api.workspaces.get_list")
+        FakeSite.hold("get_current_raven_user")
+        FakeSite.hold("raven.api.workspaces.get_list")
+        session.handle(.connected(isReconnect: true))
+        await wait("startup: reconnect requests both workspaces and pinned in parallel") {
+            FakeSite.count("get_current_raven_user") == userBefore + 1
+                && FakeSite.count("raven.api.workspaces.get_list") == spacesBefore + 1
+        }
+        FakeSite.release("raven.api.workspaces.get_list", #"[{"name": "Acme", "type": "Public", "workspace_member_name": "m1"}, {"name": "Design", "type": "Public", "workspace_member_name": "m2"}]"#)
+        FakeSite.release("get_current_raven_user", #"{"name": "u0", "full_name": "Alice Tester", "pinned_channels": [{"channel_id": "design"}]}"#)
+        await wait("startup: reconnect updates both workspaces and pinned") {
+            session.workspaces.map(\.id) == ["Acme", "Design"] && session.pinnedIDs == ["design"]
+        }
+
+        // 3) Older reconnect answer must not overwrite a newer pin toggle or workspace join.
+        session.joinableWorkspaces = [Workspace(id: "Book Club", name: "Book Club")]
+        let staleUser = FakeSite.count("get_current_raven_user")
+        let staleSpaces = FakeSite.count("raven.api.workspaces.get_list")
+        session.handle(.connected(isReconnect: true))
+        await wait("startup: stale reconnect calls are out") {
+            FakeSite.count("get_current_raven_user") == staleUser + 1
+                && FakeSite.count("raven.api.workspaces.get_list") == staleSpaces + 1
+        }
+        FakeSite.answer("toggle_pinned_channel", #"{"name": "u0", "pinned_channels": [{"channel_id": "design"}, {"channel_id": "general"}]}"#)
+        session.toggleFavourite("general")
+        await wait("startup: pin toggle finishes") { !session.busyIDs.contains("general") }
+        FakeSite.answer("join_workspace", #"{"name": "m3"}"#)
+        session.join(Workspace(id: "Book Club", name: "Book Club"))
+        await wait("startup: workspace join sends refresh") {
+            FakeSite.count("raven.api.workspaces.get_list") == staleSpaces + 2
+        }
+        // Release the older reconnect answers AFTER the mutations.
+        FakeSite.release("get_current_raven_user", #"{"name": "u0", "full_name": "Alice Tester", "pinned_channels": []}"#)
+        FakeSite.release("raven.api.workspaces.get_list", #"[{"name": "Acme", "type": "Public", "workspace_member_name": "m1"}]"#)
+        FakeSite.release("raven.api.workspaces.get_list", #"[{"name": "Acme", "type": "Public", "workspace_member_name": "m1"}, {"name": "Book Club", "type": "Public", "workspace_member_name": "m3"}]"#)
+        await pause(150)
+        check("startup: older pin answer does not overwrite a toggle",
+              session.pinnedIDs == ["design", "general"])
+        check("startup: older workspace list does not overwrite a join",
+              session.workspaces.map(\.id) == ["Acme", "Book Club"])
+        session.stop()
+
+        // 4) Workspaces failure does not fail login; pins still load.
+        let failingClient = FakeSite.client()
+        answerLogin(workspaces: nil)
+        guard let fallback = try? await Session.open(credentials, notifier: Notifier(), client: failingClient) else {
+            return check("startup: login survives workspace failure", false)
+        }
+        check("startup: workspace failure keeps login and pinned channels",
+              fallback.workspaces.isEmpty && fallback.joinableWorkspaces.isEmpty && fallback.pinnedIDs == ["general"])
+        fallback.stop()
     }
 
     private static func checkPresenceTiming() async {

@@ -176,6 +176,10 @@ final class Session {
     @ObservationIgnored private var unsentMentionReads: Set<String> = []
     @ObservationIgnored private var isSendingMentionReads = false
     @ObservationIgnored private var visibleWhileInactive: [String: Message] = [:]
+    /// Goes up with every local change of `pinnedIDs`, so a refresh fetched before the change is thrown away.
+    @ObservationIgnored var pinnedRevision = 0
+    /// Goes up with every local workspace join, so a list fetched before the join is thrown away.
+    @ObservationIgnored var workspaceRevision = 0
     /// Goes up with every local change of `unread`, so a count fetched before the change is thrown away.
     @ObservationIgnored private(set) var unreadRevision = 0
     @ObservationIgnored private var dividerCanMove: Set<String> = []
@@ -196,13 +200,17 @@ final class Session {
     init(
         credentials: Credentials, site: SiteInfo, me: User, users: [User], channels: [Channel],
         unread: [String: Int], mentions: [String: [String: String]] = [:], notifier: Notifier, client: RavenClient? = nil,
-        profile: Profile? = nil
+        profile: Profile? = nil, pinnedIDs: Set<String> = [], workspaces: [Workspace] = [],
+        joinableWorkspaces: [Workspace] = []
     ) {
         self.credentials = credentials
         self.site = site
         self.me = me
         self.users = Dictionary(users.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         self.unread = unread
+        self.pinnedIDs = pinnedIDs
+        self.workspaces = workspaces
+        self.joinableWorkspaces = joinableWorkspaces
         self.notifier = notifier
         self.client = client ?? RavenClient(credentials: credentials)
         account = AccountStore(
@@ -212,19 +220,26 @@ final class Session {
         addMentions(mentions)
     }
 
-    static func open(_ credentials: Credentials, notifier: Notifier) async throws -> Session {
-        let client = RavenClient(credentials: credentials)
-        async let site = RavenClient.siteInfo(for: credentials.siteURL)
-        async let me = client.currentUserAndProfile()
+    static func open(_ credentials: Credentials, notifier: Notifier, client: RavenClient? = nil) async throws -> Session {
+        let client = client ?? RavenClient(credentials: credentials)
+        async let site = client.siteInfo()
+        async let me = client.currentUserState()
         async let users = client.users()
         async let channels = client.channels()
         async let unread = client.unreadCounts()
         // Older Raven versions do not have it.
         async let mentions = try? client.unreadMentions()
+        // A failure to load workspaces must not fail the login.
+        async let workspaces = try? client.workspaces()
         // The site comes first: its error says more than the failed calls that follow from it.
-        return try await Session(
-            credentials: credentials, site: site, me: me.0, users: users, channels: channels,
-            unread: unread, mentions: mentions ?? [:], notifier: notifier, profile: me.1
+        let (siteInfo, account, userList, channelList, unreadCounts, mentionMap, spaceList) = try await (
+            site, me, users, channels, unread, mentions, workspaces
+        )
+        return Session(
+            credentials: credentials, site: siteInfo, me: account.user, users: userList, channels: channelList,
+            unread: unreadCounts, mentions: mentionMap ?? [:], notifier: notifier, client: client,
+            profile: account.profile, pinnedIDs: account.pinnedIDs,
+            workspaces: spaceList?.joined ?? [], joinableWorkspaces: spaceList?.joinable ?? []
         )
     }
 
@@ -233,7 +248,7 @@ final class Session {
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Receiving messages")
         connect()
         restoreSelection()
-        refreshExtras()
+        refreshExtras(includeAccount: false)
     }
 
     /// Ends the login for good.
@@ -335,7 +350,7 @@ final class Session {
             missingServer = nil
             for id in warmIDs where !visibleIDs.contains(id) { evict(id) }
             visibleIDs.forEach { load($0) }
-            if case .connected(true) = event { refreshExtras() }
+            if case .connected(true) = event { refreshExtras(includeAccount: true) }
             // A report that did not get through while offline goes out now.
             if isWindowActive, lastReport == nil { notePresence() }
             // Channels first: a mention in a channel joined while away counts only when the channel is known.

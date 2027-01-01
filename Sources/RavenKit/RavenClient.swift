@@ -32,6 +32,10 @@ public struct RavenClient: Sendable {
         try await siteInfo(for: siteURL, session: SiteHTTP.sharedSession)
     }
 
+    public func siteInfo() async throws -> SiteInfo {
+        try await Self.siteInfo(for: credentials.siteURL, session: http.session)
+    }
+
     static func siteInfo(for siteURL: URL, session: URLSession) async throws -> SiteInfo {
         do {
             let reply = try await SiteHTTP(siteURL: siteURL, session: session).get("raven.api.raven_mobile.get_client_id")

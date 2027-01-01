@@ -38,8 +38,11 @@ extension RavenClient {
 
     /// Both calls answer with the user's own `Raven User`.
     private func pins(_ reply: Any?) throws -> Set<String> {
-        let user = try decoded(reply) { $0 }
-        return Set(WireObject.list(user.fields["pinned_channels"]).compactMap { $0.string("channel_id") })
+        Self.pinnedIDs(in: try decoded(reply) { $0 })
+    }
+
+    static func pinnedIDs(in user: WireObject) -> Set<String> {
+        Set(WireObject.list(user.fields["pinned_channels"]).compactMap { $0.string("channel_id") })
     }
 
     /// Sorted by id. An open channel has everybody in its workspace.
