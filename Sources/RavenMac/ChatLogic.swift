@@ -6,8 +6,10 @@ struct ChannelWindow {
     /// Confirmed messages, oldest first. Local sends live in `Session.outbox`.
     private(set) var items: [TranscriptItem] = []
     private(set) var hasOlder = false
+    private(set) var hasNewer = false
     private(set) var isLoaded = false
     var isLoadingOlder = false
+    var isLoadingNewer = false
     var error: String?
 
     /// The running load of the latest page. A newer load takes over from an older one.
@@ -39,17 +41,33 @@ struct ChannelWindow {
 
     mutating func finishLoad(_ messages: [Message], hasOlder: Bool) {
         let fresh = messages.map(row)
-        if isLoaded, let oldest = messages.first, overlaps(messages) {
+        if isLoaded, !hasNewer, let oldest = messages.first, overlaps(messages) {
             items = items.filter { $0.message.position < oldest.position } + fresh
         } else {
             items = fresh
             self.hasOlder = hasOlder
         }
+        hasNewer = false
+        isLoadingNewer = false
         isLoaded = true
         loadID = nil
         idsBeforeGap = []
         for event in eventsDuringLoad { patch(event) }
         eventsDuringLoad = []
+    }
+
+    /// Replaces the window with a slice centered on an older message. Live messages pause until the window reaches the present.
+    mutating func replaceAround(_ page: MessagePage) {
+        items = page.messages.map(row)
+        hasOlder = page.hasOlder && !page.messages.isEmpty
+        hasNewer = page.hasNewer && !page.messages.isEmpty
+        isLoaded = true
+        isLoadingOlder = false
+        isLoadingNewer = false
+        loadID = nil
+        idsBeforeGap = []
+        eventsDuringLoad = []
+        error = nil
     }
 
     mutating func failLoad(_ text: String) {
@@ -65,6 +83,15 @@ struct ChannelWindow {
         hasOlder = page.hasOlder && !page.messages.isEmpty
     }
 
+    /// Ignores the page when the window moved on while it was loading.
+    mutating func append(_ page: MessagePage, after anchorID: String) {
+        guard items.last?.message.id == anchorID else { return }
+        let known = Set(items.map(\.message.id))
+        let fresh = page.messages.filter { !known.contains($0.id) }
+        items += fresh.map(row)
+        hasNewer = page.hasNewer && !fresh.isEmpty
+    }
+
     /// A thread I made myself. The server's event for it can take a while.
     mutating func markThread(_ messageID: String) { update(messageID) { $0.isThread = true } }
 
@@ -76,7 +103,8 @@ struct ChannelWindow {
     private mutating func patch(_ event: RealtimeEvent) {
         switch event {
         case .messageCreated(let message):
-            insert(message)
+            // While browsing a historical slice, do not drop live messages into the middle.
+            if !hasNewer { insert(message) }
         case .messageEdited(let edit):
             update(edit.messageID) {
                 $0.html = edit.html

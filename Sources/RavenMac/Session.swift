@@ -71,8 +71,17 @@ final class Session {
     var reveal: (id: String, count: Int)?
     @ObservationIgnored var wantedReveal: String?
     @ObservationIgnored var revealCount = 0
-    /// The row of Notifications or Saved that column 3 was opened from.
+    /// The row of Notifications, Saved or Search that column 3 was opened from.
     var openedRow: String?
+    // State of the Search area.
+    var areaBeforeSearch = Area.directMessages
+    var searchText = ""
+    var searchKind = SearchKind.messages
+    var searchAuthorID: String?
+    var searchChannelID: String?
+    /// Incremented whenever ⌘F / ⇧⌘F / Edit > Find asks the search field to take focus.
+    var searchFocusCount = 0
+    @ObservationIgnored private(set) lazy var searchLoader = makeSearchLoader()
     @ObservationIgnored private(set) lazy var threadList = makeThreadList()
     @ObservationIgnored private(set) lazy var notificationList = makeNotificationList()
     @ObservationIgnored private(set) lazy var savedList = makeSavedList()
@@ -140,6 +149,7 @@ final class Session {
     /// The running loads of a conversation, for those who wait for them.
     @ObservationIgnored private var loadTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var olderTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var newerTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var connection: RealtimeConnection?
     @ObservationIgnored private var connectionWork: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
@@ -225,8 +235,10 @@ final class Session {
         eventsTask?.cancel()
         timers.values.forEach { $0.cancel() }
         timers = [:]
+        searchLoader.cancel()
         loadTasks.values.forEach { $0.cancel() }
         olderTasks.values.forEach { $0.cancel() }
+        newerTasks.values.forEach { $0.cancel() }
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         tellConnection { await $0.stop() }
     }
@@ -724,7 +736,7 @@ final class Session {
 
     /// Fetches the latest messages, and older pages until they meet what is already there.
     @discardableResult func load(_ id: String) -> Task<Void, Never> {
-        let isFirstLoad = windows[id]?.isLoaded != true
+        let isFirstLoad = windows[id]?.isLoaded != true || windows[id]?.hasNewer == true
         let loadID = windows[id, default: ChannelWindow()].beginLoad()
         // ponytail: with more than 90 unread the divider sits at the oldest loaded message.
         let limit = isFirstLoad ? min(max(30, unreadCount(of: id) + 10), 100) : 50
@@ -798,11 +810,57 @@ final class Session {
         return task
     }
 
+    /// Returns the running load, or nil when there is nothing newer to fetch.
+    @discardableResult func loadNewer(in id: String) -> Task<Void, Never>? {
+        guard let window = windows[id], window.isLoaded, window.hasNewer else { return nil }
+        if window.isLoadingNewer { return newerTasks[id] }
+        guard var anchor = window.items.last?.message.id else { return nil }
+        windows[id]?.isLoadingNewer = true
+        let task = Task {
+            do {
+                var page = try await client.messages(in: id, after: anchor, limit: 50)
+                // Also empty when the anchor was deleted, or when the server's tie check reported has_new_messages on the last row.
+                while page.messages.isEmpty, let previous = windows[id]?.items.dropLast().last?.message.id {
+                    let check = try await client.messages(in: id, after: previous, limit: 50)
+                    if check.messages.contains(where: { $0.id == anchor }) {
+                        page = MessagePage(messages: [], hasOlder: false, hasNewer: false)
+                        break
+                    }
+                    windows[id]?.apply(.messageDeleted(channelID: id, messageID: anchor))
+                    anchor = previous
+                    page = check
+                }
+                windows[id]?.append(page, after: anchor)
+                noteAuthors(page.messages)
+            } catch {
+                // Still near the bottom, the transcript would ask again at once.
+                try? await Task.sleep(for: .seconds(3))
+            }
+            windows[id]?.isLoadingNewer = false
+        }
+        newerTasks[id] = task
+        return task
+    }
+
+    /// Leaves a historical slice and jumps back to the present.
+    func jumpToLatest(in id: String) {
+        reveal = nil
+        wantedReveal = nil
+        if windows[id]?.hasNewer == true { load(id) }
+    }
+
+    /// Replaces the channel window with a historical slice centered on an older message.
+    func replaceWindow(_ page: MessagePage, in id: String) {
+        if windows[id] == nil { windows[id] = ChannelWindow() }
+        windows[id]?.replaceAround(page)
+        noteAuthors(page.messages)
+    }
+
     /// A subscription takes a moment to start and has no confirmation, so a live message can be missed.
     private func catchUp(_ id: String, to createdAt: String) {
         guard warmIDs.contains(id) else { return }
         later("catch up \(id)", after: .seconds(2)) {
-            guard let window = self.windows[id], window.isLoaded, window.newestAt < createdAt else { return }
+            guard let window = self.windows[id], window.isLoaded, !window.hasNewer, window.newestAt < createdAt else { return }
             let now = ContinuousClock.now
             if let last = self.lastCatchUp[id], now - last < .seconds(10) { return }
             self.lastCatchUp[id] = now
@@ -854,7 +912,7 @@ final class Session {
             visibleWhileInactive[id] = message
             return
         }
-        guard let window = windows[id], message.createdAt > (readUpTo[id] ?? ""),
+        guard let window = windows[id], !window.hasNewer, message.createdAt > (readUpTo[id] ?? ""),
               window.items.contains(where: { $0.message.id == message.id }) else { return }
         readUpTo[id] = message.createdAt
         setUnread(min(unread[id] ?? 0, ChatLogic.unread(after: message.createdAt, in: window.items, me: me.id)), for: id)
@@ -902,6 +960,7 @@ final class Session {
         let item = TranscriptItem(message: message, state: .sending, id: message.id)
         outbox[id, default: []].append(PendingSend(item: item, sentAfter: window.newestAt))
         drafts[id] = nil
+        if window.hasNewer { load(id) }
         sendNext(in: id)
     }
 
