@@ -776,6 +776,7 @@ enum SelfTest {
             ("checkMentionsLive", { await checkMentionsLive(aliceLogin, bobLogin) }),
             ("checkBrowserLoginLive", { await checkBrowserLoginLive(aliceLogin, bobLogin) }),
             ("checkLinksLive", { await checkLinksLive(aliceLogin, bobLogin, room: room) }),
+            ("checkReactionPickerLive", { await checkReactionPickerLive(aliceLogin, bobLogin, dm: dm) }),
         ])
         for channel in [dm, room] {
             await deleteTestMessages(of: alice, in: channel)

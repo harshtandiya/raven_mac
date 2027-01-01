@@ -24,15 +24,9 @@ extension SelfTest {
             session.stop()
         }
 
-        func rest(_ milliseconds: Int = 150) async {
-            host.layoutSubtreeIfNeeded()
-            try? await Task.sleep(for: .milliseconds(milliseconds))
-            host.layoutSubtreeIfNeeded()
-        }
-        func controller(_ conversation: String) -> TranscriptController? {
-            views(TranscriptNSTableView.self, in: host).compactMap { $0.delegate as? TranscriptController }
-                .first { $0.rows.contains { $0.item?.message.channelID == conversation } }
-        }
+        let stage = Stage(window: window, host: host)
+        func rest(_ milliseconds: Int = 150) async { await stage.rest(milliseconds) }
+        func controller(_ conversation: String) -> TranscriptController? { stage.controller(conversation) }
         func input(_ conversation: String) -> InputTextView? { inputs(in: host).first { $0.channelID == conversation } }
         await wait(until: { controller(main) != nil && controller(thread) != nil && input(main) != nil && input(thread) != nil })
         await rest(700)
@@ -44,37 +38,10 @@ extension SelfTest {
             controller.picker.present = { [unowned picker = controller.picker] in presented.append(picker) }
         }
 
-        func click(_ spot: NSPoint) async {
-            func mouse(_ type: NSEvent.EventType) -> NSEvent {
-                NSEvent.mouseEvent(
-                    with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            }
-            NSApp.postEvent(mouse(.leftMouseUp), atStart: false)
-            // Through the application, as a real one goes, so that the monitors see it.
-            NSApp.sendEvent(mouse(.leftMouseDown))
-            if let up = NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true) { NSApp.sendEvent(up) }
-            await rest()
-        }
-        /// The pointer on a message, so that the toolbar is on it.
-        func hover(_ id: String, in controller: TranscriptController) async {
-            guard let row = controller.rows.firstIndex(where: { $0.item?.message.id == id }) else { return }
-            controller.table.scrollRowToVisible(row)
-            await rest()
-            let rect = controller.table.convert(controller.table.rect(ofRow: row), to: controller.scrollView)
-            controller.pointerLocation = { NSPoint(x: rect.midX, y: rect.midY) }
-            controller.updateHover()
-            await rest()
-            controller.pointerLocation = { nil }
-        }
-        /// Buttons are 31 wide and 1 apart, behind 2 of padding.
-        func slot(_ number: Int, of controller: TranscriptController) -> NSPoint {
-            controller.toolbar.convert(NSPoint(x: 2 + CGFloat(number) * 32 + 15.5, y: controller.toolbar.bounds.midY), to: nil)
-        }
-        func add(_ id: String, in controller: TranscriptController) async {
-            await hover(id, in: controller)
-            await click(slot(4, of: controller))
-        }
+        func click(_ spot: NSPoint) async { await stage.click(spot) }
+        func hover(_ id: String, in controller: TranscriptController) async { await stage.hover(id, in: controller) }
+        func slot(_ number: Int, of controller: TranscriptController) -> NSPoint { stage.slot(number, of: controller) }
+        func add(_ id: String, in controller: TranscriptController) async { await stage.add(id, in: controller) }
         func insert(_ text: Any, into controller: TranscriptController) {
             controller.picker.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
         }
@@ -278,6 +245,114 @@ extension SelfTest {
         waiting.insertText("🎉", replacementRange: NSRange(location: NSNotFound, length: 0))
         try? await Task.sleep(for: .milliseconds(300))
         check("picker: nothing after the window's content is gone", FakeSite.bodies("react").count == seen)
+    }
+
+    /// Alice picks in her real window, through the picker's `insertText`. Bob's own session has to see that emoji.
+    static func checkReactionPickerLive(_ aliceLogin: Credentials, _ bobLogin: Credentials, dm: String) async {
+        guard let alice = try? await Session.open(aliceLogin, notifier: Notifier()),
+              let bob = try? await Session.open(bobLogin, notifier: Notifier())
+        else { return check("picker live: both sessions open", false) }
+        alice.start()
+        bob.start()
+        defer {
+            alice.stop()
+            bob.stop()
+        }
+        bob.select(dm)
+        await wait("picker live: bob has the DM") { bob.windows[dm]?.isLoaded == true }
+        // Subscriptions have no confirmation.
+        try? await Task.sleep(for: .seconds(2))
+        guard let sent = try? await bob.client.send(html: "<p>selftest react to me</p>", to: dm)
+        else { return check("picker live: bob can send", false) }
+        alice.select(dm)
+        guard let (window, host) = realWindow(
+            alice, width: 1000, height: 600, store: UserDefaults(suiteName: "local.raven-mac.picker-check")!)
+        else { return check("picker live: a window off the screen", false) }
+        lookKey(window)
+        let stage = Stage(window: window, host: host)
+        await wait("picker live: alice sees the message") {
+            stage.controller(dm)?.rows.contains { $0.item?.message.id == sent.id } == true
+        }
+        await stage.rest(1000)
+        guard let controller = stage.controller(dm) else { return check("picker live: a transcript", false) }
+        controller.picker.present = {}
+
+        func bobSees() -> [Reaction] { bob.items(in: dm).first { $0.message.id == sent.id }?.message.reactions ?? [] }
+        func pick(_ emoji: String) async {
+            await stage.add(sent.id, in: controller)
+            check("picker live: the button takes the focus", window.firstResponder === controller.picker)
+            controller.picker.insertText(emoji, replacementRange: NSRange(location: NSNotFound, length: 0))
+        }
+        // A skin tone, a family, the longest kind of sequence, a flag, a keycap and a selector.
+        for emoji in ["👍🏽", "👨‍👩‍👧‍👦", "👩🏽‍❤️‍💋‍👨🏻", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "1️⃣", "❤️"] {
+            await pick(emoji)
+            await wait("picker live: bob sees alice's \(emoji)") {
+                bobSees().map { Array($0.value.unicodeScalars) } == [Array(emoji.unicodeScalars)]
+                    && bobSees().first?.userIDs == [alice.me.id]
+            }
+            // Her own app has it too, so the second pick is the toggle a person would make.
+            await wait("picker live: alice has it as well") {
+                alice.items(in: dm).first { $0.message.id == sent.id }?.message.reactions.isEmpty == false
+            }
+            await pick(emoji)
+            await wait("picker live: picking \(emoji) again takes it away") { bobSees().isEmpty }
+        }
+        window.orderOut(nil)
+        window.contentView = nil
+        await delete([sent.id], as: bob)
+    }
+
+    /// The window of a check, and what a person does in it.
+    private struct Stage {
+        let window: NSWindow
+        let host: NSView
+
+        func rest(_ milliseconds: Int = 150) async {
+            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(milliseconds))
+            host.layoutSubtreeIfNeeded()
+        }
+
+        func controller(_ conversation: String) -> TranscriptController? {
+            SelfTest.views(TranscriptNSTableView.self, in: host).compactMap { $0.delegate as? TranscriptController }
+                .first { $0.rows.contains { $0.item?.message.channelID == conversation } }
+        }
+
+        func click(_ spot: NSPoint) async {
+            func mouse(_ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(
+                    with: type, location: spot, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            NSApp.postEvent(mouse(.leftMouseUp), atStart: false)
+            // Through the application, as a real one goes, so that the monitors see it.
+            NSApp.sendEvent(mouse(.leftMouseDown))
+            if let up = NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true) { NSApp.sendEvent(up) }
+            await rest()
+        }
+
+        /// The pointer on a message, so that the toolbar is on it.
+        func hover(_ id: String, in controller: TranscriptController) async {
+            guard let row = controller.rows.firstIndex(where: { $0.item?.message.id == id }) else { return }
+            controller.table.scrollRowToVisible(row)
+            await rest()
+            let rect = controller.table.convert(controller.table.rect(ofRow: row), to: controller.scrollView)
+            controller.pointerLocation = { NSPoint(x: rect.midX, y: rect.midY) }
+            controller.updateHover()
+            await rest()
+            controller.pointerLocation = { nil }
+        }
+
+        /// Buttons are 31 wide and 1 apart, behind 2 of padding.
+        func slot(_ number: Int, of controller: TranscriptController) -> NSPoint {
+            controller.toolbar.convert(NSPoint(x: 2 + CGFloat(number) * 32 + 15.5, y: controller.toolbar.bounds.midY), to: nil)
+        }
+
+        /// A real click on "Add Reaction", the button after the four quick ones.
+        func add(_ id: String, in controller: TranscriptController) async {
+            await hover(id, in: controller)
+            await click(slot(4, of: controller))
+        }
     }
 }
 #endif
