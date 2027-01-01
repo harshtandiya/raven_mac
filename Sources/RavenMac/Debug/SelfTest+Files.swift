@@ -842,12 +842,23 @@ extension SelfTest {
         window.makeFirstResponder(input)
         input.insertText("@Bo", replacementRange: NSRange(location: 0, length: 0))
         check("combo: typing @Bo opens mention popup", popup.isOpen && lastPopup?.items.first?.label == "Bob Builder")
-        input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        check("combo: Return picks mention without triggering send",
+        // Post a clean non-shift keyDown so NSApp.currentEvent isn't left over from an earlier Shift-Return test.
+        func sendCommand(_ selector: Selector) {
+            let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: "",
+                charactersIgnoringModifiers: "", isARepeat: false, keyCode: 0
+            )!
+            NSApp.postEvent(event, atStart: true)
+            _ = NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .default, dequeue: true)
+            input.doCommand(by: selector)
+        }
+        sendCommand(#selector(NSResponder.insertNewline(_:)))
+        check("combo: Return picks mention without triggering send (text='\(draftText)', mentions=\(draftMentions.count), open=\(popup.isOpen), cmds=\(commands))",
               draftText == "@Bob Builder " && draftMentions.count == 1 && !popup.isOpen && commands.isEmpty)
         input.insertText("@Ca", replacementRange: input.selectedRange())
         check("combo: typing @Ca opens mention popup again", popup.isOpen)
-        input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        sendCommand(#selector(NSResponder.cancelOperation(_:)))
         check("combo: Esc closes only popup and does not propagate", !popup.isOpen && commands.isEmpty)
 
         // 4. ⌘V text shifts mention ranges; ⌘V image or file leaves text, mentions, and undo alone.
