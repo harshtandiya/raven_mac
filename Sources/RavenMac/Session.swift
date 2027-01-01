@@ -116,8 +116,11 @@ final class Session {
     var edits: [String: EditTarget] = [:]
     /// Incremented whenever an edit opens, closes, or is replaced so `ChatTextView` clears undo even on identical text.
     var editTokens: [String: Int] = [:]
-    @ObservationIgnored var editRevisions: [String: Int] = [:]
-    @ObservationIgnored var inFlightEditHTML: [String: String] = [:]
+    /// By message id: saves the site has not answered, my edits whose live event has not come,
+    /// and typed text of a refused save while another edit was open.
+    @ObservationIgnored var editSaves: [String: EditSave] = [:]
+    @ObservationIgnored var sentEditHTML: [String: [String]] = [:]
+    @ObservationIgnored var unsavedEdits: [String: Draft] = [:]
     @ObservationIgnored var pendingDeletes: Set<String> = []
     /// Checks replace this so no alert ever opens on screen.
     @ObservationIgnored var confirmDelete: ((Message) -> Void)?
@@ -930,8 +933,13 @@ final class Session {
         }
     }
 
+    /// What waits to be sent. While a message is edited, that is the draft from before the edit.
+    private var unsentDrafts: [String: Draft] {
+        edits.reduce(into: drafts) { $0[$1.key] = $1.value.originalDraft }
+    }
+
     private func syncDrafts() {
-        let nextIDs = Set(drafts.compactMap { id, draft in
+        let nextIDs = Set(unsentDrafts.compactMap { id, draft in
             draft.text.allSatisfy(\.isWhitespace) ? nil : id
         })
         if nextIDs != draftIDs { draftIDs = nextIDs }
@@ -939,7 +947,7 @@ final class Session {
     }
 
     private func syncInactiveDraftText() {
-        let nextText = drafts.reduce(into: [String: String]()) { result, entry in
+        let nextText = unsentDrafts.reduce(into: [String: String]()) { result, entry in
             let (id, draft) = entry
             guard id != selectedID, id != thread?.id, !draft.text.allSatisfy(\.isWhitespace) else { return }
             result[id] = draft.text
@@ -950,7 +958,7 @@ final class Session {
     // MARK: Sending
 
     func canSend(in id: String) -> Bool {
-        guard windows[id]?.isLoaded == true, !mustJoin(id) else { return false }
+        guard windows[id]?.isLoaded == true, !mustJoin(id), edits[id] == nil else { return false }
         return !(drafts[id]?.text ?? "").allSatisfy(\.isWhitespace)
     }
 
@@ -1040,6 +1048,11 @@ final class Session {
     // MARK: Other actions
 
     func reply(to message: Message) {
+        // The composer holds the edit. The reply belongs to the draft that comes back after it.
+        if edits[message.channelID] != nil {
+            edits[message.channelID]?.originalDraft.replyTo = message
+            return show(notice: "Your reply is ready when you save or cancel the edit.")
+        }
         drafts[message.channelID, default: Draft()].replyTo = message
         focusComposer(message.channelID)
     }

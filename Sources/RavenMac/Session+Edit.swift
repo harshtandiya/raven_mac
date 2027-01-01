@@ -2,6 +2,18 @@ import AppKit
 import RavenKit
 
 extension Session {
+    /// A save the site has not answered yet.
+    struct EditSave {
+        /// What the site holds, as far as I know. A failed save goes back to this.
+        var confirmed: Message
+        /// Of the newest save. Older answers say nothing.
+        var number: Int
+        /// A live change came after the newest request went out, so its answer may be older than the row.
+        var changedElsewhere = false
+        var deletedElsewhere = false
+        var task: Task<Void, Never>?
+    }
+
     struct EditTarget: Equatable {
         var messageID: String
         var channelID: String
@@ -11,44 +23,38 @@ extension Session {
         var originalDraft: Draft
         var originalText: String
         var originalMentions: [Mention]
-        var originalHTML: String
+        /// The message as the site holds it, as far as I know.
+        var message: Message
         var changedRemotely = false
         var error: String?
     }
 
     // MARK: Permissions
 
-    /// Editing and deleting require membership in the channel/thread (and DMs are always mine).
+    /// The site lets only members edit and delete. A thread has its own members.
     func canModifyMessages(in id: String) -> Bool {
         if let channel = channels[id] { return channel.isMember || channel.isDirectMessage }
-        if let summary = threadSummaries[id] { return summary.memberIDs.contains(me.id) }
-        return false
+        return threadSummaries[id]?.memberIDs.contains(me.id) == true
     }
 
-    func canEditInline(_ message: Message, state: TranscriptItem.SendState = .sent) -> Bool {
-        guard state == .sent, message.authorID == me.id, canModifyMessages(in: message.channelID) else { return false }
-        if case .editable = message.editInspection { return true }
-        return false
+    func canEditInline(_ message: Message) -> Bool {
+        guard message.authorID == me.id, canModifyMessages(in: message.channelID) else { return false }
+        return message.editableDraft != nil
     }
 
-    func canEditOnWeb(_ message: Message, state: TranscriptItem.SendState = .sent) -> Bool {
-        guard state == .sent, message.authorID == me.id, canModifyMessages(in: message.channelID) else { return false }
-        if case .webOnly = message.editInspection { return true }
-        return false
-    }
-
-    func canDelete(_ message: Message, state: TranscriptItem.SendState = .sent) -> Bool {
-        state == .sent && message.authorID == me.id && message.kind != .system && canModifyMessages(in: message.channelID)
+    func canDelete(_ message: Message) -> Bool {
+        message.authorID == me.id && message.kind != .system && canModifyMessages(in: message.channelID)
     }
 
     // MARK: Opening & canceling an edit
 
     func beginEdit(_ message: Message) {
         let id = message.channelID
-        guard message.authorID == me.id, canModifyMessages(in: id),
-              let editable = message.editableDraft
-        else { return }
+        // Asked again for the open one: what I typed stays.
+        if edits[id]?.messageID == message.id { return focusComposer(id) }
+        guard canEditInline(message), let editable = message.editableDraft else { return }
         let savedDraft = edits[id]?.originalDraft ?? drafts[id] ?? Draft()
+        let unsaved = unsavedEdits.removeValue(forKey: message.id)
         edits[id] = EditTarget(
             messageID: message.id,
             channelID: id,
@@ -56,10 +62,10 @@ extension Session {
             originalDraft: savedDraft,
             originalText: editable.text,
             originalMentions: editable.mentions,
-            originalHTML: message.html
+            message: message
         )
         editTokens[id, default: 0] += 1
-        drafts[id] = Draft(text: editable.text, replyTo: nil, mentions: editable.mentions)
+        drafts[id] = unsaved ?? Draft(text: editable.text, mentions: editable.mentions)
         focusComposer(id)
     }
 
@@ -75,187 +81,166 @@ extension Session {
     func editLastMessage(in id: String) -> Bool {
         guard edits[id] == nil, canModifyMessages(in: id),
               (drafts[id]?.text ?? "").isEmpty,
-              let window = windows[id]
+              // A message still on its way is my newest one: never skip past it.
+              outbox[id]?.isEmpty != false,
+              let last = windows[id]?.items.last(where: { $0.message.authorID == me.id && $0.message.kind != .system }),
+              canEditInline(last.message)
         else { return false }
-        // A pending/failed send at the end is my newest message: never skip past it.
-        if outbox[id]?.isEmpty == false { return false }
-        for item in window.items.reversed() {
-            if item.message.kind == .system { continue }
-            guard item.message.authorID == me.id else { continue }
-            guard item.state == .sent else { return false }
-            if case .editable = item.message.editInspection {
-                beginEdit(item.message)
-                return true
-            }
-            return false
-        }
-        return false
+        beginEdit(last.message)
+        return true
     }
 
     func canSaveEdit(in id: String) -> Bool {
-        guard let target = edits[id], windows[id]?.isLoaded == true, canModifyMessages(in: id) else { return false }
-        // Emptying a plain text message asks to delete; emptying a caption clears it.
-        _ = target
-        return true
+        edits[id] != nil && windows[id]?.isLoaded == true && canModifyMessages(in: id)
     }
 
     // MARK: Saving an edit
 
     func saveEdit(in id: String) {
-        guard let target = edits[id], let window = windows[id] else { return }
+        guard let target = edits[id], canSaveEdit(in: id) else { return }
         let typed = drafts[id] ?? Draft()
-        let (trimmedText, trimmedMentions) = Mention.trimming(typed.text, mentions: typed.mentions)
+        let (text, mentions) = Mention.trimming(typed.text, mentions: typed.mentions)
+        let messageID = target.messageID
+        // The row, or what the edit opened with when a reload left the message out.
+        let shown = loaded(messageID, in: id) ?? target.message
 
-        if trimmedText.isEmpty && !target.hasOtherContent {
-            guard let message = window.items.last(where: { $0.message.id == target.messageID })?.message else {
-                cancelEdit(in: id)
-                return
-            }
-            requestDelete(message)
-            return
-        }
+        // Emptying a plain text message asks to delete; emptying a caption clears it.
+        if text.isEmpty && !target.hasOtherContent { return requestDelete(shown) }
 
+        let html = text.isEmpty ? "" : MessageHTML.compose(text, mentions: mentions)
         // Unchanged text saves nothing and just closes.
-        if typed.text == target.originalText && typed.mentions == target.originalMentions {
-            cancelEdit(in: id)
+        if (typed.text == target.originalText && typed.mentions == target.originalMentions) || Self.sameHTML(html, shown.html) {
+            return cancelEdit(in: id)
+        }
+        cancelEdit(in: id)
+        setText(of: messageID, in: id, html: html, plainText: text, isEdited: true)
+
+        let previous = editSaves[messageID]
+        let number = (previous?.number ?? 0) + 1
+        editSaves[messageID] = EditSave(
+            confirmed: previous?.confirmed ?? shown, number: number,
+            deletedElsewhere: previous?.deletedElsewhere ?? false)
+        sentEditHTML[messageID, default: []].append(html)
+        editSaves[messageID]?.task = Task {
+            // One at a time, so the site takes them in the order I saved them.
+            await previous?.task?.value
+            await sendEdit(html, number: number, target: target, typed: typed)
+        }
+    }
+
+    private func sendEdit(_ html: String, number: Int, target: EditTarget, typed: Draft) async {
+        let (id, messageID) = (target.channelID, target.messageID)
+        guard !isStopped else { return }
+        editSaves[messageID]?.changedElsewhere = false
+        var answer: Message?
+        var failure: (any Error)?
+        do {
+            answer = try await client.edit(messageID, channelID: id, html: html)
+        } catch {
+            failure = error
+            // The answer may be lost although the site did the work: ask what it holds now.
+            if let error = error as? RavenError, error == .offline || error == .badResponse {
+                do {
+                    answer = try await client.message(messageID, channelID: id)
+                } catch RavenError.server(404, _) {
+                    editSaves[messageID]?.deletedElsewhere = true
+                } catch {}
+            }
+        }
+        guard !isStopped, var save = editSaves[messageID] else { return }
+        if let answer {
+            let landed = failure == nil || Self.sameHTML(answer.html, html)
+            // Something else than mine and than what was there: somebody changed it meanwhile.
+            if !landed, !Self.sameHTML(answer.html, save.confirmed.html) { save.changedElsewhere = true }
+            if !save.changedElsewhere || !landed { save.confirmed = answer }
+            if landed { failure = nil }
+        }
+        editSaves[messageID] = save
+        // A newer save follows and carries the text.
+        guard save.number == number else { return }
+        editSaves[messageID] = nil
+
+        guard let failure else {
+            // The answer, or what a live event brought after the request, which is newer.
+            let now = save.confirmed
+            setText(of: messageID, in: id, html: now.html, plainText: now.plainText, isEdited: now.isEdited)
             return
         }
-
-        guard let oldMessage = window.items.last(where: { $0.message.id == target.messageID })?.message else {
-            // Message vanished locally; leave edit without losing typed text.
-            edits[id] = nil
-            editTokens[id, default: 0] += 1
+        sentEditHTML[messageID] = nil
+        var isGone = save.deletedElsewhere
+        if case RavenError.server(404, _) = failure { isGone = true }
+        if isGone {
+            forget(messageID, in: id)
+            keepTyped(typed, after: drafts[id] ?? Draft(), in: id)
             show(notice: "That message was deleted. Your edit is still in the composer.")
             return
         }
-
-        let newHTML = trimmedText.isEmpty ? "" : MessageHTML.compose(trimmedText, mentions: trimmedMentions)
-        if newHTML == target.originalHTML || (!newHTML.isEmpty && MessageHTML.parse(newHTML) == MessageHTML.parse(target.originalHTML)) {
-            cancelEdit(in: id)
-            return
-        }
-        let messageID = target.messageID
-        edits.removeValue(forKey: id)
-        editTokens[id, default: 0] += 1
-        drafts[id] = target.originalDraft.hasNoContent ? nil : target.originalDraft
-
-        let revision = editRevisions[messageID, default: 0] + 1
-        editRevisions[messageID] = revision
-        inFlightEditHTML[messageID] = newHTML
-
-        applyToWindow(.messageEdited(MessageEdit(
-            channelID: id,
-            messageID: messageID,
-            html: newHTML,
-            plainText: trimmedText,
-            isEdited: true,
-            isThread: oldMessage.isThread,
-            reactions: oldMessage.reactions
-        )), in: id)
-
-        Task {
-            do {
-                let updated = try await client.edit(messageID, channelID: id, html: newHTML)
-                guard !isStopped else { return }
-                if inFlightEditHTML[messageID] == newHTML { inFlightEditHTML[messageID] = nil }
-                guard editRevisions[messageID] == revision else { return }
-                applyToWindow(.messageEdited(MessageEdit(
-                    channelID: id,
-                    messageID: messageID,
-                    html: updated.html,
-                    plainText: updated.plainText,
-                    isEdited: updated.isEdited,
-                    isThread: updated.isThread,
-                    reactions: updated.reactions
-                )), in: id)
-            } catch {
-                guard !isStopped else { return }
-                if inFlightEditHTML[messageID] == newHTML { inFlightEditHTML[messageID] = nil }
-                await handleEditFailure(
-                    error, messageID: messageID, channelID: id, revision: revision,
-                    newHTML: newHTML, oldMessage: oldMessage, target: target, typed: typed
-                )
-            }
-        }
+        let confirmed = save.confirmed
+        setText(of: messageID, in: id, html: confirmed.html, plainText: confirmed.plainText, isEdited: confirmed.isEdited)
+        reopen(target, on: confirmed, typed: typed, changedRemotely: save.changedElsewhere || target.changedRemotely, error: failure.userText)
     }
 
-    private func handleEditFailure(
-        _ error: any Error,
-        messageID: String,
-        channelID id: String,
-        revision: Int,
-        newHTML: String,
-        oldMessage: Message,
-        target: EditTarget,
-        typed: Draft
-    ) async {
-        // On a lost answer or network hiccup, check whether the server actually applied the edit.
-        if let ravenError = error as? RavenError, ravenError == .offline || ravenError == .badResponse {
-            if let serverMessage = try? await client.message(messageID, channelID: id) {
-                guard !isStopped, editRevisions[messageID] == revision else { return }
-                if serverMessage.html == newHTML || MessageHTML.parse(serverMessage.html) == MessageHTML.parse(newHTML) {
-                    applyToWindow(.messageEdited(MessageEdit(
-                        channelID: id,
-                        messageID: messageID,
-                        html: serverMessage.html,
-                        plainText: serverMessage.plainText,
-                        isEdited: serverMessage.isEdited,
-                        isThread: serverMessage.isThread,
-                        reactions: serverMessage.reactions
-                    )), in: id)
-                    return
-                }
-                // Server has a different version than both old and new: keep server truth and flag conflict.
-                if serverMessage.html != oldMessage.html {
-                    applyToWindow(.messageEdited(MessageEdit(
-                        channelID: id,
-                        messageID: messageID,
-                        html: serverMessage.html,
-                        plainText: serverMessage.plainText,
-                        isEdited: serverMessage.isEdited,
-                        isThread: serverMessage.isThread,
-                        reactions: serverMessage.reactions
-                    )), in: id)
-                    reopenEdit(target: target, typed: typed, originalHTML: serverMessage.html, changedRemotely: true, error: error.userText)
-                    return
-                }
-            }
-        }
-
-        guard !isStopped, editRevisions[messageID] == revision else { return }
-        applyToWindow(.messageEdited(MessageEdit(
-            channelID: id,
-            messageID: messageID,
-            html: oldMessage.html,
-            plainText: oldMessage.plainText,
-            isEdited: oldMessage.isEdited,
-            isThread: oldMessage.isThread,
-            reactions: oldMessage.reactions
-        )), in: id)
-        reopenEdit(target: target, typed: typed, originalHTML: oldMessage.html, changedRemotely: target.changedRemotely, error: error.userText)
-    }
-
-    private func reopenEdit(target: EditTarget, typed: Draft, originalHTML: String, changedRemotely: Bool, error: String) {
-        let id = target.channelID
-        if edits[id] == nil {
-            // Preserve anything newly typed in the composer while the save was failing.
-            let currentDraft = drafts[id] ?? Draft()
-            let savedDraft = currentDraft.hasNoContent ? target.originalDraft : currentDraft
-            edits[id] = EditTarget(
-                messageID: target.messageID,
-                channelID: id,
-                hasOtherContent: target.hasOtherContent,
-                originalDraft: savedDraft,
-                originalText: target.originalText,
-                originalMentions: target.originalMentions,
-                originalHTML: originalHTML,
-                changedRemotely: changedRemotely,
-                error: error
-            )
+    /// The site refused. The edit comes back with what was typed and why.
+    private func reopen(_ target: EditTarget, on confirmed: Message, typed: Draft, changedRemotely: Bool, error: String) {
+        let (id, messageID) = (target.channelID, target.messageID)
+        let original = confirmed.editableDraft
+        var edit = target
+        edit.message = confirmed
+        edit.originalText = original?.text ?? ""
+        edit.originalMentions = original?.mentions ?? []
+        edit.changedRemotely = changedRemotely
+        edit.error = error
+        if let open = edits[id], open.messageID == messageID {
+            // Open again already, and its text holds mine: only what it is compared with changes.
+            edit.originalDraft = open.originalDraft
+            edits[id] = edit
+        } else if edits[id] == nil {
+            // What was written in the meantime comes back after this edit.
+            edit.originalDraft = drafts[id] ?? Draft()
+            edits[id] = edit
             editTokens[id, default: 0] += 1
             drafts[id] = typed
+        } else {
+            unsavedEdits[messageID] = typed
+            return show(notice: "Couldn't edit message. \(error) Edit it again to get your text back.")
         }
         show(notice: "Couldn't edit message. \(error)")
+    }
+
+    /// Text of an edit that has nowhere to go now. It joins what was in the composer before.
+    private func keepTyped(_ typed: Draft, after before: Draft, in id: String) {
+        var kept = before
+        if kept.text.isEmpty {
+            kept.text = typed.text
+            kept.mentions = typed.mentions
+        } else if !typed.text.isEmpty {
+            let shift = kept.text.utf16.count + 1
+            kept.text += "\n" + typed.text
+            kept.mentions += typed.mentions.map {
+                var mention = $0
+                mention.range.location += shift
+                return mention
+            }
+        }
+        drafts[id] = kept.hasNoContent ? nil : kept
+    }
+
+    private func loaded(_ messageID: String, in id: String) -> Message? {
+        windows[id]?.items.last { $0.message.id == messageID }?.message
+    }
+
+    /// Changes the text of a row and leaves its reactions and thread as they are.
+    private func setText(of messageID: String, in id: String, html: String, plainText: String, isEdited: Bool) {
+        guard let now = loaded(messageID, in: id) else { return }
+        applyToWindow(.messageEdited(MessageEdit(
+            channelID: id, messageID: messageID, html: html, plainText: plainText,
+            isEdited: isEdited, isThread: now.isThread, reactions: now.reactions
+        )), in: id)
+    }
+
+    /// The site rewrites attribute order and quotes, so compare what would be shown.
+    private static func sameHTML(_ a: String, _ b: String) -> Bool {
+        a == b || MessageHTML.parse(a) == MessageHTML.parse(b)
     }
 
     // MARK: Deleting
@@ -293,85 +278,101 @@ extension Session {
         let id = message.channelID
         let messageID = message.id
         guard canDelete(message), pendingDeletes.insert(messageID).inserted else { return }
+        // Saving an empty text ends here: the edit closes and the draft from before comes back.
+        if edits[id]?.messageID == messageID { cancelEdit(in: id) }
 
-        // Close an edit of this message (e.g. triggered by saving empty text).
-        if let edit = edits[id], edit.messageID == messageID {
-            edits.removeValue(forKey: id)
-            editTokens[id, default: 0] += 1
-            drafts[id] = edit.originalDraft.hasNoContent ? nil : edit.originalDraft
-        }
-
-        let snapshot = windows[id]?.items.last(where: { $0.message.id == messageID })?.message ?? message
+        let snapshot = loaded(messageID, in: id) ?? message
         let closedThread = thread?.id == messageID ? thread : nil
-        let savedSummary = threadSummaries[messageID]
-
-        editRevisions[messageID, default: 0] += 1
-        inFlightEditHTML[messageID] = nil
-
+        // Only the row and the thread go at once. Lists and counts follow the site's word.
         applyToWindow(.messageDeleted(channelID: id, messageID: messageID), in: id)
-        forgetMention(messageID)
-        forgetListed(messageID)
-        if closedThread != nil {
-            threadSummaries[messageID] = nil
-            unreadThreads[messageID] = nil
-            threadList.items.removeAll { $0.id == messageID }
-            closeThread()
-        }
+        if closedThread != nil { closeThread() }
 
         Task {
             defer { pendingDeletes.remove(messageID) }
             do {
                 try await client.deleteMessages([messageID])
                 guard !isStopped else { return }
-                threadList.items.removeAll { $0.id == messageID }
-                threadSummaries[messageID] = nil
-                unreadThreads[messageID] = nil
+                editSaves[messageID] = nil
+                forget(messageID, in: id)
             } catch {
-                guard !isStopped else { return }
-                applyToWindow(.messageCreated(snapshot), in: id)
-                if let savedSummary { threadSummaries[messageID] = savedSummary }
-                if let closedThread, thread == nil {
-                    showThread(closedThread, focus: false)
+                // Gone from `pendingDeletes`: a live event said it is deleted.
+                guard !isStopped, pendingDeletes.contains(messageID) else { return }
+                if let error = error as? RavenError, error == .offline || error == .badResponse {
+                    do {
+                        _ = try await client.message(messageID, channelID: id)
+                    } catch RavenError.server(404, _) {
+                        return forget(messageID, in: id)
+                    } catch {}
+                    guard !isStopped, pendingDeletes.contains(messageID) else { return }
                 }
+                applyToWindow(.messageCreated(snapshot), in: id)
+                if let closedThread, thread == nil { showThread(closedThread, focus: false) }
                 show(notice: "Couldn't delete message. \(error.userText)")
             }
         }
     }
 
-    // MARK: Realtime hooks
-
-    func handleRemoteEdit(_ edit: MessageEdit) {
-        editRevisions[edit.messageID, default: 0] += 1
-        let isOwnEcho = inFlightEditHTML[edit.messageID].map {
-            $0 == edit.html || MessageHTML.parse($0) == MessageHTML.parse(edit.html)
-        } ?? false
-        if isOwnEcho { inFlightEditHTML[edit.messageID] = nil }
-        if !isOwnEcho, var active = edits[edit.channelID], active.messageID == edit.messageID, active.originalHTML != edit.html {
-            active.changedRemotely = true
-            active.originalHTML = edit.html
-            edits[edit.channelID] = active
-        }
-        applyToWindow(.messageEdited(edit), in: edit.channelID)
-    }
-
-    func handleRemoteDelete(channelID: String, messageID: String) {
-        editRevisions[messageID, default: 0] += 1
-        inFlightEditHTML[messageID] = nil
-        if edits[channelID]?.messageID == messageID {
-            // Keep what the user typed in the composer so nothing is lost.
-            edits.removeValue(forKey: channelID)
-            editTokens[channelID, default: 0] += 1
-            show(notice: "That message was deleted. Your edit is still in the composer.")
-        }
-        applyToWindow(.messageDeleted(channelID: channelID, messageID: messageID), in: channelID)
+    /// Drops a deleted message from everything that shows it.
+    private func forget(_ messageID: String, in id: String) {
+        applyToWindow(.messageDeleted(channelID: id, messageID: messageID), in: id)
         forgetMention(messageID)
         forgetListed(messageID)
         threadList.items.removeAll { $0.id == messageID }
         threadSummaries[messageID] = nil
         unreadThreads[messageID] = nil
-        if thread?.id == messageID {
-            closeThread()
+        unsavedEdits[messageID] = nil
+        sentEditHTML[messageID] = nil
+        if thread?.id == messageID { closeThread() }
+    }
+
+    // MARK: Realtime hooks
+
+    func handleRemoteEdit(_ edit: MessageEdit) {
+        let (id, messageID) = (edit.channelID, edit.messageID)
+        var shown = edit
+        var sent = sentEditHTML[messageID] ?? []
+        if let index = sent.firstIndex(where: { Self.sameHTML($0, edit.html) }) {
+            // My own edit coming back.
+            let isNewest = index == sent.count - 1
+            sent.removeFirst(index + 1)
+            sentEditHTML[messageID] = sent.isEmpty ? nil : sent
+            editSaves[messageID]?.confirmed.html = edit.html
+            editSaves[messageID]?.confirmed.plainText = edit.plainText
+            editSaves[messageID]?.confirmed.isEdited = edit.isEdited
+            // A newer text of mine is on screen.
+            if !isNewest { return }
+        } else if let save = editSaves[messageID], let newest = sent.last, Self.sameHTML(save.confirmed.html, edit.html),
+                  let now = loaded(messageID, in: id) {
+            // The old text again, with news about reactions or the like: my newer text stays.
+            shown.html = newest
+            shown.plainText = now.plainText
+            shown.isEdited = now.isEdited
+        } else {
+            editSaves[messageID]?.changedElsewhere = true
+            editSaves[messageID]?.confirmed.html = edit.html
+            editSaves[messageID]?.confirmed.plainText = edit.plainText
+            editSaves[messageID]?.confirmed.isEdited = edit.isEdited
+            if var active = edits[id], active.messageID == messageID, !Self.sameHTML(active.message.html, edit.html) {
+                active.changedRemotely = true
+                active.message.html = edit.html
+                edits[id] = active
+            }
         }
+        applyToWindow(.messageEdited(shown), in: id)
+    }
+
+    func handleRemoteDelete(channelID: String, messageID: String) {
+        pendingDeletes.remove(messageID)
+        editSaves[messageID]?.deletedElsewhere = true
+        if let edit = edits[channelID], edit.messageID == messageID {
+            // Keep what was typed, so nothing is lost.
+            let typed = drafts[channelID] ?? Draft()
+            edits[channelID] = nil
+            editTokens[channelID, default: 0] += 1
+            keepTyped(typed, after: edit.originalDraft, in: channelID)
+            show(notice: "That message was deleted. Your edit is still in the composer.")
+        }
+        forget(messageID, in: channelID)
     }
 
     /// Jumps to a quoted message in the same conversation without hanging when it has been deleted.

@@ -85,6 +85,16 @@ struct EditTests {
             // Mismatched mention href/display or inline code with backtick:
             "<p><code>a`b</code></p>",
             "<p><a href=\"mailto:a@example.com\">a@example.com</a></p>",
+            // What the parser shows as plain text but a plain composer would drop:
+            "<p>a <mark>highlight</mark></p>",
+            "<p>x<sup>2</sup> and <kbd>K</kbd></p>",
+            #"<p style="text-align: center">middle</p>"#,
+            #"<p><span style="color: red">red</span></p>"#,
+            #"<p><a href="/app/todo">/app/todo</a></p>"#,
+            #"<p><span class="mention" data-type="userMention">@nobody</span></p>"#,
+            // Saving trims the edges, as sending does.
+            "<p></p><p>after a blank line</p>",
+            "<p>&nbsp;&nbsp;indented</p>",
         ]
         for html in webOnly {
             #expect(MessageHTML.inspectForEdit(html) == .webOnly, "Expected webOnly for: \(html)")

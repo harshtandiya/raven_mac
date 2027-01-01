@@ -48,7 +48,9 @@ public enum MessageHTML {
         if builder.hasUnsupportedMarkup { return .webOnly }
         guard let draft = EditorRoundTrip.draft(from: blocks) else { return .webOnly }
         if draft.text.allSatisfy(\.isWhitespace) { return .unavailable }
-        let composed = compose(draft.text, mentions: draft.mentions)
+        // Saving trims the edges as sending does, so the comparison has to as well.
+        let (text, mentions) = Mention.trimming(draft.text, mentions: draft.mentions)
+        let composed = compose(text, mentions: mentions)
         let reparsed = parse(composed)
         guard EditorRoundTrip.equal(blocks, reparsed) else { return .webOnly }
         return .editable(draft)
@@ -504,7 +506,21 @@ extension MessageHTML {
 
         // MARK: Tags
 
+        /// Tags whose meaning survives a trip through the plain composer. Anything else, such as
+        /// `<mark>`, would be dropped without a trace in the parsed blocks.
+        private static let editableTags: Set<String> = ["p", "div", "br", "a", "span", "code", "pre", "img"]
+
+        private static func isEditable(_ tag: Tag) -> Bool {
+            guard editableTags.contains(tag.name), tag["style"] == nil else { return false }
+            switch tag.name {
+            case "a": return tag["href"].flatMap(MessageHTML.safeLink) != nil
+            case "span": return ["userMention", "channelMention"].contains(tag["data-type"]) && tag["data-id"]?.isEmpty == false
+            default: return true
+            }
+        }
+
         mutating func open(_ tag: Tag) {
+            if !Self.isEditable(tag) { noteUnsupportedMarkup() }
             if preformatted != nil {
                 if preformatted?.text.isEmpty == true { preformatted?.dropsFirstNewline = false }
                 switch tag.name {

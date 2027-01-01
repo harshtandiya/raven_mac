@@ -179,6 +179,267 @@ extension SelfTest {
         await checkDeleteOptimisticAndRollback()
         await checkDeletedQuoteDoesNotHang()
         await checkEditHeightAndScrollPosition()
+        await checkSavesInFlight()
+        await checkRefusedSaveKeepsText()
+        await checkDeletedUnderAnEdit()
+        await checkDeleteLostAndConfirmed()
+        checkEditKeysAndSideEffects()
+    }
+
+    /// A session with these messages loaded in "general".
+    private static func editSession(_ client: RavenClient, _ messages: [Message]) -> Session {
+        let session = syntheticSession(client: client)
+        var window = ChannelWindow()
+        _ = window.beginLoad()
+        window.finishLoad(messages, hasOlder: false)
+        session.setForChecks(window: window, in: "general")
+        return session
+    }
+
+    private static func mine(_ id: String, _ text: String, kind: Message.Kind = .text) -> Message {
+        Message(id: id, channelID: "general", authorID: "u0", kind: kind, html: "<p>\(text)</p>", plainText: text,
+                createdAt: "2026-12-31 10:00:0\(id.dropFirst()).000000")
+    }
+
+    private static func html(_ session: Session, _ id: String) -> String? {
+        session.windows["general"]?.items.first { $0.message.id == id }?.message.html
+    }
+
+    private static func save(_ session: Session, _ message: Message, as text: String) {
+        session.beginEdit(message)
+        session.drafts["general"]?.text = text
+        session.saveEdit(in: "general")
+    }
+
+    private nonisolated static func answer(_ text: String) -> EditFakeSite.Reply {
+        (200, EditFakeSite.messageJSON(id: "m1", channelID: "general", owner: "u0", html: "<p>\(text)</p>", plain: text, isEdited: true), nil)
+    }
+
+    private nonisolated static let refusal: EditFakeSite.Reply = (403, Data(#"{"exc_type":"PermissionError"}"#.utf8), nil)
+
+    private static func edited(_ text: String) -> RealtimeEvent {
+        .messageEdited(MessageEdit(channelID: "general", messageID: "m1", html: "<p>\(text)</p>", plainText: text, isEdited: true, isThread: false, reactions: []))
+    }
+
+    /// Two saves of one message: one request at a time, and no answer brings older text back.
+    private static func checkSavesInFlight() async {
+        let client = EditFakeSite.client { _ in nil }
+        EditFakeSite.hold("PUT")
+        var session = editSession(client, [mine("m1", "zero")])
+        save(session, mine("m1", "zero"), as: "first")
+        await wait("first save goes out") { EditFakeSite.waitingCount("PUT") == 1 }
+        save(session, session.windows["general"]!.items[0].message, as: "second")
+        await editPause(100)
+        check("second save waits for the first", EditFakeSite.waitingCount("PUT") == 1)
+        session.handle(edited("zero"))
+        check("old text with other news leaves my newer text", html(session, "m1") == "<p>second</p>")
+        EditFakeSite.release("PUT", answer("first"))
+        await wait("second save goes out") { EditFakeSite.waitingCount("PUT") == 1 }
+        check("answer to an older save leaves the newer text", html(session, "m1") == "<p>second</p>")
+        session.handle(edited("first"))
+        check("late echo of my older save leaves the newer text", html(session, "m1") == "<p>second</p>")
+        check("late echo of my older save is not a change elsewhere", session.editSaves["m1"]?.changedElsewhere == false)
+        EditFakeSite.release("PUT", answer("second"))
+        await wait("saves settle") { session.editSaves.isEmpty }
+        check("newest save stays", html(session, "m1") == "<p>second</p>" && session.edits["general"] == nil)
+        session.stop()
+
+        let other = EditFakeSite.client { _ in nil }
+        EditFakeSite.hold("PUT")
+        session = editSession(other, [mine("m1", "zero")])
+        save(session, mine("m1", "zero"), as: "first")
+        save(session, session.windows["general"]!.items[0].message, as: "second")
+        await wait("first of two refused saves goes out") { EditFakeSite.waitingCount("PUT") == 1 }
+        EditFakeSite.release("PUT", refusal)
+        await wait("second of two refused saves goes out") { EditFakeSite.waitingCount("PUT") == 1 }
+        check("a refused older save does not disturb the newer one", session.edits["general"] == nil && html(session, "m1") == "<p>second</p>")
+        EditFakeSite.release("PUT", refusal)
+        await wait("both refused saves settle") { session.edits["general"]?.error != nil }
+        check("both saves refused: the site's text is back, not my first try", html(session, "m1") == "<p>zero</p>" && session.drafts["general"]?.text == "second")
+        session.stop()
+    }
+
+    private static func checkRefusedSaveKeepsText() async {
+        var client = EditFakeSite.client { _ in nil }
+        EditFakeSite.hold("PUT")
+        var session = editSession(client, [mine("m1", "one"), mine("m2", "two")])
+
+        // Another message is open when the refusal comes.
+        save(session, mine("m1", "one"), as: "typed for one")
+        session.beginEdit(mine("m2", "two"))
+        await wait("save goes out with another edit open") { EditFakeSite.waitingCount("PUT") == 1 }
+        EditFakeSite.release("PUT", refusal)
+        await wait("refusal is reported") { session.notice?.contains("Edit it again") == true }
+        check("the other edit is left alone", session.edits["general"]?.messageID == "m2" && session.drafts["general"]?.text == "two")
+        session.cancelEdit(in: "general")
+        session.beginEdit(session.windows["general"]!.items[0].message)
+        check("editing it again brings the refused text back", session.drafts["general"]?.text == "typed for one")
+        session.stop()
+
+        // The same message is open again.
+        client = EditFakeSite.client { _ in nil }
+        EditFakeSite.hold("PUT")
+        session = editSession(client, [mine("m1", "one")])
+        save(session, mine("m1", "one"), as: "typed")
+        session.beginEdit(session.windows["general"]!.items[0].message)
+        await wait("save goes out with the same edit open") { EditFakeSite.waitingCount("PUT") == 1 }
+        EditFakeSite.release("PUT", refusal)
+        await wait("refusal marks the open edit") { session.edits["general"]?.error != nil }
+        session.saveEdit(in: "general")
+        await wait("the refused text can be saved again") { EditFakeSite.waitingCount("PUT") == 1 }
+        EditFakeSite.release("PUT", answer("typed"))
+        session.stop()
+
+        // Changed elsewhere, then refused.
+        client = EditFakeSite.client { _ in nil }
+        EditFakeSite.hold("PUT")
+        session = editSession(client, [mine("m1", "one")])
+        session.drafts["general"] = Session.Draft(text: "before")
+        save(session, mine("m1", "one"), as: "typed")
+        await wait("save goes out before a live change") { EditFakeSite.waitingCount("PUT") == 1 }
+        session.handle(edited("web"))
+        session.drafts["general"]?.text = "before, and more"
+        EditFakeSite.release("PUT", refusal)
+        await wait("refusal after a live change reopens") { session.edits["general"]?.error != nil }
+        check("refused save after a live change keeps my text and the site's", session.drafts["general"]?.text == "typed" && html(session, "m1") == "<p>web</p>" && session.edits["general"]?.changedRemotely == true)
+        session.cancelEdit(in: "general")
+        check("what I wrote while the save ran comes back", session.drafts["general"]?.text == "before, and more")
+        session.stop()
+    }
+
+    private static func checkDeletedUnderAnEdit() async {
+        let reply = mine("m9", "parent")
+        let mention = Mention(kind: .user, id: "u1", label: "Bob", range: NSRange(location: 3, length: 4))
+        var client = EditFakeSite.client { _ in nil }
+        var session = editSession(client, [mine("m1", "one")])
+        session.drafts["general"] = Session.Draft(text: "draft", replyTo: reply)
+        session.beginEdit(mine("m1", "one"))
+        session.drafts["general"] = Session.Draft(text: "hi @Bob", mentions: [mention])
+        session.handle(.messageDeleted(channelID: "general", messageID: "m1"))
+        let kept = session.drafts["general"]
+        check("deleted under an edit: the draft from before and the edit both stay",
+              kept?.text == "draft\nhi @Bob" && kept?.replyTo?.id == "m9")
+        check("deleted under an edit: a mention moves with its text",
+              kept?.mentions.first.map { (kept!.text as NSString).substring(with: $0.range) } == "@Bob")
+        session.stop()
+
+        // The delete was missed: the save finds out.
+        client = EditFakeSite.client { _ in
+            (404, Data(#"{"exc_type":"DoesNotExistError"}"#.utf8), nil)
+        }
+        session = editSession(client, [mine("m1", "one")])
+        save(session, mine("m1", "one"), as: "typed")
+        await wait("save of a deleted message ends") { session.editSaves.isEmpty }
+        check("save of a deleted message keeps the text and drops the row", session.edits["general"] == nil && session.drafts["general"]?.text == "typed" && html(session, "m1") == nil)
+        session.stop()
+    }
+
+    private static func checkDeleteLostAndConfirmed() async {
+        let lost: EditFakeSite.Reply = (0, nil, URLError(.networkConnectionLost))
+        var client = EditFakeSite.client { [lost] request -> EditFakeSite.Reply? in
+            request.httpMethod == "GET" ? (404, Data(#"{"exc_type":"DoesNotExistError"}"#.utf8), nil) : lost
+        }
+        var session = editSession(client, [mine("m1", "one")])
+        session.deleteMessage(mine("m1", "one"))
+        await wait("lost delete answer asks the site") { session.pendingDeletes.isEmpty }
+        check("lost answer to a delete that worked: the row stays gone", html(session, "m1") == nil && session.notice == nil)
+        session.stop()
+
+        client = EditFakeSite.client { [lost] request -> EditFakeSite.Reply? in request.httpMethod == "GET" ? answer("one") : lost }
+        session = editSession(client, [mine("m1", "one")])
+        session.deleteMessage(mine("m1", "one"))
+        await wait("lost delete answer, message still there") { session.pendingDeletes.isEmpty }
+        check("lost answer to a delete that did not happen: the row is back", html(session, "m1") == "<p>one</p>" && session.notice?.contains("Couldn't delete") == true)
+        session.stop()
+
+        client = EditFakeSite.client { _ in nil }
+        EditFakeSite.hold("POST")
+        session = editSession(client, [mine("m1", "one")])
+        session.deleteMessage(mine("m1", "one"))
+        await wait("delete is held") { EditFakeSite.waitingCount("POST") == 1 }
+        session.handle(.messageDeleted(channelID: "general", messageID: "m1"))
+        EditFakeSite.release("POST", lost)
+        await editPause(150)
+        check("a delete the live event confirmed is not undone by a lost answer", html(session, "m1") == nil && session.notice == nil)
+        session.stop()
+
+        // A thread's first message: the panel closes, and comes back when the site refuses.
+        client = EditFakeSite.client { _ in refusal }
+        EditFakeSite.hold("POST")
+        var root = mine("m1", "one")
+        root.isThread = true
+        session = editSession(client, [root])
+        session.select("general", focus: false)
+        session.openThread(root)
+        session.deleteMessage(root)
+        check("deleting a thread's first message closes the thread", session.thread == nil)
+        await wait("thread delete is held") { EditFakeSite.waitingCount("POST") == 1 }
+        EditFakeSite.release("POST", refusal)
+        await wait("refused delete reopens the thread") { session.thread?.id == "m1" }
+        session.stop()
+    }
+
+    private static func checkEditKeysAndSideEffects() {
+        let session = editSession(EditFakeSite.client { _ in nil }, [mine("m1", "one")])
+
+        session.beginEdit(mine("m1", "one"))
+        check("an edit with nothing typed before shows no draft in the sidebar", !session.draftIDs.contains("general"))
+        session.drafts["general"]?.text = "changed"
+        session.beginEdit(mine("m1", "one"))
+        check("Edit again on the open message keeps what I typed", session.drafts["general"]?.text == "changed")
+        check("nothing can be sent while editing", !session.canSend(in: "general"))
+        session.reply(to: mine("m2", "two"))
+        check("Reply during an edit leaves the edit", session.edits["general"]?.messageID == "m1" && session.drafts["general"]?.replyTo == nil)
+        session.cancelEdit(in: "general")
+        check("Reply during an edit is there afterwards", session.drafts["general"]?.replyTo?.id == "m2")
+
+        // A thread has its own members.
+        session.threadSummaries["m1"] = ThreadSummary(memberIDs: ["u1"], replyCount: 1)
+        check("no edit in a thread I am not in", !session.canModifyMessages(in: "m1"))
+        session.threadSummaries["m1"] = ThreadSummary(memberIDs: ["u0"], replyCount: 1)
+        check("edit in a thread I am in", session.canModifyMessages(in: "m1"))
+
+        // ↑ reaches the session only from an empty field.
+        var commands: [Selector] = []
+        let box = TextBox(text: "two\nlines")
+        let view = ChatTextView(
+            text: Binding { box.text } set: { box.text = $0 }, mentions: .constant([]),
+            placeholder: "Message", channelID: "general"
+        ) { commands.append($0); return true }
+        let coordinator = view.makeCoordinator()
+        let text = NSTextView()
+        text.string = box.text
+        let movedInText = !coordinator.textView(text, doCommandBy: #selector(NSResponder.moveUp(_:)))
+        check("↑ with text in the composer moves the cursor", movedInText && commands.isEmpty)
+        text.string = ""
+        _ = coordinator.textView(text, doCommandBy: #selector(NSResponder.moveUp(_:)))
+        check("↑ in an empty composer is asked for", commands == [#selector(NSResponder.moveUp(_:))])
+
+        // Return in the alert, as AppKit lays it out.
+        let alert = Session.makeDeleteAlert()
+        alert.layout()
+        check("no button of the delete alert takes Return", !alert.buttons.contains { $0.keyEquivalent == "\r" })
+
+        var asked: String?
+        session.confirmDelete = { asked = $0.id }
+        let model = TranscriptModel()
+        model.currentUserID = "u0"
+        model.canModifyMessages = true
+        let controller = TranscriptController(model: model)
+        controller.update(TranscriptView(
+            channelID: "general", items: [], users: [:], channelNames: [:], currentUserID: "u0", timeZone: .gmt,
+            hasOlder: false, isLoadingOlder: false, firstUnreadID: nil, threads: [:], onlineIDs: [],
+            canCreateThread: false, canModifyMessages: true, editingMessageID: nil, openThreadID: nil, reveal: nil,
+            actions: TranscriptActions(
+                loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
+                openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in }, loadData: { _ in Data() },
+                createThread: { _ in }, threadAppeared: { _ in }, delete: session.requestDelete)))
+        let row = TranscriptRow(id: "message m1", content: .message(TranscriptItem(message: mine("m1", "one"), id: "m1"), date: .now, isFirst: true))
+        if let item = controller.menuForChecks(row)?.items.first(where: { $0.title == "Delete…" }), let action = item.action {
+            NSApp.sendAction(action, to: item.target, from: item)
+        }
+        check("Delete… in the menu asks first", asked == "m1" && html(session, "m1") != nil)
+        session.stop()
     }
 
     private static func checkDeleteAlertConfig() {
@@ -297,7 +558,18 @@ extension SelfTest {
 
         session.beginEdit(msg)
         session.saveEdit(in: "general")
-        check("unchanged save closes edit without network call", session.edits["general"] == nil && session.drafts["general"]?.text == "keep me" && EditFakeSite.calls().isEmpty)
+        check("unchanged save closes edit without network call", session.edits["general"] == nil && session.drafts["general"]?.text == "keep me" && session.editSaves.isEmpty)
+
+        session.beginEdit(msg)
+        session.drafts["general"]?.text = "same text  \n"
+        session.saveEdit(in: "general")
+        check("added space at the end saves nothing", session.edits["general"] == nil && session.editSaves.isEmpty)
+
+        session.beginEdit(msg)
+        session.handle(.messageEdited(MessageEdit(channelID: "general", messageID: "m1", html: "<p>web</p>", plainText: "web", isEdited: true, isThread: false, reactions: [])))
+        session.saveEdit(in: "general")
+        check("closing an untouched edit after a live change does not save the old text",
+              session.edits["general"] == nil && EditFakeSite.calls().isEmpty && session.windows["general"]?.items.last?.message.html == "<p>web</p>")
 
         var deleteAsked: Message?
         session.confirmDelete = { deleteAsked = $0 }
@@ -607,6 +879,8 @@ extension SelfTest {
             check("bob sees edit and (edited) live without reload", bob.windows[room]?.items.first { $0.message.id == sent.id }?.message.isEdited == true)
 
             // 2) Bob quotes it, Alice deletes it; Bob sees it vanish live and quote stays readable.
+            // The site tells others about an edit before it commits it, and a send at that moment is refused.
+            await wait("alice's save is answered") { alice.editSaves[sent.id] == nil }
             if let reply = try? await bob.client.send(html: "<p>selftest quote reply</p>", to: room, replyingTo: sent.id) {
                 createdBob.append(reply.id)
                 await wait("bob receives reply with quote") { bob.windows[room]?.items.contains { $0.message.id == reply.id } == true }
