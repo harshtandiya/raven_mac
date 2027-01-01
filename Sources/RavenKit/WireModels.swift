@@ -135,11 +135,14 @@ extension Message.Quote {
 }
 
 extension MessagePage {
-    /// Expects the reply of `get_messages` or `get_older_messages`.
+    /// Expects the reply of `get_messages`, `get_older_messages` or `get_newer_messages`.
     init?(_ reply: Any?, channelID: String) {
         guard let page = WireObject(reply), page.fields["messages"] is [Any] else { return nil }
         let messages = WireObject.list(page.fields["messages"]).compactMap { Message($0, channelID: channelID) }
-        self.init(messages: messages.reversed(), hasOlder: !messages.isEmpty && page.flag("has_old_messages") ?? false,
+        self.init(
+            messages: messages.reversed(),
+            hasOlder: !messages.isEmpty && (page.flag("has_old_messages") ?? false),
+            hasNewer: !messages.isEmpty && (page.flag("has_new_messages") ?? false),
             lastVisit: page.string("last_visit"))
     }
 }
