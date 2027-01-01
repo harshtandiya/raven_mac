@@ -12,8 +12,10 @@ enum LocalSettings {
     static let returnKey = "returnAddsLine"
     static let reactionsKey = "quickReactions"
     static let defaultReactions = "👍 ✅ 👀 🎉"
-    /// A test run has a place of its own, so that it cannot change what someone chose.
-    static let store: UserDefaults = isTestRun ? UserDefaults(suiteName: "local.raven-mac.test")! : .standard
+    /// A test run has a place of its own, so that it cannot change what someone chose. One per process, in the
+    /// temporary folder: runs side by side must not see each other's choices, or the ones of the run before.
+    static let store: UserDefaults = isTestRun
+        ? UserDefaults(suiteName: NSTemporaryDirectory() + "raven-test-\(ProcessInfo.processInfo.processIdentifier)")! : .standard
 
     static var returnAddsLine: Bool { store.bool(forKey: returnKey) }
 

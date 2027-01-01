@@ -24,21 +24,54 @@ A native macOS client for a Raven site. Agents do the work, the owner looks at t
    `--list` names the scenes. `--before` first, and later runs show before and after, and what did not change.
    `--theme file.json` tries colors, `cardRadius` and `gap` without a build. `--size WxH` for another window.
 3. Look at the pictures. Every one you touched.
-4. `scripts/check.sh` (`--live` adds the local test server). One line per suite, logs in `.local/logs/`.
+4. `scripts/check.sh --only <group>` runs the checks of what you changed. Logs in `.local/logs/`.
+
+The full `scripts/check.sh --live` runs once, when the work is done. Not after each change.
 
 A new state worth looking at gets a scene in `Debug/Scenes.swift`. New logic gets a check.
 Motion cannot be judged from a picture: say what only a person can judge.
+
+## Planning a feature
+
+Before any code, in this order:
+
+1. **Look at the original.** How does Raven on the web do it, and what does its server allow? The server code is the truth.
+2. **Show the owner a picture** of anything new they will look at: two or three mockups, and they pick one.
+   Small fixes to a screen that exists need no mockup.
+3. **Try the risky part for real.** Name the one thing most likely to fail on the owner's Mac (their default browser,
+   the sandbox, the Keychain, a system dialog) and test it in minutes, before the design depends on it.
+   Example: one look at the default browser's `Info.plist` shows that `ASWebAuthenticationSession` opens Safari instead.
+4. **Cut it into pieces the owner can try.** One feature, one commit, one look in Raven Dev. Never five at once.
+
+If the tools for a job are slow, fix the tools first.
+
+## Several builders at once
+
+- **One job each.** A job that touches unrelated screens is two jobs.
+- **One copy each:** `scripts/lane.sh <name>`. Nobody waits for, or breaks on, another's half-finished edit.
+- **The brief** says: the goal, the files, what must not change, the checks to add, which groups to run with `--only`,
+  and what to report: what is done, results, pictures, edits outside the files, what is not verified.
+- **A builder** makes no commits, does not sleep to wait for others, and reports what it could not verify.
+- **The lead** reviews the code and every picture, merges one lane at a time, and runs `scripts/check-commit.sh`.
+  Look at running builders every two minutes, and step in when one is stuck.
+
+## Flaky checks
+
+Run the check again, alone: `scripts/check.sh --only <group> --repeat 2`. Two runs are enough.
+Only if they differ, run a third. A check that differs has a cause: find it. Do not rerun until it passes.
 
 ## Hard rules
 
 - **Apple UI only.** Standard SwiftUI and AppKit controls with built-in styles. Draw by hand only what Apple
   has no control for. `PressStyle` in `Theme.swift` is the press feedback of our own plain buttons.
-- **No packages.** Foundation, SwiftUI, AppKit, Network, Security, UserNotifications.
+- **No packages.** Only what ships with macOS, such as SwiftUI, AppKit, Network, CryptoKit and Security.
 - **Sandbox on**, with the entitlements in `scripts/Raven.entitlements` and no others.
 - **Development code only in `Debug/`**, each file wholly inside `#if DEBUG`. A hook in another file is one
   line inside `#if DEBUG`, and its name ends in `ForChecks`. Nothing marked `TEMP:` may stay.
 - **Never start the debug binary without a test variable**, and never put a window on the owner's screen,
   take focus or use the mouse. The scripts set the variables. Every run has a time limit.
+- **The owner's real account is logged in** to Raven and Raven Dev. Never click, type or send there, never read the
+  Keychain. Do not open either app: that can mark messages as read. Say that a build is ready, the owner opens it.
 - **Test only against `.local/server.sh`** (`raven-mac.localhost:8018`). Never another site. Never print keys.
   Delete what your tests create.
 - `@ViewState`, not `@State`: the macro plugin ships only with Xcode. Build through `scripts/`.
@@ -53,11 +86,15 @@ Motion cannot be judged from a picture: say what only a person can judge.
 | `scripts/build-app.sh --check` | Builds and gates the release, keeps nothing |
 
 The owner may have `build/Raven.app` open. Do not rebuild it unless asked, and try changes to
-`build-app.sh` in a copy of the repo. The owner opens the apps, not you.
+`build-app.sh` in a copy of the repo.
+
+1. A finished feature goes to the branch `two-tier` and into Raven Dev. The owner tries it there.
+2. Say what only a person can judge: real clicks, motion, sound, the browser, other sites.
+3. `main` and `build/Raven.app` change only when the owner says "ship it". That covers what they have seen, not later work.
 
 ## Git
 
-- Commit and push only when asked.
-- Commit only a snapshot that was exported, built and tested on its own: a clean copy of exactly what the
-  commit holds, not the working tree that others are still changing.
+- The lead commits finished work and pushes it to `two-tier` as it goes. Builders never do. Never force a push.
+- Commit only what `scripts/check-commit.sh` passed: it builds and tests a clean copy of exactly what is staged,
+  and looks for keys and passwords in it.
 - Never commit `.local/`, `.build/`, `build/` or `build-dev/`.

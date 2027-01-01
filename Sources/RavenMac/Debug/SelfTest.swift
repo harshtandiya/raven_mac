@@ -8,6 +8,7 @@ import SwiftUI
 /// Each run has a time limit (`Watchdog`). No window ever appears.
 enum SelfTest {
     private static var failures = 0
+    private static var count = 0
     /// A `ui.sh` run borrows the helpers, and only wants to hear about what failed.
     static var isQuiet = false
     static var snapshotFolder: URL {
@@ -30,28 +31,7 @@ enum SelfTest {
             case "transcript":
                 failures = await TranscriptCheck.run(snapshots: snapshotFolder)
             default:
-                checkWindow()
-                checkSends()
-                checkUnreadAndNotifications()
-                checkOrdering()
-                await checkThreads()
-                await checkThreadViews()
-                checkAreas()
-                await checkUnread()
-                await checkLists()
-                await checkColumns()
-                await checkStateFixes()
-                await checkFocusAndColumns()
-                await checkSidebar()
-                await checkListLooks()
-                await checkWrappedDraft()
-                await checkRealWindow()
-                await checkInput()
-                await checkMessages()
-                await checkPanePolish()
-                await checkNewChannel()
-                await checkSettings()
-                await checkBrowserLogin()
+                await run(groups)
             }
             print(failures == 0 ? "All checks passed" : "\(failures) checks FAILED")
             exit(failures == 0 ? 0 : 1)
@@ -60,9 +40,46 @@ enum SelfTest {
         exit(1)
     }
 
+    /// Every group of checks, in the order they run. `scripts/check.sh --only` reads the names here.
+    private static var groups: [(name: String, run: () async -> Void)] {[
+        ("checkWindow", checkWindow),
+        ("checkSends", checkSends),
+        ("checkUnreadAndNotifications", checkUnreadAndNotifications),
+        ("checkOrdering", checkOrdering),
+        ("checkThreads", checkThreads),
+        ("checkThreadViews", checkThreadViews),
+        ("checkAreas", checkAreas),
+        ("checkUnread", checkUnread),
+        ("checkLists", checkLists),
+        ("checkColumns", checkColumns),
+        ("checkStateFixes", checkStateFixes),
+        ("checkFocusAndColumns", checkFocusAndColumns),
+        ("checkSidebar", checkSidebar),
+        ("checkListLooks", checkListLooks),
+        ("checkWrappedDraft", checkWrappedDraft),
+        ("checkRealWindow", checkRealWindow),
+        ("checkInput", checkInput),
+        ("checkMessages", checkMessages),
+        ("checkPanePolish", checkPanePolish),
+        ("checkNewChannel", checkNewChannel),
+        ("checkSettings", checkSettings),
+        ("checkBrowserLogin", checkBrowserLogin),
+    ]}
+
+    /// `RAVEN_ONLY=settings,unread` leaves only the groups whose name has one of those words in it.
+    private static func run(_ groups: [(name: String, run: () async -> Void)]) async {
+        let only = ProcessInfo.processInfo.environment["RAVEN_ONLY"]?.lowercased().split(separator: ",") ?? []
+        let before = count
+        for group in groups where only.isEmpty || only.contains(where: { group.name.lowercased().contains($0) }) {
+            await group.run()
+        }
+        if count == before { check("something ran, of: \(groups.map(\.name).joined(separator: " "))", false) }
+    }
+
     static func check(_ name: String, _ isTrue: Bool) {
         if !isTrue || !isQuiet { print(isTrue ? "ok    \(name)" : "FAIL  \(name)") }
         Watchdog.note("the step after the check \"\(name)\"")
+        count += 1
         if !isTrue { failures += 1 }
     }
 
@@ -737,13 +754,16 @@ enum SelfTest {
               let dm = alice.channels.values.first(where: { $0.isDirectMessage && $0.peerID == bob.me.id })?.id,
               let room = alice.channels.values.first(where: { $0.name == "general" && $0.kind == .public && !$0.isDirectMessage && $0.isMember && bob.channels[$0.id]?.isMember == true })?.id
         else { return check("both sessions open and share a DM and a channel", false) }
-        await checkSessions(alice, bob, dm: dm, room: room)
-        await checkThreadsLive(aliceLogin, bobLogin, room: room)
-        await checkFirstMessage(alice, bob, dm: dm)
-        await checkLogin(aliceLogin)
-        await checkNewChannelLive(aliceLogin, bobLogin)
-        await checkSettingsLive(aliceLogin)
-        await checkBrowserLoginLive(aliceLogin, bobLogin)
+        // The names end in "Live". Each group needs only the two opened sessions, so any of them can run alone.
+        await run([
+            ("checkSessionsLive", { await checkSessions(alice, bob, dm: dm, room: room) }),
+            ("checkThreadsLive", { await checkThreadsLive(aliceLogin, bobLogin, room: room) }),
+            ("checkFirstMessageLive", { await checkFirstMessage(alice, bob, dm: dm) }),
+            ("checkLoginLive", { await checkLogin(aliceLogin) }),
+            ("checkNewChannelLive", { await checkNewChannelLive(aliceLogin, bobLogin) }),
+            ("checkSettingsLive", { await checkSettingsLive(aliceLogin) }),
+            ("checkBrowserLoginLive", { await checkBrowserLoginLive(aliceLogin, bobLogin) }),
+        ])
         for channel in [dm, room] {
             await deleteTestMessages(of: alice, in: channel)
             await deleteTestMessages(of: bob, in: channel)

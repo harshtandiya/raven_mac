@@ -104,14 +104,18 @@ extension SelfTest {
     }
 
     private static func checkPanes() async {
-        let widths = ["listWidth", "threadWidth"]
-        func forget() { widths.forEach(UserDefaults.standard.removeObject(forKey:)) }
-        forget()
-        defer { forget() }
+        // A store of this process's own: two runs side by side must not read each other's widths.
+        // Named by a path, so its file is in the temporary folder and not in ~/Library/Preferences.
+        let suite = URL.temporaryDirectory.appending(path: "raven-panes-\(getpid())").path
+        let store = UserDefaults(suiteName: suite)!
+        defer {
+            store.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(atPath: suite + ".plist")
+        }
 
         var (session, root) = seededSession()
         session.select("dm1")
-        guard var (window, host) = realWindow(session, width: 1400, height: 700) else { return }
+        guard var (window, host) = realWindow(session, width: 1400, height: 700, store: store) else { return }
         (window as? OffscreenWindow)?.looksKey = true
         session.openThread(root)
         await settle(900)
@@ -131,7 +135,7 @@ extension SelfTest {
         print("      panes: thread text \(pane) → \(thread())")
         check("panes: the thread can be resized", abs(thread() - pane - 60) < 1)
         check("panes: the widths are kept for the next launch",
-              widths.map { UserDefaults.standard.double(forKey: $0) } == [Double(list) + 40, 378])
+              ["listWidth", "threadWidth"].map { store.double(forKey: $0) } == [Double(list) + 40, 378])
 
         await drag(window, from: listHandle(), by: 900)
         check("panes: column 2 stops at its widest", abs(width(2) - PaneWidths.listLimits.upperBound) < 1)
@@ -144,7 +148,7 @@ extension SelfTest {
 
         (session, root) = seededSession()
         session.select("dm1")
-        guard let next = realWindow(session, width: 1400, height: 700) else { return }
+        guard let next = realWindow(session, width: 1400, height: 700, store: store) else { return }
         (window, host) = next
         await settle()
         check("panes: a new window has the width left before", abs(width(2) - PaneWidths.listLimits.lowerBound) < 1)
