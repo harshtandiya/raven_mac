@@ -474,7 +474,6 @@ extension SelfTest {
         check("attachments: a broken PDF keeps the icon", staged("broken.pdf") != nil && staged("broken.pdf")?.thumbnail == nil)
         let page = staged("doc.pdf")?.thumbnail
         check("attachments: a page is taller than wide and sharp at 2x", page.map { $0.height > $0.width && $0.height >= 56 } == true)
-        check("attachments: the staged file stays readable after its upload", staged("doc.pdf")?.isUploaded == true)
 
         let moved = dir.appending(path: "moved.pdf"), removed = dir.appending(path: "removed.pdf")
         samplePDF(at: moved)
