@@ -31,6 +31,15 @@ struct TranscriptActions {
     var createThread: (Message) -> Void
     /// A row with a thread came on screen: load its summary once.
     var threadAppeared: (String) -> Void
+    /// A poll row came on screen: load its live data once.
+    var pollAppeared: (String) -> Void = { _ in }
+    var votePoll: (Message, [String]) -> Void = { _, _ in }
+    var retryPoll: (Message) -> Void = { _ in }
+    var dismissPollNotice: (Message) -> Void = { _ in }
+    var retractVote: (Message) -> Void = { _ in }
+    var closePoll: (Message) -> Void = { _ in }
+    var canRetractVote: (Message) -> Bool = { _ in false }
+    var canClosePoll: (Message) -> Bool = { _ in false }
 }
 
 /// Scrolling history of one channel. Opens at the bottom, or at the unread divider.
@@ -49,6 +58,10 @@ struct TranscriptView: View {
     let firstUnreadID: String?
     /// By the id of the first message.
     var threads: [String: ThreadSummary]
+    var polls: [String: PollState] = [:]
+    var pollNotices: [String: String] = [:]
+    var busyPollIDs: Set<String> = []
+    var canVoteOnPolls = false
     var onlineIDs: Set<String>
     var canCreateThread: Bool
     /// Its thread line is shown as active.
@@ -125,7 +138,12 @@ final class TranscriptModel {
     var users: [String: User] = [:]
     var channelNames: [String: String] = [:]
     var currentUserID = ""
+    var timeZone: TimeZone = .gmt
     var threads: [String: ThreadSummary] = [:]
+    var polls: [String: PollState] = [:]
+    var pollNotices: [String: String] = [:]
+    var busyPollIDs: Set<String> = []
+    var canVoteOnPolls = false
     var onlineIDs: Set<String> = []
     var canCreateThread = false
     var openThreadID: String?

@@ -74,6 +74,16 @@ final class Session {
     /// Who is in a channel, for the faces in its header.
     var memberIDs: [String: [String]] = [:]
     var threadSummaries: [String: ThreadSummary] = [:]
+    /// Poll state by message id, shared by transcript and thread head.
+    var polls: [String: PollState] = [:]
+    /// Last refusal reason from voting, retracting or closing, shown on the poll card.
+    var pollNotices: [String: String] = [:]
+    /// Poll message ids with a mutation in flight.
+    var busyPollIDs: Set<String> = []
+    @ObservationIgnored var pollRevisions: [String: Int] = [:]
+    @ObservationIgnored var pollLoadQueue: [String] = []
+    @ObservationIgnored var activePollLoads: Set<String> = []
+    @ObservationIgnored var pendingPollRefreshes: Set<String> = []
     var unreadThreads: [String: Int] = [:]
     var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
@@ -260,6 +270,7 @@ final class Session {
         timers = [:]
         loadTasks.values.forEach { $0.cancel() }
         olderTasks.values.forEach { $0.cancel() }
+        clearPolls()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         tellConnection { await $0.stop() }
     }
@@ -350,7 +361,10 @@ final class Session {
             missingServer = nil
             for id in warmIDs where !visibleIDs.contains(id) { evict(id) }
             visibleIDs.forEach { load($0) }
-            if case .connected(true) = event { refreshExtras(includeAccount: true) }
+            if case .connected(true) = event {
+                refreshExtras(includeAccount: true)
+                refreshVisiblePolls()
+            }
             // A report that did not get through while offline goes out now.
             if isWindowActive, lastReport == nil { notePresence() }
             // Channels first: a mention in a channel joined while away counts only when the channel is known.
@@ -380,6 +394,8 @@ final class Session {
             }
         case .messageDeleted(let channelID, let messageID):
             windows[channelID]?.apply(event)
+            polls[messageID] = nil
+            pollNotices[messageID] = nil
             forgetMention(messageID)
             forgetListed(messageID)
         case .mentionRemoved(let messageID):
@@ -398,6 +414,8 @@ final class Session {
             receiveUnreadThread(threadID, from: senderID)
         case .presenceChanged(let userID, let isActive):
             setOnline(userID, isActive)
+        case .pollUpdated(_, let messageID, _):
+            receivePollUpdate(messageID: messageID)
         }
     }
 

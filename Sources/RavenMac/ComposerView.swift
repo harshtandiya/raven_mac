@@ -6,6 +6,7 @@ struct ComposerView: View {
     let channelID: String
     /// The input with the keyboard. By channel, since this view outlives a switch.
     @ViewState private var focusedID: String?
+    @ViewState private var isPollShown = false
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
 
     var body: some View {
@@ -48,6 +49,13 @@ struct ComposerView: View {
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .help("Emoji & Symbols")
+                Button("Create Poll", systemImage: "chart.bar.xaxis") { isPollShown = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Create Poll")
+                    .popover(isPresented: $isPollShown) {
+                        CreatePollView(session: session, channelID: channelID) { isPollShown = false }
+                    }
                 Spacer(minLength: 0)
                 Button {
                     session.send(in: channelID)

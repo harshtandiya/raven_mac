@@ -174,6 +174,11 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         if model.onlineIDs != new.onlineIDs { model.onlineIDs = new.onlineIDs }
         if model.canCreateThread != new.canCreateThread { model.canCreateThread = new.canCreateThread }
         if model.openThreadID != new.openThreadID { model.openThreadID = new.openThreadID }
+        if model.timeZone != new.timeZone { model.timeZone = new.timeZone }
+        if model.polls != new.polls { model.polls = new.polls }
+        if model.pollNotices != new.pollNotices { model.pollNotices = new.pollNotices }
+        if model.busyPollIDs != new.busyPollIDs { model.busyPollIDs = new.busyPollIDs }
+        if model.canVoteOnPolls != new.canVoteOnPolls { model.canVoteOnPolls = new.canVoteOnPolls }
         // Only a message that is loaded now: one that comes later must not pull the reader away.
         if let reveal = new.reveal, reveal.count != old?.reveal?.count,
            new.items.contains(where: { $0.message.id == reveal.id }) {
@@ -704,8 +709,16 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         DispatchQueue.main.async { actions.threadAppeared(message.id) }
     }
 
+    private func announcePoll(_ row: TranscriptRow) {
+        guard let message = row.item?.message, message.kind == .poll, let actions = model.actions else { return }
+        DispatchQueue.main.async { actions.pollAppeared(message.id) }
+    }
+
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow index: Int) {
-        if rows.indices.contains(index) { announceThread(rows[index]) }
+        if rows.indices.contains(index) {
+            announceThread(rows[index])
+            announcePoll(rows[index])
+        }
     }
 
     // MARK: Menu
@@ -733,6 +746,14 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             }
             if message.isThread {
                 menu.addItem(MenuAction.item("View Thread", symbol: "bubble.left.and.bubble.right") { actions.openThread(message) })
+            }
+            if message.kind == .poll {
+                if actions.canRetractVote(message) {
+                    menu.addItem(MenuAction.item("Retract Vote", symbol: "arrow.uturn.backward") { actions.retractVote(message) })
+                }
+                if actions.canClosePoll(message) {
+                    menu.addItem(MenuAction.item("Close Poll…", symbol: "xmark.circle") { actions.closePoll(message) })
+                }
             }
             menu.addItem(.separator())
             menu.addItem(MenuAction.item("Open in Browser", symbol: "safari") { actions.openInBrowser(message) })
@@ -810,6 +831,8 @@ final class RowCell: NSView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
     override var isFlipped: Bool { true }
+    /// A click while the window is behind votes or opens controls on the first try.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     func show(_ row: TranscriptRow) {
         guard row != self.row else { return }

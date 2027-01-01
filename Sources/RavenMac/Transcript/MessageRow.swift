@@ -181,7 +181,7 @@ struct MessageRow: View {
         case .file:
             FileCard(message: message, model: model)
             text
-        case .poll: notice("Poll", "chart.bar")
+        case .poll: MessagePollRow(message: message, model: model)
         case .voice: notice("Voice message", "waveform")
         case .location: notice("Location", "mappin.and.ellipse")
         case .contact: notice("Contact", "person.crop.circle")
@@ -224,7 +224,30 @@ struct MessageRow: View {
         case .sending: ", sending"
         case .failed: ", not sent"
         }
-        return "\(name), \(Clock.shared.time(date))\(state). \(message.plainText.prefix(300))"
+        let body = message.kind == .poll ? Poll.preview(from: message.plainText) : String(message.plainText.prefix(300))
+        return "\(name), \(Clock.shared.time(date))\(state). \(body)"
+    }
+}
+
+/// Reads a single poll's state so one poll update only redraws its own card.
+private struct MessagePollRow: View {
+    let message: Message
+    let model: TranscriptModel
+
+    var body: some View {
+        PollCard(
+            message: message,
+            state: model.polls[message.id],
+            notice: model.pollNotices[message.id],
+            isBusy: model.busyPollIDs.contains(message.id),
+            canVote: model.canVoteOnPolls,
+            users: model.users,
+            timeZone: model.timeZone,
+            load: model.load,
+            onVote: { model.actions?.votePoll(message, $0) },
+            onRetry: { model.actions?.retryPoll(message) },
+            onDismissNotice: { model.actions?.dismissPollNotice(message) }
+        )
     }
 }
 
@@ -320,6 +343,14 @@ struct HoverToolbar: View {
             }
             if canCreateThread {
                 Button("Create Thread", systemImage: "text.bubble") { model.actions?.createThread(message) }
+            }
+            if message.kind == .poll, let actions = model.actions {
+                if actions.canRetractVote(message) {
+                    Button("Retract Vote", systemImage: "arrow.uturn.backward") { actions.retractVote(message) }
+                }
+                if actions.canClosePoll(message) {
+                    Button("Close Poll…", systemImage: "xmark.circle") { actions.closePoll(message) }
+                }
             }
             Button("Copy Text", systemImage: "doc.on.doc") { message.copyText() }.disabled(!message.hasText)
             Button("Open in Browser", systemImage: "safari") { model.actions?.openInBrowser(message) }
