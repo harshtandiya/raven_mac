@@ -120,7 +120,8 @@ final class AttachmentStore {
     static func reason(_ error: any Error) -> String {
         switch error as? RavenError {
         case .server(404, _): "This file is no longer on the site."
-        case .server(403, _), .notAuthorized: "You don't have access to this file."
+        // Frappe answers 403, not 404, for a private file that was deleted.
+        case .server(403, _): "Deleted, or you don't have access."
         // Short enough for a card.
         case .offline: "Can't reach the site."
         default: error.userText

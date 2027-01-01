@@ -771,6 +771,7 @@ enum SelfTest {
             ("checkFirstMessageLive", { await checkFirstMessage(alice, bob, dm: dm) }),
             ("checkLoginLive", { await checkLogin(aliceLogin) }),
             ("checkNewChannelLive", { await checkNewChannelLive(aliceLogin, bobLogin) }),
+            ("checkAttachmentsLive", { await checkAttachmentsLive(aliceLogin, bobLogin, dm: dm) }),
             ("checkFilesLive", { await checkFilesLive(aliceLogin, bobLogin, dm: dm, room: room) }),
             ("checkSettingsLive", { await checkSettingsLive(aliceLogin) }),
             ("checkMentionsLive", { await checkMentionsLive(aliceLogin, bobLogin) }),

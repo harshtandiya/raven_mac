@@ -2,6 +2,7 @@
 import AppKit
 import AVFoundation
 import CryptoKit
+import os
 import QuickLookUI
 import RavenKit
 import SwiftUI
@@ -173,7 +174,7 @@ extension SelfTest {
         check("attachments: two files with one name have two places", store.destination(file) != store.destination(sameName))
 
         for (status, error, want, label) in [
-            (403, URLError.Code?.none, "You don't have access to this file.", "403"),
+            (403, URLError.Code?.none, "Deleted, or you don't have access.", "403"),
             (404, nil, "This file is no longer on the site.", "404"),
             (0, .notConnectedToInternet, "Can't reach the site.", "offline"),
         ] {
@@ -608,6 +609,96 @@ extension SelfTest {
         card.contentView = nil
     }
 
+    // MARK: Live
+
+    static func checkAttachmentsLive(_ aliceLogin: Credentials, _ bobLogin: Credentials, dm: String) async {
+        guard let alice = try? await Session.open(aliceLogin, notifier: Notifier()),
+              let bob = try? await Session.open(bobLogin, notifier: Notifier())
+        else { return check("attachments live: fresh sessions open", false) }
+        let dir = folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        bob.attachments = AttachmentStore(client: bob.client, root: dir.appending(path: "bob"))
+        alice.start()
+        bob.start()
+        alice.isWindowActive = true
+        alice.select(dm)
+        bob.select(dm)
+        await wait("attachments live: DM loads") { alice.windows[dm]?.isLoaded == true && bob.windows[dm]?.isLoaded == true }
+
+        let tag = UUID().uuidString.prefix(8)
+        let pdf = dir.appending(path: "selftest-\(tag).pdf"), png = dir.appending(path: "selftest-\(tag).png")
+        let text = dir.appending(path: "selftest नमस्ते #1 \(tag).txt")
+        samplePDF(at: pdf)
+        try? sampleBannerPNG().write(to: png)
+        try? Data("attachment check \(tag)\n".utf8).write(to: text)
+        let sources = [pdf, png, text]
+        var fileNames: [String] = [], messageIDs: [String] = []
+
+        alice.stageFiles(sources, in: dm)
+        await wait("attachments live: uploads finish") {
+            alice.drafts[dm]?.files.count == 3 && alice.drafts[dm]?.files.allSatisfy(\.isUploaded) == true
+        }
+        fileNames += alice.drafts[dm]?.files.compactMap(\.uploaded?.name) ?? []
+        alice.send(in: dm)
+        func received() -> [Message] {
+            bob.items(in: dm).map(\.message).filter { $0.filePath?.contains(tag.lowercased()) == true || $0.filePath?.contains(tag) == true }
+        }
+        await wait("attachments live: bob receives the three files") { received().count == 3 }
+        messageIDs += received().map(\.id)
+
+        func digest(_ url: URL) -> String {
+            (try? Data(contentsOf: url)).map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } ?? "-"
+        }
+        for (source, message) in zip(sources, received()) {
+            guard let file = Attachment(message) else { check("attachments live: a sent message has a file", false); continue }
+            let copy = try? await bob.attachments.url(for: file)
+            check("attachments live: bob's copy of the \(source.pathExtension) has the same SHA-256",
+                  copy.map(digest) == digest(source))
+        }
+        check("attachments live: one group of three for the preview",
+              received().first.map { AttachmentTarget.group(of: $0, among: bob.items(in: dm).map(\.message)).count } == 3)
+
+        // A file that is not Bob's to read, then one that is deleted, and a large one for the progress.
+        do {
+            let secret = dir.appending(path: "selftest-private-\(tag).txt")
+            try Data("only alice \(tag)".utf8).write(to: secret)
+            let uploaded = try await alice.client.uploadFile(at: secret, fileName: secret.lastPathComponent)
+            fileNames.append(uploaded.name)
+            let forbidden = Attachment(path: uploaded.fileURL, name: uploaded.fileName, id: "forbidden")
+            let refused = try? await bob.attachments.url(for: forbidden)
+            check("attachments live: a file bob may not read is refused with the reason",
+                  refused == nil && bob.attachments.states[forbidden.key] == .failed("Deleted, or you don't have access."))
+            try await alice.client.deleteFile(name: uploaded.name)
+            let gone = Attachment(path: uploaded.fileURL, name: uploaded.fileName, id: "gone")
+            let missing = try? await bob.attachments.url(for: gone)
+            print("      the server on a deleted file: \(bob.attachments.states[gone.key].map { "\($0)" } ?? "no state")")
+            check("attachments live: a deleted file gives a reason",
+                  missing == nil && bob.attachments.states[gone.key] == .failed("Deleted, or you don't have access."))
+
+            let big = dir.appending(path: "selftest-big-\(tag).txt")
+            try Data(repeating: 65, count: 12 << 20).write(to: big)
+            let large = try await alice.client.uploadFile(at: big, fileName: big.lastPathComponent)
+            fileNames.append(large.name)
+            let seen = OSAllocatedUnfairLock(initialState: [Double]())
+            let temporary = try await alice.client.download(large.fileURL) { value in seen.withLock { $0.append(value) } }
+            check("attachments live: a large download reports its progress", seen.withLock { $0.contains { $0 > 0 } })
+            check("attachments live: and arrives whole", digest(temporary) == digest(big))
+            try? FileManager.default.removeItem(at: temporary)
+            let running = Task { try await alice.client.download(large.fileURL) }
+            running.cancel()
+            let after = await running.result
+            if case .success(let url) = after { try? FileManager.default.removeItem(at: url) }
+            check("attachments live: a cancelled download ends as cancelled", { if case .failure(let error) = after { return error is CancellationError }; return false }())
+        } catch {
+            check("attachments live: the extra files go up (\(error.userText))", false)
+        }
+
+        await delete(messageIDs, as: alice)
+        for name in fileNames { try? await alice.client.deleteFile(name: name) }
+        alice.stop()
+        bob.stop()
+    }
+
     // MARK: Scenes
 
     private static func sceneTranscript(_ messages: [Message], _ session: Session, states: [Int: AttachmentStore.State] = [:]) -> TranscriptView {
@@ -649,7 +740,7 @@ extension SelfTest {
             states: [
                 0: .downloading(progress: 0.43, isShown: true), 1: .failed("This file is no longer on the site."),
                 2: .failed("Can't reach the site."),
-                3: .downloading(progress: 0.7, isShown: true), 4: .failed("You don't have access to this file."),
+                3: .downloading(progress: 0.7, isShown: true), 4: .failed("Deleted, or you don't have access."),
             ])
     }
 
