@@ -162,6 +162,8 @@ public struct Message: Identifiable, Sendable, Hashable {
     /// Raw server timestamp ("2026-12-31 19:13:05.123456"). Compares correctly as a string.
     public var createdAt: String
     public var filePath: String?
+    public var fileSize: Int?
+    public var batchID: String?
     public var thumbnailPath: String?
     public var imageWidth: Double?
     public var imageHeight: Double?
@@ -174,9 +176,9 @@ public struct Message: Identifiable, Sendable, Hashable {
 
     public init(
         id: String, channelID: String, authorID: String, kind: Kind = .text, html: String = "",
-        plainText: String = "", createdAt: String, filePath: String? = nil, thumbnailPath: String? = nil,
-        imageWidth: Double? = nil, imageHeight: Double? = nil, reactions: [Reaction] = [], quote: Quote? = nil,
-        isEdited: Bool = false, isForwarded: Bool = false, isThread: Bool = false
+        plainText: String = "", createdAt: String, filePath: String? = nil, fileSize: Int? = nil, batchID: String? = nil,
+        thumbnailPath: String? = nil, imageWidth: Double? = nil, imageHeight: Double? = nil, reactions: [Reaction] = [],
+        quote: Quote? = nil, isEdited: Bool = false, isForwarded: Bool = false, isThread: Bool = false
     ) {
         self.id = id
         self.channelID = channelID
@@ -186,6 +188,8 @@ public struct Message: Identifiable, Sendable, Hashable {
         self.plainText = plainText
         self.createdAt = createdAt
         self.filePath = filePath
+        self.fileSize = fileSize
+        self.batchID = batchID
         self.thumbnailPath = thumbnailPath
         self.imageWidth = imageWidth
         self.imageHeight = imageHeight
