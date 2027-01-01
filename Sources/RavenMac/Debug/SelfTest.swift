@@ -65,6 +65,7 @@ enum SelfTest {
         ("checkNewChannel", checkNewChannel),
         ("checkSettings", checkSettings),
         ("checkBrowserLogin", checkBrowserLogin),
+        ("checkAvatarCache", checkAvatarCache),
     ]}
 
     /// `RAVEN_ONLY=settings,unread` leaves only the groups whose name has one of those words in it.
