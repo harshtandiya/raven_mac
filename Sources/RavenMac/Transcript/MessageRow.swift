@@ -145,6 +145,21 @@ struct MessageRow: View {
                 Button("Create Thread") { model.actions?.createThread(message) }
             }
             if message.hasText { Button("Copy Text") { message.copyText() } }
+            if let raw = message.firstPreviewableLink(siteURL: model.siteURL),
+               let safe = LinkPreview.safeOpenURL(messageLink: raw) {
+                Button("Copy Link") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(safe.absoluteString, forType: .string)
+                }
+            }
+            if item.state == .sent, message.authorID == model.currentUserID,
+               message.firstPreviewableLink(siteURL: model.siteURL) != nil,
+               let toggle = model.actions?.setLinkPreviewHidden,
+               message.hideLinkPreview || model.preview(for: message) != nil {
+                Button(message.hideLinkPreview ? "Show Preview" : "Remove Preview") {
+                    toggle(!message.hideLinkPreview, message)
+                }
+            }
         }
     }
 
@@ -186,6 +201,12 @@ struct MessageRow: View {
         case .location: notice("Location", "mappin.and.ellipse")
         case .contact: notice("Contact", "person.crop.circle")
         case .unknown: notice("This message can't be shown here", "questionmark.bubble")
+        }
+        if let preview = model.preview(for: message) {
+            LinkPreviewCard(
+                messageLink: preview.raw, preview: preview.data, siteURL: model.siteURL,
+                loadImage: model.actions?.loadPreviewImage)
+                .padding(.top, 2)
         }
         if !message.reactions.isEmpty { ReactionChips(message: message, model: model) }
         if message.isThread { ThreadLine(message: message, model: model) }
@@ -322,6 +343,21 @@ struct HoverToolbar: View {
                 Button("Create Thread", systemImage: "text.bubble") { model.actions?.createThread(message) }
             }
             Button("Copy Text", systemImage: "doc.on.doc") { message.copyText() }.disabled(!message.hasText)
+            if let raw = message.firstPreviewableLink(siteURL: model.siteURL),
+               let safe = LinkPreview.safeOpenURL(messageLink: raw) {
+                Button("Copy Link", systemImage: "link") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(safe.absoluteString, forType: .string)
+                }
+            }
+            if message.authorID == model.currentUserID, message.firstPreviewableLink(siteURL: model.siteURL) != nil,
+               let toggle = model.actions?.setLinkPreviewHidden,
+               message.hideLinkPreview || model.preview(for: message) != nil {
+                let hide = !message.hideLinkPreview
+                Button(hide ? "Remove Preview" : "Show Preview", systemImage: hide ? "eye.slash" : "link") {
+                    toggle(hide, message)
+                }
+            }
             Button("Open in Browser", systemImage: "safari") { model.actions?.openInBrowser(message) }
         } label: {
             Image(systemName: "ellipsis").frame(width: 18, height: 20)

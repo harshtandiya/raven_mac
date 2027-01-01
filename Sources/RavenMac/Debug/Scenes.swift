@@ -180,6 +180,73 @@ struct UIScene {
         view("settings-account-logged-out", "Settings, Account, not logged in", width: 500, height: 90) {
             SelfTest.settingsPane(.account, isLoggedOut: true)
         },
+        view("link-preview-picture", "link preview card with banner picture", width: 540, height: 390) {
+            AnyView(LinkPreviewCard(
+                messageLink: "https://frappe.io",
+                preview: SelfTest.sampleFrappePreview(image: "https://frappe.io/files/selftest-banner.png"),
+                siteURL: nil, loadImage: { _ in SelfTest.sampleBannerPNG() })
+                .padding(14))
+        },
+        view("link-preview-plain", "link preview card without picture", width: 540, height: 140) {
+            AnyView(LinkPreviewCard(
+                messageLink: "https://frappe.io",
+                preview: SelfTest.sampleFrappePreview(image: nil),
+                siteURL: nil, loadImage: nil)
+                .padding(14))
+        },
+        view("link-preview-tall", "link preview with 1x100000 tall picture clamped", width: 540, height: 150) {
+            AnyView(LinkPreviewCard(
+                messageLink: "https://tall.example/photo",
+                preview: LinkPreview(
+                    url: "https://tall.example/photo", provider: "Other", status: .fetched,
+                    title: "Very tall portrait photo",
+                    description: "A picture reported as 1 × 100000 stays clamped as a clean thumbnail.",
+                    image: "https://tall.example/pic.png", imageWidth: 1, imageHeight: 100_000, siteName: "tall.example"),
+                siteURL: nil, loadImage: { _ in SelfTest.sampleBannerPNG(width: 100, height: 200) })
+                .padding(14))
+        },
+        view("link-preview-long", "link preview with long and non-Latin text", width: 540, height: 150) {
+            AnyView(LinkPreviewCard(
+                messageLink: "https://example.org/article",
+                preview: LinkPreview(
+                    url: "https://example.org/article", provider: "Other", status: .fetched,
+                    title: "डिज़ाइन समीक्षा और अगला बड़ा रिलीज़: " + String(repeating: "बहुत लंबा शीर्षक ", count: 12),
+                    description: "مرحبا بالعالم — " + String(repeating: "تفاصيل إضافية طويلة جداً ", count: 12),
+                    image: nil, siteName: "example.org"),
+                siteURL: nil, loadImage: nil)
+                .padding(14))
+        },
+        view("link-preview-narrow", "link preview in narrow thread column", width: 260, height: 280) {
+            AnyView(LinkPreviewCard(
+                messageLink: "https://frappe.io",
+                preview: SelfTest.sampleFrappePreview(image: "https://frappe.io/files/selftest-banner.png"),
+                siteURL: nil, loadImage: { _ in SelfTest.sampleBannerPNG() })
+                .padding(12))
+        },
+        app("link-preview-thread", "link previews in transcript and thread head") { session, _, _ in
+            let rawBanner = "https://frappe.io"
+            let rawPlain = "https://docs.example.org/guide"
+            let msg1 = Message(
+                id: "lp1", channelID: "general", authorID: "u1",
+                html: #"<p>Check out <a href="\#(rawBanner)">frappe.io</a></p>"#,
+                plainText: "Check out frappe.io", createdAt: "2026-12-31 10:01:00",
+                isThread: true, links: "\(rawBanner)\n")
+            let msg2 = Message(
+                id: "lp2", channelID: "general", authorID: "u0",
+                html: #"<p>And the docs: <a href="\#(rawPlain)">docs.example.org/guide</a></p>"#,
+                plainText: "And the docs: docs.example.org/guide", createdAt: "2026-12-31 10:02:00",
+                links: "\(rawPlain)\n")
+            session.setPreviewForChecks(SelfTest.sampleFrappePreview(image: "https://frappe.io/files/selftest-banner.png"), for: rawBanner)
+            session.setPreviewForChecks(LinkPreview(
+                url: rawPlain, provider: "Other", status: .fetched,
+                title: "Getting Started Guide",
+                description: "Everything you need to know about setting up a workspace.",
+                image: nil, siteName: "docs.example.org"), for: rawPlain)
+            session.seed([msg1, msg2], in: "general")
+            session.seed([SelfTest.reply(1, in: "lp1", by: "u2")], in: "lp1")
+            session.go(to: "general")
+            session.openThread(msg1)
+        },
     ]
 
     /// The whole window, over a session with something in every list.
@@ -191,6 +258,7 @@ struct UIScene {
             let (session, root, threads) = SelfTest.filledSession()
             // Into the cache, as if the site had sent it.
             _ = await AvatarCache.image(at: "/files/selftest-logo.png") { _ in SelfTest.logo() }
+            _ = await ImageStore.image("https://frappe.io/files/selftest-banner.png", maxPixels: 1024) { _ in SelfTest.sampleBannerPNG() }
             prepare(session, root, threads)
             // Nothing stored: a width that was dragged, or that a check left, must not change the picture.
             guard let (window, host) = SelfTest.realWindow(

@@ -147,4 +147,10 @@ Plus `Theme.avatar(for name: String) -> (fill: Color, ink: Color)` with the pale
 | Transcript | `Theme.swift`, `AvatarView.swift`, `Sources/RavenMac/Transcript/` |
 | Shell | every other file in `Sources/RavenMac/`, `scripts/`, `docs/ARCHITECTURE.md` |
 
-Out of scope now: polls, link previews, voice, attachments, edit, delete, pin, search page.
+Out of scope now: polls, voice, attachments, edit, delete, pin, search page.
+
+## Link previews
+
+- Under a message (and thread head) with a previewable link: a rounded card (`<= 512` pt wide, radius 10, `Theme.border` hairline) with site name, title (2 lines), description (2 lines), and reserved image box. Frappe links use a full-bleed top banner (capped at 256 pt) with serif title; wide banners sit below text; narrow columns (`< 340` pt) stack the image above.
+- Clicking opens the message's own raw link via `MessageHTML.safeLink`, never the preview's `url`. Context menu and hover toolbar offer `Copy Link`; the sender also gets `Remove Preview` / `Show Preview` (`raven.api.preview_links.hide_link_preview`), updated live for everyone.
+- VoiceOver exposes the card as one link element labeled `"Link: title, site"` with a `Copy Link` action.

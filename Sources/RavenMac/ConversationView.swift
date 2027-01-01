@@ -103,6 +103,7 @@ struct ConversationBody: View {
                 isLoadingOlder: window?.isLoadingOlder ?? false, firstUnreadID: session.firstUnreadIDs[id],
                 threads: session.threadSummaries, onlineIDs: session.onlineIDs,
                 canCreateThread: session.canCreateThread(in: id), openThreadID: session.thread?.id, reveal: session.reveal,
+                linkPreviews: session.linkPreviews, siteURL: session.credentials.siteURL,
                 actions: TranscriptActions(
                     loadOlder: { session.loadOlder(in: id) },
                     didSee: session.didSee,
@@ -115,7 +116,9 @@ struct ConversationBody: View {
                     openInBrowser: { session.openInBrowser($0) },
                     loadData: session.client.data(at:),
                     createThread: session.createThread(on:),
-                    threadAppeared: session.threadAppeared
+                    threadAppeared: session.threadAppeared,
+                    loadPreviewImage: session.client.previewImageData(at:),
+                    setLinkPreviewHidden: { session.setLinkPreviewHidden($0, on: $1) }
                 )
             )
         }
@@ -226,44 +229,62 @@ struct ThreadRoot: View {
     private var isCut: Bool { message.filePath == nil && Self.isCut(clipped: clippedHeight, full: fullHeight) }
 
     var body: some View {
-        Button {
-            isExpanded.toggle()
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                AvatarView(
-                    user: session.users[message.authorID], name: session.name(of: message.authorID), size: 32,
-                    isOnline: session.isOnline(message.authorID), load: session.client.data(at:))
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(session.name(of: message.authorID)).fontWeight(.semibold).lineLimit(1)
-                        Text(session.shortTime(message.createdAt)).font(.caption).foregroundStyle(.secondary)
+        let preview: (raw: String, data: LinkPreview)? = {
+            guard let raw = message.previewLink(siteURL: session.credentials.siteURL),
+                  let entry = session.linkPreviews[raw], let data = entry, data.isDisplayable
+            else { return nil }
+            return (raw, data)
+        }()
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                isExpanded.toggle()
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    AvatarView(
+                        user: session.users[message.authorID], name: session.name(of: message.authorID), size: 32,
+                        isOnline: session.isOnline(message.authorID), load: session.client.data(at:))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(session.name(of: message.authorID)).fontWeight(.semibold).lineLimit(1)
+                            Text(session.shortTime(message.createdAt)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if message.filePath != nil {
+                            Label(message.plainText.isEmpty ? "Attachment" : message.plainText, systemImage: "paperclip")
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        } else {
+                            text
+                        }
+                        if isCut {
+                            Text(isExpanded ? "Show less" : "Show more")
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
+                        }
                     }
-                    if message.filePath != nil {
-                        Label(message.plainText.isEmpty ? "Attachment" : message.plainText, systemImage: "paperclip")
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    } else {
-                        text
-                    }
-                    if isCut {
-                        Text(isExpanded ? "Show less" : "Show more")
-                            .font(.callout.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 2)
-                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                // The size of the messages below.
+                .font(.system(size: 14))
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, preview == nil ? 10 : 6)
+                .contentShape(.rect)
             }
-            // The size of the messages below.
-            .font(.system(size: 14))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                "First message, from \(session.name(of: message.authorID))\(session.isOnline(message.authorID) ? ", online" : ""): \(message.plainText)")
+            .accessibilityHint(isCut ? (isExpanded ? "Shows less" : "Shows all of it") : "")
+
+            if let preview {
+                LinkPreviewCard(
+                    messageLink: preview.raw, preview: preview.data, siteURL: session.credentials.siteURL,
+                    loadImage: session.client.previewImageData(at:))
+                    .padding(.leading, 60)
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 10)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(
-            "First message, from \(session.name(of: message.authorID))\(session.isOnline(message.authorID) ? ", online" : ""): \(message.plainText)")
-        .accessibilityHint(isCut ? (isExpanded ? "Shows less" : "Shows all of it") : "")
     }
 
     @ViewBuilder private var text: some View {
