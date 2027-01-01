@@ -388,14 +388,14 @@ struct FileCard: View {
         let type = (name as NSString).pathExtension
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         HStack(spacing: 10) {
-            badge(type.lowercased())
+            Self.badge(type.lowercased())
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(name)
                 Text(Self.subtitle(type: type, fileSize: message.fileSize))
                     .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            if isSent, let path = message.filePath, let load = model.actions?.loadData {
+            if isSent, let path = message.filePath, !path.hasPrefix(Session.localThumbnailPrefix), let load = model.actions?.loadData {
                 SaveButton(path: path, name: name, loadData: load, hitPadding: 5)
                     .labelStyle(.iconOnly).buttonStyle(PressStyle()).foregroundStyle(.secondary)
                     // The room for the click takes none from the name.
@@ -420,7 +420,9 @@ struct FileCard: View {
         }
     }
 
-    private func badge(_ type: String) -> some View {
+    static func badge(
+        _ type: String, isImage: Bool = false, size: CGFloat = 32, cornerRadius: CGFloat = 7, fontSize: CGFloat = 9
+    ) -> some View {
         let color = switch type {
         case "pdf": Theme.badge
         case "xls", "xlsx", "csv", "ods", "numbers": Theme.online
@@ -428,15 +430,17 @@ struct FileCard: View {
         default: Color.gray
         }
         return Group {
-            if type.isEmpty || type.count > 4 && !["numbers", "pages"].contains(type) {
+            if isImage {
+                Image(systemName: "photo")
+            } else if type.isEmpty || type.count > 4 && !["numbers", "pages"].contains(type) {
                 Image(systemName: "doc.fill")
             } else {
-                Text(type.prefix(3).uppercased()).font(.system(size: 9, weight: .bold))
+                Text(type.prefix(3).uppercased()).font(.system(size: fontSize, weight: .bold))
             }
         }
         .foregroundStyle(.white)
-        .frame(width: 32, height: 32)
-        .background(color, in: .rect(cornerRadius: 7, style: .continuous))
+        .frame(width: size, height: size)
+        .background(color, in: .rect(cornerRadius: cornerRadius, style: .continuous))
         .accessibilityHidden(true)
     }
 }

@@ -49,6 +49,8 @@ struct PendingBatch {
     let replyToID: String?
     /// Server echoes that arrived before the REST response.
     var echoes: [Message] = []
+    /// True once `send_message_with_attachments` has been called, so Discard must not delete server File docs.
+    var wasAttempted = false
 }
 
 extension Session {
@@ -152,7 +154,7 @@ extension Session {
     }
 
     private func loadThumbnail(for fileID: UUID, url: URL, in channelID: String) async {
-        guard let decoded = await ImageStore.thumbnail(at: url, maxPixels: 160), !Task.isCancelled, !isStopped else { return }
+        guard let decoded = await ImageStore.thumbnail(at: url, maxPixels: RemoteImage.pixels), !Task.isCancelled, !isStopped else { return }
         mutateFile(fileID, in: channelID) { file in
             file.thumbnail = decoded.image
             file.orientedSize = decoded.size
@@ -182,7 +184,14 @@ extension Session {
                         }
                     }
                 )
-                guard let self, !self.isStopped, !Task.isCancelled else { return }
+                guard let self else { return }
+                let stillOwned = !self.isStopped && !Task.isCancelled
+                    && self.stagedFile(fileID, in: channelID, batchID: batchID)?.uploadID == uploadID
+                guard stillOwned else {
+                    // Unstructured: this task may already be cancelled while the server's 200 was in flight.
+                    Task { try? await client.deleteFile(name: uploaded.name) }
+                    return
+                }
                 self.finishUpload(fileID: fileID, uploadID: uploadID, uploaded: uploaded, error: nil, in: channelID, batchID: batchID)
             } catch is CancellationError {
                 return
@@ -301,13 +310,10 @@ extension Session {
         for (index, file) in draft.files.enumerated() {
             let rowID = "local \(UUID().uuidString)"
             let isLast = text.isEmpty && index == draft.files.count - 1
-            let localPath: String
+            let localPath = "\(Self.localThumbnailPrefix)\(file.id.uuidString)"
             if file.isImage, let thumb = file.thumbnail {
-                localPath = "\(Self.localThumbnailPrefix)\(file.id.uuidString)"
                 let size = file.orientedSize ?? CGSize(width: thumb.width, height: thumb.height)
-                ImageStore.seed(thumb, size: size, forPath: localPath, maxPixels: Int(RemoteImage.limit.width) * 2)
-            } else {
-                localPath = file.url.path(percentEncoded: false)
+                ImageStore.seed(thumb, size: size, forPath: localPath, maxPixels: RemoteImage.pixels)
             }
             let message = Message(
                 id: rowID, channelID: id, authorID: me.id, kind: file.isImage ? .image : .file,
@@ -362,6 +368,7 @@ extension Session {
             return
         }
         do {
+            pendingBatches[batchID]?.wasAttempted = true
             let sent = try await client.sendAttachments(
                 html: batch.html, files: inputs, to: id, clientID: batchID, replyingTo: batch.replyToID
             )
@@ -390,7 +397,8 @@ extension Session {
             uploadTasks.removeValue(forKey: file.id)?.cancel()
             releaseScopedFile(file.id)
             removeTempFile(file.id)
-            if let uploaded = file.uploaded {
+            // Once a send was attempted the server may have created the message even if its answer was lost.
+            if !batch.wasAttempted, let uploaded = file.uploaded {
                 Task { try? await client.deleteFile(name: uploaded.name) }
             }
         }
@@ -420,7 +428,7 @@ extension Session {
                 if index < batch.files.count, let thumb = batch.files[index].thumbnail,
                    let path = serverMsg.thumbnailPath ?? serverMsg.filePath {
                     let size = batch.files[index].orientedSize ?? CGSize(width: thumb.width, height: thumb.height)
-                    ImageStore.seed(thumb, size: size, forPath: path, maxPixels: Int(RemoteImage.limit.width) * 2)
+                    ImageStore.seed(thumb, size: size, forPath: path, maxPixels: RemoteImage.pixels)
                 }
                 confirm(itemID, as: serverMsg, in: id)
             } else {

@@ -24,7 +24,8 @@ struct StagedFilesStrip: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollBounceBehavior(.basedOnSize, axes: .vertical)
-        .frame(maxHeight: 144)
+        // Cuts mid-way through the 3rd row (~2.4 rows) so it is obvious more files scroll below.
+        .frame(maxHeight: 126)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -61,26 +62,27 @@ struct StagedFileCard: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        HStack(spacing: 8) {
-            preview
-            VStack(alignment: .leading, spacing: 2) {
-                Text(file.name)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(file.name)
-                Text(statusText)
-                    .font(.system(size: 11))
-                    .foregroundStyle(file.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                    .lineLimit(file.isFailed ? 2 : 1)
-                    .fixedSize(horizontal: false, vertical: file.isFailed)
-                    .help(file.errorText ?? Session.formatFileSize(file.size))
+        CappedWidth(limit: 248) {
+            HStack(spacing: 8) {
+                preview
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(file.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(file.name)
+                    Text(statusText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(file.isFailed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .lineLimit(file.isFailed ? 2 : 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(file.errorText ?? Session.formatFileSize(file.size))
+                }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                controls
             }
-            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-            controls
+            .padding(8)
         }
-        .padding(8)
-        .frame(maxWidth: 248)
         .background(file.isFailed ? Theme.badge.opacity(0.08) : Theme.fill.opacity(0.45), in: shape)
         .overlay { shape.strokeBorder(file.isFailed ? Theme.badge.opacity(0.4) : Theme.border).allowsHitTesting(false) }
         .accessibilityElement(children: .contain)
@@ -97,30 +99,8 @@ struct StagedFileCard: View {
                 .accessibilityHidden(true)
         } else {
             let ext = (file.name as NSString).pathExtension.lowercased()
-            fileTypeBadge(ext, isImage: file.isImage)
+            FileCard.badge(ext, isImage: file.isImage, size: 28, cornerRadius: 6, fontSize: 8.5)
         }
-    }
-
-    private func fileTypeBadge(_ ext: String, isImage: Bool) -> some View {
-        let color = switch ext {
-        case "pdf": Theme.badge
-        case "xls", "xlsx", "csv", "ods", "numbers": Theme.online
-        case "doc", "docx", "odt", "rtf", "txt", "md", "pages": Theme.unreadDot
-        default: Color.gray
-        }
-        return Group {
-            if isImage {
-                Image(systemName: "photo")
-            } else if ext.isEmpty || (ext.count > 4 && !["numbers", "pages"].contains(ext)) {
-                Image(systemName: "doc.fill")
-            } else {
-                Text(ext.prefix(3).uppercased()).font(.system(size: 8.5, weight: .bold))
-            }
-        }
-        .foregroundStyle(.white)
-        .frame(width: 28, height: 28)
-        .background(color, in: .rect(cornerRadius: 6, style: .continuous))
-        .accessibilityHidden(true)
     }
 
     @ViewBuilder private var controls: some View {

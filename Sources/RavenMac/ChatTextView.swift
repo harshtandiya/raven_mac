@@ -12,7 +12,7 @@ struct ChatTextView: NSViewRepresentable {
     var onFocus: () -> Void = {}
     var onBlur: () -> Void = {}
     var onPasteFiles: ([URL]) -> Void = { _ in }
-    var onPasteImage: (NSImage) -> Void = { _ in }
+    var onPasteImage: (InputTextView.PastedImage) -> Void = { _ in }
     /// Whether a new or delayed input should still take the focus.
     var isActive: () -> Bool = { true }
     /// Gets commands such as `insertNewline:`. Returns true when it handled the command.
@@ -133,16 +133,27 @@ final class InputTextView: NSTextView {
     var onFocus: () -> Void = {}
     var onBlur: () -> Void = {}
     var onPasteFiles: ([URL]) -> Void = { _ in }
-    var onPasteImage: (NSImage) -> Void = { _ in }
+    var onPasteImage: (PastedImage) -> Void = { _ in }
+    var pasteboardProvider: () -> NSPasteboard = { .general }
     var wantsFocus: () -> Bool = { false }
     /// The session asked for this input by name: a click, ⌘K, ⌥↑ and ⌥↓ do.
     var isAskedFor = false
 
+    enum PastedImage {
+        /// Raw PNG bytes from the pasteboard, written without decode/re-encode.
+        case png(Data)
+        case image(NSImage)
+    }
+
     enum PasteAction {
         case files([URL])
         case text
-        case image(NSImage)
+        case image(PastedImage)
         case none
+
+        var isAvailable: Bool {
+            if case .none = self { false } else { true }
+        }
     }
 
     static func pasteAction(for pasteboard: NSPasteboard) -> PasteAction {
@@ -156,19 +167,57 @@ final class InputTextView: NSTextView {
            types.contains(.string) || types.contains(.rtf) || types.contains(.rtfd) || types.contains(.html) {
             return .text
         }
-        if let png = pasteboard.data(forType: .png), let image = NSImage(data: png) {
-            return .image(image)
+        if let png = pasteboard.data(forType: .png), !png.isEmpty {
+            return .image(.png(png))
         }
         if let tiff = pasteboard.data(forType: .tiff), let image = NSImage(data: tiff) {
-            return .image(image)
+            return .image(.image(image))
         }
         if let images = pasteboard.readObjects(forClasses: [NSImage.self]) as? [NSImage], let first = images.first {
-            return .image(first)
+            return .image(.image(first))
         }
         return .none
     }
 
-    override func paste(_ sender: Any?) { paste(from: .general) }
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.paste(_:)) || item.action == #selector(NSTextView.pasteAsPlainText(_:)) {
+            return isEditable && Self.pasteAction(for: pasteboardProvider()).isAvailable
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
+    override var acceptableDragTypes: [NSPasteboard.PasteboardType] {
+        // Keep only text drags so file and image drops fall through to FileDropZone instead of typing file paths.
+        let allowed: Set<NSPasteboard.PasteboardType> = [.string, .rtf, .rtfd, .html, .init("NSStringPboardType")]
+        var kept = super.acceptableDragTypes.filter { allowed.contains($0) }
+        if !kept.contains(.string) { kept.insert(.string, at: 0) }
+        return kept
+    }
+
+    private static func hasFileURLs(in draggingInfo: any NSDraggingInfo) -> Bool {
+        let pb = draggingInfo.draggingPasteboard
+        let types = Set(pb.types ?? [])
+        if types.contains(.fileURL) || types.contains(.init("NSFilenamesPboardType")) { return true }
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        return (pb.readObjects(forClasses: [NSURL.self], options: options) as? [URL])?.isEmpty == false
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        if Self.hasFileURLs(in: sender) { return [] }
+        return super.draggingEntered(sender)
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if Self.hasFileURLs(in: sender) { return false }
+        return super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        if Self.hasFileURLs(in: sender) { return false }
+        return super.performDragOperation(sender)
+    }
+
+    override func paste(_ sender: Any?) { paste(from: pasteboardProvider()) }
 
     func paste(from pasteboard: NSPasteboard) {
         switch Self.pasteAction(for: pasteboard) {

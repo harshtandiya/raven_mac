@@ -211,8 +211,13 @@ extension SelfTest {
         await checkFileStagingAndFailures()
         await checkFileCancelAndDelete()
         await checkBatchEchoAndRetry()
+        await checkDiscardAfterAttemptAndLocalPaths()
+        await checkRemovedWhileAnswering()
         await checkPasteboardActions()
+        await checkPasteValidationAndDrag()
         await checkDropAndMemberGuard()
+        await checkSharpThumbnailAfterConfirm()
+        await checkFailedCardHeightAndStripCap()
         await checkComposerNoJumpAndLayout()
         checkFileAccessibilityStrings()
     }
@@ -430,6 +435,262 @@ extension SelfTest {
         pb.setData(img.tiffRepresentation, forType: .tiff)
         input.paste(from: pb)
         check("paste: Finder file stages file URL", gotFiles == [temp] && gotImages == 0)
+
+        // 10. Pasted PNG bytes are written verbatim without decode/re-encode
+        let session = syntheticSession(client: FilesFakeSite.client())
+        session.seed([], in: "general")
+        let pngInput = InputTextView(usingTextLayoutManager: false)
+        pngInput.onPasteImage = { pasted in
+            switch pasted {
+            case .png(let data): session.stageImageData(data, name: Session.screenshotFileName(), in: "general")
+            case .image(let image): session.stageImage(image, in: "general")
+            }
+        }
+        let bitmap = NSBitmapImageRep(data: img.tiffRepresentation!)!
+        let originalPNG = bitmap.representation(using: .png, properties: [:])!
+        // Append a valid harmless comment/trailing byte marker after IEND? No, use a PNG with an extra tEXt chunk so bytes differ if re-encoded.
+        let markerPNG = Self.pngWithMarker(originalPNG, text: "raven-verbatim-png-check")
+        pb.clearContents()
+        pb.setData(markerPNG, forType: .png)
+        pngInput.paste(from: pb)
+        let savedBytes = session.drafts["general"]?.files.first.flatMap { try? Data(contentsOf: $0.url) }
+        check("review 10: pasted PNG writes original bytes unchanged", savedBytes == markerPNG)
+        session.stop()
+    }
+
+    /// Inserts a valid PNG `tEXt` chunk before `IEND` so re-encoding would visibly drop it.
+    private static func pngWithMarker(_ png: Data, text: String) -> Data {
+        guard png.count >= 12 else { return png }
+        let payload = Data("Comment\0\(text)".utf8)
+        let type = Data("tEXt".utf8)
+        var lengthBE = UInt32(payload.count).bigEndian
+        var crc = UInt32(0xFFFFFFFF)
+        for byte in type + payload {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 { crc = (crc >> 1) ^ ((crc & 1) != 0 ? 0xEDB88320 : 0) }
+        }
+        var crcBE = (~crc).bigEndian
+        var chunk = Data(bytes: &lengthBE, count: 4)
+        chunk.append(type)
+        chunk.append(payload)
+        chunk.append(Data(bytes: &crcBE, count: 4))
+        // Insert before the final 12-byte IEND chunk.
+        var out = Data(png.prefix(png.count - 12))
+        out.append(chunk)
+        out.append(png.suffix(12))
+        return out
+    }
+
+    private static func checkDiscardAfterAttemptAndLocalPaths() async {
+        // 1. Attempted + offline + Discard must NOT delete uploaded File docs; never-attempted MUST delete them.
+        let client = FilesFakeSite.client()
+        let session = syntheticSession(client: client)
+        session.seed([], in: "general")
+        session.select("general")
+
+        let f1 = makeTempFile(Data("keep-on-server".utf8), name: "keep.txt")
+        defer { try? FileManager.default.removeItem(at: f1.deletingLastPathComponent()) }
+        FilesFakeSite.handle("upload_file") { _ in
+            .init(status: 200, json: #"{"message":{"name":"srv-keep","file_url":"/private/files/keep.txt","file_name":"keep.txt","file_size":14}}"#)
+        }
+        FilesFakeSite.handle("/api/resource/File/") { _ in .init(status: 202, json: #"{"data":"ok"}"#) }
+        session.stageFiles([f1], in: "general")
+        await wait("review 1: uploaded before attempted send") { session.drafts["general"]?.files.first?.isUploaded == true }
+        FilesFakeSite.handle("send_message_with_attachments") { _ in .init(status: 0, json: nil, error: .networkConnectionLost) }
+        session.send(in: "general")
+        await wait("review 1: attempted send fails offline") {
+            session.outbox["general"]?.first.map { if case .failed = $0.item.state { true } else { false } } == true
+        }
+        session.discard(session.outbox["general"]![0].item)
+        try? await Task.sleep(for: .milliseconds(150))
+        check("review 1: discard after attempted send does NOT delete File doc",
+              FilesFakeSite.calls(matching: "/api/resource/File/srv-keep").isEmpty)
+
+        // Never-attempted batch: one file already uploaded, second file fails upload -> Discard deletes the uploaded one.
+        let f2 = makeTempFile(Data("del-me".utf8), name: "del.txt")
+        let f3 = makeTempFile(Data("fail-me".utf8), name: "fail.txt")
+        defer {
+            try? FileManager.default.removeItem(at: f2.deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: f3.deletingLastPathComponent())
+        }
+        FilesFakeSite.handle("upload_file") { _ in
+            .init(status: 200, json: #"{"message":{"name":"srv-del","file_url":"/private/files/del.txt","file_name":"del.txt","file_size":6}}"#)
+        }
+        session.stageFiles([f2], in: "general")
+        await wait("review 1: first file uploaded for unattempted batch") { session.drafts["general"]?.files.first?.isUploaded == true }
+        FilesFakeSite.hold("upload_file")
+        session.stageFiles([f3], in: "general")
+        await wait("review 1: second file upload held") { FilesFakeSite.calls(matching: "upload_file").count >= 3 }
+        session.send(in: "general")
+        FilesFakeSite.release("upload_file", .init(status: 417, json: #"{"exception":"nope"}"#))
+        await wait("review 1: unattempted batch fails on upload") {
+            session.outbox["general"]?.first.map { if case .failed = $0.item.state { true } else { false } } == true
+        }
+        session.discard(session.outbox["general"]![0].item)
+        await wait("review 1: discard of never-attempted batch deletes uploaded File doc") {
+            FilesFakeSite.calls(matching: "/api/resource/File/srv-del").first?.method == "DELETE"
+        }
+
+        // 2. Local rows must NEVER use a local disk path (always raven-local-thumb: prefix)
+        let badImg = makeTempFile(Data("not-a-valid-image".utf8), name: "broken.png")
+        let docFile = makeTempFile(Data("hello".utf8), name: "notes.txt")
+        defer {
+            try? FileManager.default.removeItem(at: badImg.deletingLastPathComponent())
+            try? FileManager.default.removeItem(at: docFile.deletingLastPathComponent())
+        }
+        let c2 = FilesFakeSite.client()
+        let s2 = syntheticSession(client: c2)
+        s2.seed([], in: "general")
+        s2.select("general")
+        FilesFakeSite.hold("upload_file")
+        s2.stageFiles([badImg, docFile], in: "general")
+        s2.send(in: "general")
+        let localPaths = (s2.outbox["general"] ?? []).compactMap(\.item.message.filePath)
+        check("review 2: local rows use raven-local-thumb prefix, never disk paths",
+              localPaths.count == 2 && localPaths.allSatisfy { $0.hasPrefix(Session.localThumbnailPrefix) && !$0.hasPrefix("/Users") && !$0.hasPrefix("/var") && !$0.hasPrefix("/tmp") })
+        let badCalls = FilesFakeSite.calls(matching: "broken.png") + FilesFakeSite.calls(matching: "notes.txt")
+        check("review 2: no request path holds a local file path",
+              badCalls.allSatisfy { !$0.path.contains("/Users/") && !$0.path.contains("/var/") && !$0.path.contains("/tmp/") })
+        session.stop()
+        s2.stop()
+    }
+
+    private static func checkRemovedWhileAnswering() async {
+        // 3. Upload returns 200 right as/after the card is removed -> File doc is deleted (best effort).
+        let client = FilesFakeSite.client()
+        let session = syntheticSession(client: client)
+        session.seed([], in: "general")
+        session.select("general")
+        let f = makeTempFile(Data("race".utf8), name: "race.txt")
+        defer { try? FileManager.default.removeItem(at: f.deletingLastPathComponent()) }
+        FilesFakeSite.handle("/api/resource/File/") { _ in .init(status: 202, json: #"{"data":"ok"}"#) }
+        FilesFakeSite.hold("upload_file")
+        session.stageFiles([f], in: "general")
+        await wait("review 3: upload in flight") { !FilesFakeSite.calls(matching: "upload_file").isEmpty }
+        // Remove without aborting the simulated HTTP response so the server's 200 lands after removal.
+        session.drafts["general"]?.files.removeAll()
+        FilesFakeSite.release("upload_file", .init(status: 200, json: #"{"message":{"name":"late-orphan","file_url":"/private/files/race.txt","file_name":"race.txt","file_size":4}}"#))
+        await wait("review 3: late upload after removal is deleted on server") {
+            FilesFakeSite.calls(matching: "/api/resource/File/late-orphan").first?.method == "DELETE"
+        }
+        session.stop()
+    }
+
+    private static func checkPasteValidationAndDrag() async {
+        // 4. validateUserInterfaceItem enables Paste for picture, text, file; disables when empty.
+        let pb = NSPasteboard(name: .init("local.raven-mac.validate.\(UUID().uuidString)"))
+        defer { pb.releaseGlobally() }
+        let input = InputTextView(usingTextLayoutManager: false)
+        input.isRichText = false
+        input.isEditable = true
+        input.pasteboardProvider = { pb }
+        let pasteItem = NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+
+        let img = NSImage(size: NSSize(width: 8, height: 8))
+        img.lockFocus(); NSColor.blue.setFill(); NSRect(x: 0, y: 0, width: 8, height: 8).fill(); img.unlockFocus()
+        pb.clearContents()
+        pb.setData(img.tiffRepresentation, forType: .tiff)
+        check("review 4: Paste menu is enabled for TIFF screenshot", input.validateUserInterfaceItem(pasteItem))
+
+        pb.clearContents()
+        pb.setData(NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: .png, properties: [:]), forType: .png)
+        check("review 4: Paste menu is enabled for PNG screenshot", input.validateUserInterfaceItem(pasteItem))
+
+        pb.clearContents()
+        check("review 4: Paste menu is disabled for empty pasteboard", !input.validateUserInterfaceItem(pasteItem))
+
+        pb.clearContents()
+        pb.setString("hi", forType: .string)
+        check("review 4: Paste menu is enabled for text", input.validateUserInterfaceItem(pasteItem))
+
+        // 5. acceptableDragTypes rejects file and image types, keeps text; NSDraggingInfo stand-in confirms.
+        let dragTypes = Set(input.acceptableDragTypes)
+        let forbidden: [NSPasteboard.PasteboardType] = [.fileURL, .tiff, .png, .init("NSFilenamesPboardType"), .URL]
+        check("review 5: text view rejects file and image drag types", forbidden.allSatisfy { !dragTypes.contains($0) })
+        check("review 5: text view keeps text drag type", dragTypes.contains(.string))
+
+        let dragFile = makeTempFile(Data("x".utf8), name: "dragged.txt")
+        defer { try? FileManager.default.removeItem(at: dragFile.deletingLastPathComponent()) }
+        let filePB = NSPasteboard(name: .init("local.raven-mac.dragfile.\(UUID().uuidString)"))
+        defer { filePB.releaseGlobally() }
+        filePB.writeObjects([dragFile as NSURL])
+        filePB.setString(dragFile.path, forType: .string)
+        let fileDrag = FakeDraggingInfo(pasteboard: filePB)
+        check("review 5: file drag is refused by text view",
+              input.draggingEntered(fileDrag) == [] && !input.performDragOperation(fileDrag))
+
+        let textPB = NSPasteboard(name: .init("local.raven-mac.dragtext.\(UUID().uuidString)"))
+        defer { textPB.releaseGlobally() }
+        textPB.setString("hello dragged", forType: .string)
+        let textDrag = FakeDraggingInfo(pasteboard: textPB)
+        let textWindow = offscreenWindow(EmptyView(), width: 200, height: 80)
+        defer { textWindow.contentView = nil }
+        input.frame = NSRect(x: 0, y: 0, width: 200, height: 40)
+        textWindow.contentView = input
+        input.string = ""
+        let entered = input.draggingEntered(textDrag)
+        let prepared = input.prepareForDragOperation(textDrag)
+        let dropped = prepared && input.performDragOperation(textDrag)
+        check("review 5: text drag is accepted and inserts text (got '\(input.string)')",
+              entered != [] && dropped && input.string == "hello dragged")
+    }
+
+    private static func checkSharpThumbnailAfterConfirm() async {
+        // 6. Confirming an image keeps a sharp (720 px) thumbnail, never a blurry 160 px one.
+        let size = NSSize(width: 1200, height: 900)
+        let big = NSImage(size: size)
+        big.lockFocus(); NSColor.systemGreen.setFill(); NSRect(origin: .zero, size: size).fill(); big.unlockFocus()
+        let png = NSBitmapImageRep(data: big.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+        let url = makeTempFile(png, name: "sharp.png")
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+
+        let client = FilesFakeSite.client()
+        let session = syntheticSession(client: client)
+        session.seed([], in: "general")
+        session.select("general")
+        FilesFakeSite.handle("upload_file") { _ in
+            .init(status: 200, json: #"{"message":{"name":"fs1","file_url":"/private/files/sharp.png","file_name":"sharp.png","file_size":100}}"#)
+        }
+        session.stageFiles([url], in: "general")
+        await wait("review 6: image uploaded with thumbnail") {
+            session.drafts["general"]?.files.first?.isUploaded == true && session.drafts["general"]?.files.first?.thumbnail != nil
+        }
+        let cid = "batch-sharp"
+        FilesFakeSite.handle("send_message_with_attachments") { _ in
+            .init(status: 200, json: #"""
+            {"message":[{"name":"msharp","channel_id":"general","owner":"u0","creation":"2026-12-31 12:00:00","message_type":"Image","file":"/private/files/sharp.png","file_size":100,"message_batch_id":"\#(cid)"}]}
+            """#)
+        }
+        session.send(in: "general")
+        await wait("review 6: image confirmed") { session.outbox["general"]?.isEmpty != false }
+        let cached = ImageStore.cached("/private/files/sharp.png", maxPixels: Int(RemoteImage.limit.width) * 2)
+        check("review 6: confirmed image cache holds sharp 720 px thumbnail", cached?.width == 720)
+        session.stop()
+    }
+
+    private static func checkFailedCardHeightAndStripCap() async {
+        // 7. A failed card with two lines must be taller than a single-line card (no top/bottom clip).
+        let url = URL(filePath: "/tmp/sample.pdf")
+        let ok = UploadedFile(name: "f", fileURL: "/private/files/a.pdf", fileName: "a.pdf", fileSize: 100)
+        let single = StagedFile(id: UUID(), url: url, name: "Notes.pdf", size: 42_000, isImage: false, thumbnail: nil, orientedSize: nil, status: .uploaded(ok), isTemporaryFile: false, uploadID: nil)
+        let failed = StagedFile(id: UUID(), url: url, name: "Blocked.exe", size: 180_000, isImage: false, thumbnail: nil, orientedSize: nil, status: .failed("File type not allowed for your account."), isTemporaryFile: false, uploadID: nil)
+        let singleHost = NSHostingView(rootView: StagedFileCard(file: single, onRetry: {}, onRemove: {}))
+        let failedHost = NSHostingView(rootView: StagedFileCard(file: failed, onRetry: {}, onRemove: {}))
+        let singleH = singleHost.fittingSize.height
+        let failedH = failedHost.fittingSize.height
+        check("review 7: two-line failed card is taller than single-line card (got \(failedH) vs \(singleH))", failedH >= singleH + 10)
+
+        // 8. Strip cap for 10 files cuts in the middle of a row (not cleanly on a row boundary).
+        let ten = (1...10).map { i in
+            StagedFile(id: UUID(), url: url, name: "document-number-\(i).pdf", size: 100_000, isImage: false, thumbnail: nil, orientedSize: nil, status: .uploaded(ok), isTemporaryFile: false, uploadID: nil)
+        }
+        let stripHost = NSHostingView(rootView: StagedFilesStrip(files: ten, onRetry: { _ in }, onRemove: { _ in }).frame(width: 520))
+        let stripH = stripHost.fittingSize.height
+        let rowStep = singleH + 6
+        let intoRow = stripH.truncatingRemainder(dividingBy: rowStep)
+        // Must show roughly half of row 3 (neither nearly complete nor empty gap).
+        check("review 8: ten-file strip caps mid-row (height \(stripH), rowStep \(rowStep), intoRow \(intoRow))",
+              intoRow >= 14 && intoRow <= singleH - 14)
     }
 
     private static func checkDropAndMemberGuard() async {
@@ -650,5 +911,29 @@ extension SelfTest {
         alice.stop()
         bob.stop()
     }
+}
+
+/// Minimal `NSDraggingInfo` stand-in using a private pasteboard.
+private final class FakeDraggingInfo: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 0 }
+    var animatesToDestination: Bool { get { false } set {} }
+    var draggingFormation: NSDraggingFormation { get { .default } set {} }
+    var numberOfValidItemsForDrop: Int { get { 1 } set {} }
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+    init(pasteboard: NSPasteboard) { self.draggingPasteboard = pasteboard }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func enumerateDraggingItems(
+        options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?, classes classArray: [AnyClass],
+        searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+    ) {}
+    func resetSpringLoading() {}
 }
 #endif

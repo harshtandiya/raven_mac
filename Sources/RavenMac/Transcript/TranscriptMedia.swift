@@ -174,7 +174,7 @@ struct RemoteImage: View {
         }
     }
 
-    private static let pixels = Int(limit.width) * 2
+    static let pixels = Int(limit.width) * 2
 
     /// Fits the limit and never scales up.
     static func box(for size: CGSize?) -> CGSize {

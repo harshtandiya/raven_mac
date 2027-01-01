@@ -48,7 +48,14 @@ struct ComposerView: View {
                 },
                 onBlur: { Task { if focusedID == channelID { focusedID = nil } } },
                 onPasteFiles: { session.stageFiles($0, in: channelID) },
-                onPasteImage: { session.stageImage($0, in: channelID) },
+                onPasteImage: { pasted in
+                    switch pasted {
+                    case .png(let data):
+                        session.stageImageData(data, name: Session.screenshotFileName(), in: channelID)
+                    case .image(let image):
+                        session.stageImage(image, in: channelID)
+                    }
+                },
                 isActive: { session.activeComposerID == channelID }, onCommand: handle
             )
             .id(channelID)
