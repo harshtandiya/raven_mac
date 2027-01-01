@@ -47,6 +47,7 @@ final class Session {
     private(set) var selectedID: String? {
         didSet {
             if oldValue != selectedID {
+                if pollFormChannelID == oldValue { pollFormChannelID = nil }
                 releaseUnread()
                 syncInactiveDraftText()
             }
@@ -59,7 +60,10 @@ final class Session {
     /// A thread: beside `selectedID`, or in column 3 when that is nil.
     var thread: OpenThread? {
         didSet {
-            if oldValue?.id != thread?.id { syncInactiveDraftText() }
+            if oldValue?.id != thread?.id {
+                if pollFormChannelID == oldValue?.id { pollFormChannelID = nil }
+                syncInactiveDraftText()
+            }
         }
     }
     /// A click opened it, so its card may come in with motion.
@@ -81,6 +85,20 @@ final class Session {
     /// Who is in a channel, for the faces in its header.
     var memberIDs: [String: [String]] = [:]
     var threadSummaries: [String: ThreadSummary] = [:]
+    /// The conversation the Create Poll form was opened in. It closes when that one leaves the screen.
+    var pollFormChannelID: String?
+    /// Poll state by message id, shared by transcript and thread head.
+    var polls: [String: PollState] = [:]
+    /// Last refusal reason from voting, retracting or closing, shown on the poll card.
+    var pollNotices: [String: String] = [:]
+    /// Poll message ids with a mutation in flight.
+    var busyPollIDs: Set<String> = []
+    @ObservationIgnored var pollRevisions: [String: Int] = [:]
+    @ObservationIgnored var pollLoadQueue: [String] = []
+    @ObservationIgnored var activePollLoads: Set<String> = []
+    @ObservationIgnored var pendingPollRefreshes: Set<String> = []
+    @ObservationIgnored var stalePollIDs: Set<String> = []
+    @ObservationIgnored var pendingPollExpectations: [String: (Poll) -> Bool] = [:]
     var unreadThreads: [String: Int] = [:]
     var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
@@ -97,10 +115,21 @@ final class Session {
     @ObservationIgnored var pendingPreviewHide: [String: Bool] = [:]
     /// A message to scroll to. A new count asks again.
     var reveal: (id: String, count: Int)?
+    /// Per channel jump-to-latest trigger so overlapping latest pages still scroll all the way down.
+    var jumpToLatestCounts: [String: Int] = [:]
     @ObservationIgnored var wantedReveal: String?
     @ObservationIgnored var revealCount = 0
-    /// The row of Notifications or Saved that column 3 was opened from.
+    /// The row of Notifications, Saved or Search that column 3 was opened from.
     var openedRow: String?
+    // State of the Search area.
+    var areaBeforeSearch = Area.directMessages
+    var searchText = ""
+    var searchKind = SearchKind.messages
+    var searchAuthorID: String?
+    var searchChannelID: String?
+    /// Incremented whenever ⌘F / ⇧⌘F / Edit > Find asks the search field to take focus.
+    var searchFocusCount = 0
+    @ObservationIgnored private(set) lazy var searchLoader = makeSearchLoader()
     @ObservationIgnored private(set) lazy var threadList = makeThreadList()
     @ObservationIgnored private(set) lazy var notificationList = makeNotificationList()
     @ObservationIgnored private(set) lazy var savedList = makeSavedList()
@@ -186,6 +215,7 @@ final class Session {
     /// The running loads of a conversation, for those who wait for them.
     @ObservationIgnored private var loadTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var olderTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var newerTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var connection: RealtimeConnection?
     @ObservationIgnored private var connectionWork: Task<Void, Never>?
     @ObservationIgnored private var eventsTask: Task<Void, Never>?
@@ -293,8 +323,11 @@ final class Session {
         eventsTask?.cancel()
         timers.values.forEach { $0.cancel() }
         timers = [:]
+        searchLoader.cancel()
         loadTasks.values.forEach { $0.cancel() }
         olderTasks.values.forEach { $0.cancel() }
+        newerTasks.values.forEach { $0.cancel() }
+        clearPolls()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         tellConnection { await $0.stop() }
     }
@@ -384,10 +417,13 @@ final class Session {
             isOffline = false
             missingServer = nil
             for id in warmIDs where !visibleIDs.contains(id) { evict(id) }
-            visibleIDs.forEach { load($0) }
+            visibleIDs.forEach {
+                if windows[$0]?.hasNewer == true { refreshSlice($0) } else { load($0) }
+            }
             if case .connected(true) = event {
                 failedPreviewURLs = []
                 refreshExtras(includeAccount: true)
+                refreshVisiblePolls()
             }
             // A report that did not get through while offline goes out now.
             if isWindowActive, lastReport == nil { notePresence() }
@@ -434,6 +470,8 @@ final class Session {
             receiveUnreadThread(threadID, from: senderID)
         case .presenceChanged(let userID, let isActive):
             setOnline(userID, isActive)
+        case .pollUpdated(let channelID, let messageID, _):
+            receivePollUpdate(channelID: channelID, messageID: messageID)
         case .linkPreviewsUpdated(let channelID, let previews):
             applyPreviewsUpdated(channelID: channelID, previews: previews)
         }
@@ -712,6 +750,9 @@ final class Session {
         thread = nil
     }
 
+    func keepSlice(_ id: String) { windows[id]?.keepSlice() }
+    func restoreRow(_ message: Message, beside ids: Set<String>, in id: String) { windows[id]?.restore(message, beside: ids) }
+
     func markThread(_ messageID: String, in id: String) { windows[id]?.markThread(messageID) }
     /// Puts an event into the rows. An edit also reaches the head of an open thread and the link previews.
     func applyToWindow(_ event: RealtimeEvent, in id: String) {
@@ -787,7 +828,8 @@ final class Session {
         warmIDs.insert(id, at: 0)
         for old in warmIDs.dropFirst(Self.warmLimit) where !visibleIDs.contains(old) { evict(old) }
         if let window = windows[id], window.error == nil {
-            if window.isLoaded { placeDivider(id) }
+            if window.hasNewer { load(id, isJump: true) }
+            else if window.isLoaded { placeDivider(id) }
         } else {
             tellConnection { await $0.subscribe(to: id) }
             load(id)
@@ -808,14 +850,15 @@ final class Session {
     }
 
     private func evict(_ id: String) {
+        markChannelPollsStale(id)
         warmIDs.removeAll { $0 == id }
         windows[id] = nil
         tellConnection { await $0.unsubscribe(from: id) }
     }
 
     /// Fetches the latest messages, and older pages until they meet what is already there.
-    @discardableResult func load(_ id: String) -> Task<Void, Never> {
-        let isFirstLoad = windows[id]?.isLoaded != true
+    @discardableResult func load(_ id: String, isJump: Bool = false) -> Task<Void, Never> {
+        let isFirstLoad = windows[id]?.isLoaded != true || windows[id]?.hasNewer == true
         let loadID = windows[id, default: ChannelWindow()].beginLoad()
         // ponytail: with more than 90 unread the divider sits at the oldest loaded message.
         let limit = isFirstLoad ? min(max(30, unreadCount(of: id) + 10), 100) : 50
@@ -830,6 +873,7 @@ final class Session {
                 guard windows[id]?.loadID == loadID else { return }
                 seedPreviews(page.previews)
                 windows[id]?.finishLoad(page.messages, hasOlder: page.hasOlder)
+                if isJump { jumpToLatestCounts[id, default: 0] += 1 }
                 settleSends(in: id, with: page.messages)
                 noteAuthors(page.messages)
                 requestPreviews(for: page.messages)
@@ -837,13 +881,51 @@ final class Session {
             } catch {
                 guard windows[id]?.loadID == loadID else { return }
                 windows[id]?.failLoad(error.userText)
-                if !isFirstLoad {
+                if isJump {
+                    show(notice: "Couldn't jump to latest. \(error.userText)")
+                } else if !isFirstLoad {
                     later("load \(id)", after: .seconds(5)) { if self.visibleIDs.contains(id) { self.load(id) } }
                 }
             }
         }
         loadTasks[id] = task
         return task
+    }
+
+    /// Refreshes edits, reactions and deletions inside a kept historical slice after reconnect.
+    /// All of it or nothing: a part would cut the slice short under the reader.
+    private func refreshSlice(_ id: String) {
+        guard let window = windows[id], window.isLoaded, window.hasNewer,
+              let oldest = window.items.first?.message.id,
+              let newestPosition = window.items.last?.message.position
+        else { return }
+        let anchors = window.items.map(\.message.id)
+        Task {
+            do {
+                // Nothing comes from a message the server no longer has: try the next one.
+                var page = MessagePage(messages: [], hasOlder: false)
+                for anchor in anchors {
+                    page = try await client.messages(in: id, after: anchor, includeFrom: true, limit: 100)
+                    if !page.messages.isEmpty || isStopped { break }
+                }
+                var messages = page.messages
+                var previews = page.previews
+                while page.hasNewer, let last = messages.last, last.position < newestPosition {
+                    page = try await client.messages(in: id, after: last.id, limit: 100)
+                    guard !page.messages.isEmpty else { return }
+                    messages += page.messages
+                    previews.merge(page.previews) { current, incoming in current ?? incoming }
+                }
+                guard !isStopped, windows[id]?.hasNewer == true else { return }
+                seedPreviews(previews)
+                windows[id]?.applyRefreshedSlice(
+                    MessagePage(messages: messages, hasOlder: false), oldestID: oldest, newestPosition: newestPosition)
+                noteAuthors(messages)
+                requestPreviews(for: messages)
+            } catch {
+                // Keep the slice on screen; the next reconnect or scroll will retry.
+            }
+        }
     }
 
     /// Returns when the latest load of the conversation is done.
@@ -895,11 +977,65 @@ final class Session {
         return task
     }
 
+    /// Returns the running load, or nil when there is nothing newer to fetch.
+    @discardableResult func loadNewer(in id: String) -> Task<Void, Never>? {
+        guard let window = windows[id], window.isLoaded, window.hasNewer else { return nil }
+        if window.isLoadingNewer { return newerTasks[id] }
+        guard var anchor = window.items.last?.message.id else { return nil }
+        windows[id]?.isLoadingNewer = true
+        let task = Task {
+            do {
+                var page = try await client.messages(in: id, after: anchor, limit: 50)
+                // Also empty when the anchor was deleted, or when the server's tie check reported has_new_messages on the last row.
+                while page.messages.isEmpty, let previous = windows[id]?.items.dropLast().last?.message.id {
+                    let check = try await client.messages(in: id, after: previous, limit: 50)
+                    if check.messages.contains(where: { $0.id == anchor }) {
+                        page = MessagePage(messages: [], hasOlder: false, hasNewer: false)
+                        break
+                    }
+                    windows[id]?.apply(.messageDeleted(channelID: id, messageID: anchor))
+                    anchor = previous
+                    page = check
+                }
+                seedPreviews(page.previews)
+                windows[id]?.append(page, after: anchor)
+                noteAuthors(page.messages)
+                requestPreviews(for: page.messages)
+            } catch {
+                // Still near the bottom, the transcript would ask again at once.
+                try? await Task.sleep(for: .seconds(3))
+            }
+            windows[id]?.isLoadingNewer = false
+        }
+        newerTasks[id] = task
+        return task
+    }
+
+    /// Leaves a historical slice and jumps back to the present.
+    func jumpToLatest(in id: String) {
+        reveal = nil
+        wantedReveal = nil
+        if windows[id]?.hasNewer == true {
+            load(id, isJump: true)
+        } else {
+            jumpToLatestCounts[id, default: 0] += 1
+        }
+    }
+
+    /// Replaces the channel window with a historical slice centered on an older message.
+    func replaceWindow(_ page: MessagePage, in id: String) {
+        if windows[id] == nil { windows[id] = ChannelWindow() }
+        seedPreviews(page.previews)
+        windows[id]?.replaceAround(page)
+        noteAuthors(page.messages)
+        requestPreviews(for: page.messages)
+    }
+
     /// A subscription takes a moment to start and has no confirmation, so a live message can be missed.
     private func catchUp(_ id: String, to createdAt: String) {
         guard warmIDs.contains(id) else { return }
         later("catch up \(id)", after: .seconds(2)) {
-            guard let window = self.windows[id], window.isLoaded, window.newestAt < createdAt else { return }
+            guard let window = self.windows[id], window.isLoaded, !window.hasNewer, window.newestAt < createdAt else { return }
             let now = ContinuousClock.now
             if let last = self.lastCatchUp[id], now - last < .seconds(10) { return }
             self.lastCatchUp[id] = now
@@ -952,7 +1088,7 @@ final class Session {
             visibleWhileInactive[id] = message
             return
         }
-        guard let window = windows[id], message.createdAt > (readUpTo[id] ?? ""),
+        guard let window = windows[id], !window.hasNewer, message.createdAt > (readUpTo[id] ?? ""),
               window.items.contains(where: { $0.message.id == message.id }) else { return }
         readUpTo[id] = message.createdAt
         setUnread(min(unread[id] ?? 0, ChatLogic.unread(after: message.createdAt, in: window.items, me: me.id)), for: id)
@@ -1031,7 +1167,10 @@ final class Session {
             quote: draft.replyTo.map { .init(messageID: $0.id, authorID: $0.authorID, preview: $0.plainText) }
         )
         let item = TranscriptItem(message: message, state: .sending, id: message.id)
-        outbox[id, default: []].append(PendingSend(item: item, sentAfter: window.newestAt))
+        // Far back, the newest message here is old, and the same words of mine from since then would pass for this send.
+        // ponytail: a floor by this Mac's clock; more than 10 min fast, and a lost answer from there sends twice.
+        let floor = window.hasNewer ? ServerTime.string(from: .now - 600, in: site.timeZone) : ""
+        outbox[id, default: []].append(PendingSend(item: item, sentAfter: max(window.newestAt, floor)))
         drafts[id] = nil
         sendNext(in: id)
     }
@@ -1064,6 +1203,8 @@ final class Session {
 
     /// Sends the waiting messages of a channel one at a time, so they arrive in the order they were typed.
     func sendNext(in id: String) {
+        // Every send and retry of my own takes a reader who is far back to the present.
+        if windows[id]?.hasNewer == true { load(id) }
         guard !sendingIDs.contains(id) else { return }
         sendingIDs.insert(id)
         Task {

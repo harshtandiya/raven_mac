@@ -85,6 +85,8 @@ extension Session {
               (drafts[id]?.text ?? "").isEmpty, drafts[id]?.files.isEmpty != false,
               // A message still on its way is my newest one: never skip past it.
               outbox[id]?.isEmpty != false,
+              // A slice of the history does not end with my last message.
+              windows[id]?.hasNewer == false,
               let last = windows[id]?.items.last(where: { $0.message.authorID == me.id && $0.message.kind != .system }),
               canEditInline(last.message)
         else { return false }
@@ -287,6 +289,9 @@ extension Session {
 
         let snapshot = loaded(messageID, in: id) ?? message
         let closedThread = thread?.id == messageID ? thread : nil
+        let rows = windows[id]?.items ?? []
+        let row = rows.firstIndex { $0.message.id == messageID }
+        let neighbours = Set(row.map { row in [row - 1, row + 1].filter(rows.indices.contains).map { rows[$0].message.id } } ?? [])
         // Only the row and the thread go at once. Lists and counts follow the site's word.
         applyToWindow(.messageDeleted(channelID: id, messageID: messageID), in: id)
         if closedThread != nil { closeThread() }
@@ -309,7 +314,7 @@ extension Session {
                     } catch {}
                     guard !isStopped, pendingDeletes.contains(messageID) else { return }
                 }
-                applyToWindow(.messageCreated(snapshot), in: id)
+                restoreRow(snapshot, beside: neighbours, in: id)
                 if let closedThread, thread == nil { showThread(closedThread, focus: false) }
                 show(notice: "Couldn't delete message. \(error.userText)")
             }
@@ -321,6 +326,8 @@ extension Session {
         applyToWindow(.messageDeleted(channelID: id, messageID: messageID), in: id)
         forgetMention(messageID)
         forgetListed(messageID)
+        polls[messageID] = nil
+        pollNotices[messageID] = nil
         threadList.items.removeAll { $0.id == messageID }
         threadSummaries[messageID] = nil
         unreadThreads[messageID] = nil

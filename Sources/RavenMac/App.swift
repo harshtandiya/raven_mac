@@ -73,6 +73,21 @@ struct AppCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {}
         CommandGroup(replacing: .help) {}
+        CommandGroup(after: .textEditing) {
+            Group {
+                Button("Find…") {
+                    model.openMainWindow()
+                    model.session?.openSearch()
+                }
+                .keyboardShortcut("f")
+                Button("Find in Conversation…") {
+                    model.openMainWindow()
+                    model.session?.searchInCurrentConversation()
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
+            }
+            .disabled(model.session == nil)
+        }
         SidebarCommands()
         CommandMenu("Go") {
             Group {

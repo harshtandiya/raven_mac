@@ -130,6 +130,17 @@ struct ComposerView: View {
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
                     .help("Emoji & Symbols")
+                Button("Create Poll", systemImage: "chart.bar.xaxis") { session.pollFormChannelID = channelID }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
+                    .help("Create Poll")
+                    .popover(isPresented: Binding(
+                        get: { session.pollFormChannelID == channelID },
+                        set: { if !$0, session.pollFormChannelID == channelID { session.pollFormChannelID = nil } }
+                    )) {
+                        CreatePollView(session: session, channelID: channelID) { session.pollFormChannelID = nil }
+                    }
                 Spacer(minLength: 0)
                 if edit != nil {
                     Button {

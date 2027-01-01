@@ -229,6 +229,30 @@ extension SelfTest {
         checkEditKeysAndSideEffects()
         await checkEditAroundFiles()
         await checkEditThreadHead()
+        await checkEditInASlice()
+    }
+
+    /// A jump into old history leaves a window that does not end with the newest messages.
+    private static func checkEditInASlice() async {
+        let client = EditFakeSite.client { _ in nil }
+        EditFakeSite.hold("POST")
+        let session = editSession(client, [mine("m1", "one")])
+        session.replaceWindow(MessagePage(messages: [mine("m1", "one"), mine("m2", "two")], hasOlder: true, hasNewer: true), in: "general")
+        check("↑ does nothing in a slice of the history", !session.editLastMessage(in: "general") && session.edits["general"] == nil)
+
+        session.deleteMessage(mine("m2", "two"))
+        await wait("delete in a slice is held") { EditFakeSite.waitingCount("POST") == 1 }
+        EditFakeSite.release("POST", refusal)
+        await wait("refused delete in a slice ends") { session.pendingDeletes.isEmpty }
+        check("a refused delete brings the row back in a slice", html(session, "m2") == "<p>two</p>")
+
+        session.deleteMessage(mine("m2", "two"))
+        await wait("second delete is held") { EditFakeSite.waitingCount("POST") == 1 }
+        session.replaceWindow(MessagePage(messages: [mine("m7", "elsewhere"), mine("m8", "further")], hasOlder: true, hasNewer: true), in: "general")
+        EditFakeSite.release("POST", refusal)
+        await wait("delete refused after a jump ends") { session.pendingDeletes.isEmpty }
+        check("a window that moved on gets no stray row", html(session, "m2") == nil)
+        session.stop()
     }
 
     /// A draft with text, a mention, a file and a reply comes back whole, and an edit takes no files.
@@ -1020,6 +1044,18 @@ extension SelfTest {
                 createdAlice.removeAll { $0 == sent.id }
                 await wait("bob sees deleted message vanish live") { bob.windows[room]?.items.contains { $0.message.id == sent.id } == false }
                 check("quote preview stays readable after quoted message deleted", bob.windows[room]?.items.first { $0.message.id == reply.id }?.message.quote?.preview.isEmpty == false)
+                if let quote = bob.windows[room]?.items.first(where: { $0.message.id == reply.id })?.message.quote {
+                    // Bob hears of a delete before the site commits it, and could still be given the message.
+                    // (Alice's own live event comes just as early, so ask the site.)
+                    let deadline = ContinuousClock.now + .seconds(10)
+                    while (try? await bob.client.message(sent.id, channelID: room)) != nil, ContinuousClock.now < deadline {
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
+                    bob.openQuote(quote, in: room)
+                    await wait("clicking the quote of the deleted message answers") { bob.notice != nil }
+                    check("and says it is gone, with the rows left as they were", bob.notice?.contains("deleted") == true
+                          && bob.windows[room]?.items.contains { $0.message.id == reply.id } == true)
+                }
                 await delete([reply.id], as: bob)
                 createdBob.removeAll { $0 == reply.id }
             } else {

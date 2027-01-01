@@ -109,6 +109,7 @@ extension Session {
 
 /// What a message says, on one line or two.
 func previewText(_ message: Message) -> String {
+    if message.kind == .poll { return Poll.preview(from: message.plainText) }
     let text = message.plainText.split(whereSeparator: \.isNewline).joined(separator: " ")
     return text.isEmpty ? "Attachment" : text
 }

@@ -23,7 +23,10 @@ struct QuickSwitcher: View {
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.large)
                 .focused($isFieldFocused)
-                .onSubmit { if let selected { open(selected) } }
+                .onSubmit {
+                    if let selected { open(selected) }
+                    else if !trimmedQuery.isEmpty { searchMessages() }
+                }
                 .onKeyPress(.upArrow) { move(-1) }
                 .onKeyPress(.downArrow) { move(1) }
                 .padding(12)
@@ -34,7 +37,26 @@ struct QuickSwitcher: View {
                 .onChange(of: selection) { if let selection { proxy.scrollTo(selection) } }
             }
             .overlay {
-                if results.isEmpty { ContentUnavailableView("No Matches", systemImage: "magnifyingglass") }
+                if results.isEmpty {
+                    if trimmedQuery.isEmpty {
+                        ContentUnavailableView("No Matches", systemImage: "magnifyingglass")
+                    } else {
+                        List {
+                            Button(action: searchMessages) {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "magnifyingglass")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 22)
+                                    Text(verbatim: "Search messages for \"\(trimmedQuery)\"")
+                                        .lineLimit(1)
+                                    Spacer()
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
             }
         }
         .frame(width: 460)
@@ -71,8 +93,16 @@ struct QuickSwitcher: View {
         return .handled
     }
 
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     private func open(_ id: String) {
         session.isSwitcherShown = false
         session.open(id)
+    }
+
+    private func searchMessages() {
+        let text = trimmedQuery
+        session.isSwitcherShown = false
+        session.openSearch(query: text)
     }
 }
