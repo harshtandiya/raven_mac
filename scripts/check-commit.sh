@@ -35,11 +35,11 @@ git archive "$tree" | tar -xf - -C "$copy"
 mkdir -p "$copy/.local"
 for file in "${private[@]}"; do ln -s "$PWD/.local/$file" "$copy/.local/$file"; done
 
-if ! "$copy/scripts/check.sh" --live; then
-  rm -rf .local/logs/commit
-  mkdir -p .local/logs
-  cp -R "$copy/.local/logs" .local/logs/commit
-  die "tree $tree did not pass, logs in .local/logs/commit"
-fi
+passed=1
+"$copy/scripts/check.sh" --live || passed=
+rm -rf .local/logs/commit
+mkdir -p .local/logs
+cp -R "$copy/.local/logs" .local/logs/commit
+[ -n "$passed" ] || die "tree $tree did not pass, logs in .local/logs/commit"
 [ "$(git write-tree)" = "$tree" ] || die "the index changed during the check: what is staged now is not what passed"
 echo "passed: tree $tree"
