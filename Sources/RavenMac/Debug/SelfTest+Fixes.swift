@@ -551,18 +551,19 @@ extension SelfTest {
         await wait(until: { focused() == session.selectedID })
         check("focus: ⌥↓ moves on to the composer", focused() == session.selectedID)
 
-        // Labels of column 1, with two digits, selected and so in the heavier type.
+        // Labels of the rail, in the selected row with a count too.
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })
         session.show(.notifications)
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })
-        let needed = NSHostingView(rootView: AreaRow(title: "Notifications", icon: "bell", count: 88).fontWeight(.semibold))
-            .fittingSize.width
-        await wait(until: {
-            (areas.view(atColumn: 0, row: areas.selectedRow, makeIfNecessary: false)?.frame.width ?? 0) >= needed
-        })
-        let room = areas.view(atColumn: 0, row: areas.selectedRow, makeIfNecessary: false)?.frame.width ?? 0
-        print("      column 1: Notifications needs \(needed), has \(room), column \(areas.enclosingScrollView?.frame.width ?? 0)")
-        check("column 1: every label fits with a two-digit count", needed <= room)
+        let needed = ["Search", "DMs", "Threads", "Notifications", "Saved", "More"].map {
+            NSHostingView(rootView: Text($0).font(AreaRow<Image>.labelFont).fixedSize()).fittingSize.width
+        }.max()!
+        /// The row's content reaches past its cell, into the list's inset.
+        func room() -> CGFloat { areas.view(atColumn: 0, row: areas.selectedRow, makeIfNecessary: false)?.frame.width ?? 0 }
+        await wait(until: { room() > 0 })
+        print("      rail: the widest label needs \(needed), a row is \(AreaRow<Image>.labelWidth), its cell \(room()), the rail \(areas.enclosingScrollView?.frame.width ?? 0)")
+        check("rail: every label fits in full",
+              needed <= AreaRow<Image>.labelWidth && room() + 16 >= AreaRow<Image>.labelWidth)
         window.orderOut(nil)
         session.stop()
 

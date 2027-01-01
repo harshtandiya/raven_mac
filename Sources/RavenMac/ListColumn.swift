@@ -4,8 +4,6 @@ import SwiftUI
 /// Column 2: a title, a search field and the list of the selected area.
 struct ListColumn: View {
     let session: Session
-    /// Column 1 is there, so the window buttons are not over this column and the title lines up with the card's.
-    let isUnderTitleBar: Bool
     @ViewState private var query = ""
     @ViewState private var isPickingPerson = false
 
@@ -22,7 +20,7 @@ struct ListColumn: View {
         }
         .padding(.top, Theme.gap)
         .background(Theme.canvas)
-        .ignoresSafeArea(.container, edges: isUnderTitleBar ? .top : [])
+        .ignoresSafeArea(.container, edges: .top)
         .onChange(of: session.area) { query = "" }
         // The server searches threads, so it waits for a pause in the typing.
         .task(id: query) {

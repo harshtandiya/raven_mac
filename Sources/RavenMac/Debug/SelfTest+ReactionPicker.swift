@@ -15,7 +15,7 @@ extension SelfTest {
         session.select(main)
         session.openThread(reply(2, in: main))
         guard let (window, host) = realWindow(
-            session, width: 880, height: 600, store: UserDefaults(suiteName: "local.raven-mac.picker-check")!)
+            session, width: MainView.minimumWidth, height: 600, store: UserDefaults(suiteName: "local.raven-mac.picker-check")!)
         else { return check("picker: a window off the screen", false) }
         lookKey(window)
         defer {

@@ -1,37 +1,51 @@
 import RavenKit
 import SwiftUI
 
-/// Column 1: the areas, the workspaces, and me. A plain system sidebar: the system draws its glass and the selection.
+/// Column 1: the areas, the workspaces, and me, as a narrow rail. A plain system sidebar: the system draws its
+/// material and the selection.
 struct AreaList: View {
+    /// The window's three buttons sit centred over it.
+    static let width: CGFloat = 92
+
     let session: Session
     @ViewState private var isPickingWorkspace = false
 
     var body: some View {
         let workspaces = session.workspaceList
         List(selection: selection) {
-            AreaRow(title: "Search", icon: "magnifyingglass", count: 0).tag(Area.search)
-            AreaRow(title: "DMs", icon: "bubble.left.and.bubble.right", count: session.directMessageCount).tag(Area.directMessages)
-            AreaRow(title: "Threads", icon: "text.bubble", count: session.unreadThreadCount).tag(Area.threads)
-            AreaRow(title: "Notifications", icon: "bell", count: session.unreadNotificationCount).tag(Area.notifications)
-            AreaRow(title: "Saved", icon: "bookmark", count: 0).tag(Area.saved)
+            row(.search, "Search", "magnifyingglass")
+            row(.directMessages, "DMs", "bubble.left.and.bubble.right", count: session.directMessageCount)
+            row(.threads, "Threads", "text.bubble", count: session.unreadThreadCount)
+            row(.notifications, "Notifications", "bell", count: session.unreadNotificationCount)
+            row(.saved, "Saved", "bookmark")
+            // No header: "Workspaces" is wider than the rail. The gap sets them apart.
             if !workspaces.isEmpty || !session.joinableWorkspaces.isEmpty {
                 Section {
                     ForEach(workspaces) { workspace in
                         AreaRow(title: workspace.name, count: session.mentionCount(in: workspace.id)) {
-                            WorkspaceTile(workspace: workspace, load: session.client.data(at:))
+                            WorkspaceTile(workspace: workspace, size: 24, load: session.client.data(at:))
                         }
                         .tag(Area.workspace(workspace.id))
                         .help(workspace.name)
                     }
                     if !session.joinableWorkspaces.isEmpty { more }
-                } header: {
-                    SectionTitle(title: "Workspaces")
                 }
             }
         }
         .listStyle(.sidebar)
+        // A scroller that is always shown would take a fifth of the rail.
+        .scrollIndicators(.never)
         .background(ClickHandsOnFocus())
+        .background(NeverFolds())
         .safeAreaInset(edge: .bottom, spacing: 0) { me }
+    }
+
+    /// The selected area has the filled symbol, where there is one.
+    private func row(_ area: Area, _ title: String, _ icon: String, count: Int = 0) -> some View {
+        AreaRow(title: title, icon: icon, count: count)
+            .symbolVariant(session.area == area ? .fill : .none)
+            .tag(area)
+            .help(title)
     }
 
     /// A button, not a row to select: it leads to no list.
@@ -39,7 +53,7 @@ struct AreaList: View {
         Button {
             isPickingWorkspace = true
         } label: {
-            AreaRow(title: "More", icon: "ellipsis", count: 0).contentShape(.rect)
+            AreaRow(title: "More", icon: "ellipsis", count: 0)
         }
         .buttonStyle(.plain)
         .selectionDisabled()
@@ -55,19 +69,38 @@ struct AreaList: View {
 
     private var me: some View {
         let isOnline = session.isOnline(session.me.id)
-        return HStack(spacing: 8) {
-            AvatarView(
-                user: session.me, name: session.me.fullName, size: 28, isOnline: isOnline, ring: .clear,
-                load: session.client.data(at:))
-            VStack(alignment: .leading, spacing: 0) {
-                Text(session.me.fullName).font(.callout).lineLimit(1)
-                Text(isOnline ? "Online" : "Away").font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
+        let name = "\(session.me.fullName), \(isOnline ? "Online" : "Away")"
+        return AvatarView(
+            user: session.me, name: session.me.fullName, size: 32, isOnline: isOnline, ring: .clear,
+            load: session.client.data(at:)
+        )
+        .help(name)
+        .accessibilityElement()
+        .accessibilityLabel(name)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        // Its center is level with the composer's row of buttons, 33 points from the bottom.
+        .padding(.bottom, 17)
+    }
+}
+
+/// A drag on the divider folds a sidebar away, also one of a fixed width, and with no button and no menu item it
+/// would stay away. SwiftUI has no switch for that.
+private struct NeverFolds: NSViewRepresentable {
+    func makeNSView(context: Context) -> NeverFoldsView { NeverFoldsView() }
+
+    func updateNSView(_ view: NeverFoldsView, context: Context) {}
+}
+
+private final class NeverFoldsView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    // On layout too: the view is in the window before the split view has its items.
+    override func layout() {
+        super.layout()
+        var view = superview
+        while let parent = view, !(parent is NSSplitView) { view = parent.superview }
+        ((view as? NSSplitView)?.delegate as? NSSplitViewController)?.splitViewItems.first?.canCollapse = false
     }
 }
 
@@ -106,12 +139,9 @@ final class ClickHandOnView: NSView {
         guard let window, let focused = window.firstResponder as? NSTableView, isColumnOne(focused) else { return }
         // ponytail: a list that is still loading is waited for 2 s; after that the keyboard stays nowhere.
         for _ in 0..<20 {
-            if let list = window.contentView.flatMap(listOfColumnTwo) {
-                window.makeFirstResponder(list)
-                return
-            }
-            window.makeFirstResponder(nil)
+            window.makeFirstResponder(window.contentView.flatMap(listOfColumnTwo))
             try? await Task.sleep(for: .milliseconds(100))
+            // No list yet, or it was the old area's, which has gone and left the keyboard with nobody.
             guard window.firstResponder === window else { return }
         }
     }
@@ -150,22 +180,36 @@ struct JoinableList: View {
     }
 }
 
-/// Not a `Label` with a badge: their spacing does not leave room for "Notifications" in a slim column.
+/// An icon with its name under it. Every row is as tall as the others, whatever its icon and script.
 struct AreaRow<Icon: View>: View {
+    /// The whole width of the selection, so that "Notifications" fits.
+    static var labelWidth: CGFloat { 72 }
+    static var labelFont: Font { .system(size: 10, weight: .medium) }
+
     let title: String
     let count: Int
     @ViewBuilder let icon: Icon
 
     var body: some View {
-        HStack(spacing: 4) {
-            icon.frame(width: 20)
-            Text(title).lineLimit(1)
-            Spacer(minLength: 0)
-            if count > 0 {
-                Text(count > 99 ? "99+" : String(count)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    .fixedSize()
-            }
+        VStack(spacing: 3) {
+            icon
+                .font(.system(size: 17))
+                .frame(width: 24, height: 24)
+                // From its own left edge, so a wide number grows away from the symbol.
+                .overlay(alignment: .topLeading) {
+                    if count > 0 { CountBadge(count: count).fixedSize().offset(x: 15, y: -4) }
+                }
+            // One weight for both states, or the label shifts when it is selected.
+            Text(title).font(Self.labelFont).lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(height: 12)
         }
+        .frame(width: Self.labelWidth)
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity)
+        // The list insets its rows further than it insets the selection.
+        .padding(.horizontal, -8)
+        .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(count > 0 ? String(count) : "")

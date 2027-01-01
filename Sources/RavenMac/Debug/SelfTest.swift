@@ -555,7 +555,7 @@ enum SelfTest {
         session.select(main)
 
         // The minimum is the one `RootView` sets.
-        let minimum = NSSize(width: 880, height: 420)
+        let minimum = NSSize(width: MainView.minimumWidth, height: 420)
         let window = OffscreenWindow(
             contentRect: NSRect(x: -30000, y: -30000, width: 1600, height: 700),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false
@@ -578,7 +578,7 @@ enum SelfTest {
         }
         func splits() -> [NSSplitViewController] { views(NSSplitView.self, in: host).compactMap { $0.delegate as? NSSplitViewController } }
         func composers() -> [InputTextView] { inputs(in: host) }
-        let widths: [CGFloat] = [1600, 1400, 1200, 1100, 1000, 940, 900, minimum.width]
+        let widths: [CGFloat] = [1600, 1400, 1200, 1100, 1000, 940, minimum.width]
 
         await wait(until: { composers().count == 1 && !splits().isEmpty })
         for _ in 0..<5 {

@@ -139,7 +139,7 @@ extension SelfTest {
         window.titleVisibility = .hidden
         window.animationBehavior = .none
         window.appearance = NSAppearance(named: appearance)
-        let host = NSHostingView(rootView: MainView(session: session).frame(minWidth: 880, minHeight: 420).defaultAppStorage(store))
+        let host = NSHostingView(rootView: MainView(session: session).frame(minWidth: MainView.minimumWidth, minHeight: 420).defaultAppStorage(store))
         host.sceneBridgingOptions = .all
         window.contentView = host
         window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
@@ -155,46 +155,115 @@ extension SelfTest {
     static func checkColumns() async {
         let (session, root) = seededSession()
         session.select("dm1")
-        guard let (window, host) = realWindow(session, width: 1000, height: 700) else { return }
-        func pause(_ milliseconds: Int = 700) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
-        func sidebarItem() -> NSSplitViewItem? {
+        session.unread["dm2"] = 120
+        guard let (window, host) = realWindow(session, width: MainView.minimumWidth, height: 700) else { return }
+        func splits() -> [NSSplitViewController] {
             views(NSSplitView.self, in: host).compactMap { $0.delegate as? NSSplitViewController }
-                .first { $0.splitViewItems.first?.behavior == .sidebar }?.splitViewItems.first
         }
-        await wait(until: { sidebarItem() != nil })
-        guard let areas = sidebarItem() else { return check("columns: there is a sidebar", false) }
-        check("columns: all are there without a thread", !areas.isCollapsed)
+        /// The two message lists, each as wide as its card.
+        func cards() -> [CGRect] {
+            views(TranscriptNSTableView.self, in: host).compactMap { $0.enclosingScrollView }
+                .map { $0.convert($0.bounds, to: nil) }.sorted { $0.minX < $1.minX }
+        }
         session.openThread(root)
-        await wait(until: { areas.isCollapsed })
-        check("columns: a thread in a small window folds column 1 away", areas.isCollapsed)
+        await wait(until: { cards().count == 2 && table(2, in: host) != nil })
+        guard let rail = splits().first?.splitViewItems.first, let rows = table(1, in: host),
+              let list = table(2, in: host), cards().count == 2
+        else { return check("columns: a rail, a list, a conversation and a thread", false) }
+        func railWidth() -> CGFloat { rail.isCollapsed ? 0 : rail.viewController.view.frame.width }
+        await wait(until: { railWidth() == AreaList.width && cards()[1].maxX <= MainView.minimumWidth })
+        let widths = [railWidth(), list.frame.width, cards()[0].width, cards()[1].width]
+        print("      columns: at \(Int(MainView.minimumWidth)) points: rail, list, conversation, thread \(widths)")
+        check("columns: a thread in the smallest window keeps the rail", railWidth() == AreaList.width)
+        check("columns: and every pane has at least its minimum width",
+              widths[1] >= PaneWidths.listLimits.lowerBound && widths[2] >= PaneWidths.conversationMinimum
+                  && widths[3] >= PaneWidths.threadLimits.lowerBound)
+        check("columns: and the thread ends inside the window", cards()[1].maxX <= MainView.minimumWidth - Theme.gap + 0.5)
+
+        // The titles of column 2 and of the cards have their center 26 points from the top.
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { window.standardWindowButton($0) }
+            .map { window.frame.height - $0.convert($0.bounds, to: nil).midY }
+        print("      columns: window buttons \(buttons) points from the top")
+        check("columns: the window buttons are level with the titles",
+              buttons.count == 3 && buttons.allSatisfy { abs($0 - 26) <= 1 })
+
+        // Rows that hold an area or a workspace, not the space between the two groups.
+        let heights = (0..<rows.numberOfRows).filter { rows.view(atColumn: 0, row: $0, makeIfNecessary: false) != nil }
+            .map { rows.rect(ofRow: $0).height }.filter { $0 > 30 }
+        print("      columns: row heights \(heights)")
+        check("columns: all rows of the rail are as tall as each other", heights.count >= 6 && Set(heights).count == 1)
+
+        checkRailBadge(window, rows, row: 1)
+
+        // After the app has been used for a while: an update of the split view must not bring folding back.
         session.closeThread()
-        await wait(until: { !areas.isCollapsed })
-        check("columns: and closing it brings column 1 back", !areas.isCollapsed)
-        window.setContentSize(NSSize(width: 1400, height: 700))
-        await wait(until: { window.contentLayoutRect.width == 1400 })
+        window.setContentSize(NSSize(width: 1400, height: 600))
+        session.show(.threads)
+        session.show(.directMessages)
         session.openThread(root)
-        // Negative check: a wide window must keep column 1 open.
-        await pause()
-        check("columns: a wide window keeps all four", !areas.isCollapsed)
-        window.setContentSize(NSSize(width: 1000, height: 700))
-        await wait(until: { areas.isCollapsed })
-        check("columns: making it smaller folds column 1 away", areas.isCollapsed)
-        window.setContentSize(NSSize(width: 1400, height: 700))
-        await wait(until: { !areas.isCollapsed })
-        check("columns: making it wider brings it back", !areas.isCollapsed)
-        session.closeThread()
-        // True at once, so there is nothing to wait for: the views need the time to react.
-        await pause()
-        areas.isCollapsed = true
-        await pause()
-        session.openThread(root)
-        await pause()
-        session.closeThread()
-        // Negative check: closing the thread must not bring back a manually hidden sidebar.
-        await pause()
-        check("columns: what I hid stays hidden", areas.isCollapsed)
+        await wait(until: { window.contentLayoutRect.width == 1400 && cards().count == 2 })
+        await dragDivider(of: window, from: AreaList.width, to: 1)
+        // Negative check: nothing may move, so there is nothing to wait for.
+        try? await Task.sleep(for: .milliseconds(600))
+        check("columns: the rail cannot be dragged away", railWidth() == AreaList.width)
+        await dragDivider(of: window, from: AreaList.width, to: 300)
+        try? await Task.sleep(for: .milliseconds(600))
+        check("columns: or made wider", railWidth() == AreaList.width)
         window.orderOut(nil)
         session.stop()
+    }
+
+    /// A drag on the split view's divider, as a mouse does it. The split view reads the events from the queue.
+    private static func dragDivider(of window: NSWindow, from start: CGFloat, to end: CGFloat) async {
+        func event(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+            NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: x, y: 300), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        for step in 1...4 {
+            NSApp.postEvent(event(.leftMouseDragged, start + (end - start) * CGFloat(step) / 4), atStart: false)
+        }
+        NSApp.postEvent(event(.leftMouseUp, end), atStart: false)
+        let divider = window.contentView?.hitTest(NSPoint(x: start + 0.5, y: 300))
+        check("columns: the divider is there to take hold of", divider is NSSplitView)
+        divider?.mouseDown(with: event(.leftMouseDown, start + 0.5))
+        while NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: nil, inMode: .default, dequeue: true) != nil {}
+        // The app's current event must not stay a mouse's: later checks would take a key's selection for a click.
+        if let other = NSEvent.otherEvent(
+            with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            subtype: 0, data1: 0, data2: 0)
+        {
+            NSApp.postEvent(other, atStart: true)
+            _ = NSApp.nextEvent(matching: .applicationDefined, until: nil, inMode: .default, dequeue: true)
+        }
+    }
+
+    /// The red of a "99+" in `row` of the rail: whole, and inside the selection's width.
+    private static func checkRailBadge(_ window: NSWindow, _ rows: NSTableView, row: Int) {
+        guard let bitmap = capture(window) else { return print("skip columns: the badge is inside the rail, no screen capture") }
+        let scale = CGFloat(bitmap.pixelsWide) / window.frame.width
+        let rect = rows.convert(rows.rect(ofRow: row), to: nil)
+        var xs: [Int] = [], ys: [Int] = []
+        // Past the rail's edge too, so that a badge that sticks out is seen.
+        for x in 0..<Int((AreaList.width + 20) * scale) {
+            for y in Int((window.frame.height - rect.maxY) * scale)..<Int((window.frame.height - rect.minY) * scale) {
+                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      color.redComponent > 0.6, color.greenComponent < 0.4, color.blueComponent < 0.4
+                else { continue }
+                xs.append(x)
+                ys.append(y)
+            }
+        }
+        guard let left = xs.min(), let right = xs.max(), let top = ys.min() else {
+            return check("columns: there is a red badge in the row", false)
+        }
+        let badge = NSHostingView(rootView: CountBadge(count: 120).fixedSize()).fittingSize
+        let (from, to) = (CGFloat(left) / scale, CGFloat(right + 1) / scale)
+        let above = CGFloat(top) / scale - (window.frame.height - rect.maxY)
+        print("      columns: the 99+ badge runs from \(from) to \(to) of \(AreaList.width), \(above) under the row's top; whole it is \(badge.width) wide")
+        check("columns: a 99+ badge is whole and inside the rail",
+              to - from >= badge.width - 1.5 && from > 0 && to <= AreaList.width - 10 && above >= 0)
     }
 
     // MARK: Screens
@@ -215,8 +284,9 @@ extension SelfTest {
     private static func shades(_ bitmap: NSBitmapImageRep, width: CGFloat) -> (low: CGFloat, middle: CGFloat, high: CGFloat) {
         let scale = CGFloat(bitmap.pixelsWide) / width
         var all: [CGFloat] = []
-        for x in stride(from: Int(16 * scale), to: Int(120 * scale), by: 1) {
-            for y in stride(from: Int(50 * scale), to: Int(200 * scale), by: 1) {
+        for x in stride(from: Int(16 * scale), to: Int((AreaList.width - 8) * scale), by: 1) {
+            // Notifications and Saved, which have no badge here: its white number would pass for a label.
+            for y in stride(from: Int(214 * scale), to: Int(326 * scale), by: 1) {
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                 all.append((color.redComponent + color.greenComponent + color.blueComponent) / 3)
             }
@@ -260,6 +330,9 @@ extension SelfTest {
         check("focused list: the row is drawn emphasized", row?.isEmphasized == true && window.firstResponder === table)
     }
 
+    /// Where the label of a row of the rail is drawn, in window coordinates: under the middle of the row.
+    static func railLabel(_ row: CGRect) -> ClosedRange<CGFloat> { row.midY - 19 ... row.midY - 8 }
+
     /// White text on the pale pill cannot be read, so the selected row must still have the label's own color.
     private static func checkPillText(_ bitmap: NSBitmapImageRep, _ window: NSWindow, _ host: NSView, column: Int, _ name: String) {
         guard let table = table(column, in: host), table.selectedRow >= 0 else {
@@ -268,10 +341,11 @@ extension SelfTest {
         let row = table.convert(table.rect(ofRow: table.selectedRow), to: nil)
         let scale = CGFloat(bitmap.pixelsWide) / window.frame.width
         var levels: [CGFloat] = []
-        // Where the text is: right of the icon or avatar, left of the badge or time.
-        let text: ClosedRange<CGFloat> = column == 1 ? 34...70 : 64...120
+        // Where the text is: in the rail under the icon, in column 2 right of the avatar and left of the time.
+        let text: ClosedRange<CGFloat> = column == 1 ? 24...68 : 64...120
+        let height = column == 1 ? railLabel(row) : row.minY + 4 ... row.maxY - 4
         for x in stride(from: Int((row.minX + text.lowerBound) * scale), to: Int((row.minX + text.upperBound) * scale), by: 1) {
-            for y in stride(from: Int((window.frame.height - row.maxY + 4) * scale), to: Int((window.frame.height - row.minY - 4) * scale), by: 1) {
+            for y in stride(from: Int((window.frame.height - height.upperBound) * scale), to: Int((window.frame.height - height.lowerBound) * scale), by: 1) {
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                 levels.append((color.redComponent + color.greenComponent + color.blueComponent) / 3)
             }

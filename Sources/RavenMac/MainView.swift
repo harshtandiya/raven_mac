@@ -3,33 +3,31 @@ import SwiftUI
 
 /// Column 1, and beside it the list of the selected area, the conversation in a card, and a thread in another.
 struct MainView: View {
+    /// The rail, the list, the conversation and a thread, each at its narrowest, with the gaps between.
+    static let minimumWidth: CGFloat = 930
+
     let session: Session
-    @ViewState private var columns = NavigationSplitViewVisibility.all
-    /// Column 1 was folded away here to make room, so it comes back here too.
-    @ViewState private var isAutoHidden = false
-    @ViewState private var width: CGFloat = 1180
     /// The width right of column 1.
     @ViewState private var paneWidth: CGFloat = 1020
     /// As dragged. 0 until then, so the ideal width still counts.
     @AppStorage("listWidth") private var listWidth = 0.0
     @AppStorage("threadWidth") private var threadWidth = 0.0
 
-    /// Below this the four columns do not fit side by side at their ideal widths.
-    private static let widthForAll: CGFloat = 1150
-
     private var isThreadBeside: Bool { session.thread != nil && session.selectedID != nil }
-    private var isTight: Bool { isThreadBeside && width < Self.widthForAll }
-    private var hasColumnOne: Bool { columns != .detailOnly }
 
     var body: some View {
         @Bindable var session = session
-        NavigationSplitView(columnVisibility: $columns) {
+        NavigationSplitView(columnVisibility: .constant(.all)) {
             AreaList(session: session)
-                .navigationSplitViewColumnWidth(min: 140, ideal: 160, max: 200)
+                .toolbar(removing: .sidebarToggle)
+                .navigationSplitViewColumnWidth(AreaList.width)
         } detail: {
             panes
         }
         .toolbar(removing: .title)
+        // Draws nothing. A window with no toolbar item has no toolbar, and its three buttons move up out of line
+        // with the titles.
+        .toolbar { ToolbarSpacer(.fixed) }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         // In full screen the system draws the toolbar as an opaque strip, over the cards that reach up under it.
         .windowToolbarFullScreenVisibility(.onHover)
@@ -38,36 +36,13 @@ struct MainView: View {
         .containerBackground(Theme.canvas, for: .window)
         .background(TypeAnywhere(session: session))
         .sheet(isPresented: $session.isSwitcherShown) { QuickSwitcher(session: session) }
-        // The split view is wider than the window when its columns do not fit, so measure a frame that is not.
-        .frame(minWidth: 0, maxWidth: .infinity)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onChange(of: isTight, initial: true) { fit() }
-        // Whoever shows column 1 decides about the columns from then on.
-        .onChange(of: columns) { if columns != .detailOnly { isAutoHidden = false } }
-    }
-
-    private func fit() {
-        if isTight, hasColumnOne {
-            isAutoHidden = true
-            atOnce { columns = .detailOnly }
-        } else if !isTight, isAutoHidden {
-            isAutoHidden = false
-            atOnce { columns = .all }
-        }
-    }
-
-    /// An animated width would lay out the transcript on every frame.
-    private func atOnce(_ change: () -> Void) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction, change)
     }
 
     /// Not columns of the split view, and no `.inspector`: SwiftUI draws a line beside those and has no switch for it.
     private var panes: some View {
         let widths = PaneWidths(list: listWidth, thread: threadWidth, available: paneWidth, hasThread: isThreadBeside)
         return HStack(spacing: 0) {
-            ListColumn(session: session, isUnderTitleBar: hasColumnOne)
+            ListColumn(session: session)
                 .frame(width: widths.list)
             handle(PaneHandle(name: "Width of the list", width: widths.list, range: widths.listRange) { listWidth = $0 })
             ConversationCard(session: session)

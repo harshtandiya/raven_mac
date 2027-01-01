@@ -82,7 +82,7 @@ extension SelfTest {
                 backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: appearance)
-            let host = NSHostingView(rootView: ListColumn(session: session, isUnderTitleBar: false))
+            let host = NSHostingView(rootView: ListColumn(session: session))
             window.contentView = host
             window.orderFrontRegardless()
             lookKey(window)
@@ -203,12 +203,13 @@ extension SelfTest {
                 }
                 func readContrast() -> (NSBitmapImageRep, CGFloat, CGFloat)? {
                     guard let bitmap = capture(window) else { return nil }
-                    // The label: from behind the icon to where it ends, inside the selection.
+                    // The label, under the icon.
                     let row = areas.convert(areas.rect(ofRow: areas.selectedRow), to: nil)
                     let scale = CGFloat(bitmap.pixelsWide) / window.frame.width
                     var levels: [CGFloat] = []
-                    for x in Int((row.minX + 44) * scale)..<Int((row.minX + 120) * scale) {
-                        for y in Int((window.frame.height - row.midY - 7) * scale)..<Int((window.frame.height - row.midY + 7) * scale) {
+                    let label = railLabel(row)
+                    for x in Int((row.midX - 32) * scale)..<Int((row.midX + 32) * scale) {
+                        for y in Int((window.frame.height - label.upperBound) * scale)..<Int((window.frame.height - label.lowerBound) * scale) {
                             guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
                             levels.append(0.2126 * color.redComponent + 0.7152 * color.greenComponent + 0.0722 * color.blueComponent)
                         }

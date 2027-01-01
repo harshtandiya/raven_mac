@@ -100,7 +100,6 @@ struct AppCommands: Commands {
             }
             .disabled(model.session == nil)
         }
-        SidebarCommands()
         CommandMenu("Go") {
             Group {
                 Button("Quick Switcher…") {
@@ -150,8 +149,7 @@ struct RootView: View {
 
     var body: some View {
         content
-            // Room for the sidebar, the channel and a thread.
-            .frame(minWidth: 880, minHeight: 420)
+            .frame(minWidth: MainView.minimumWidth, minHeight: 420)
             .updateAlert(model.updates)
             .onAppear { model.openMainWindow = { openWindow(id: "main") } }
             .onChange(of: appearsActive && model.session != nil, initial: true) { model.session?.isWindowActive = appearsActive }

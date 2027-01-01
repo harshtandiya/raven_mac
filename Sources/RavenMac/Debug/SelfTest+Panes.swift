@@ -326,7 +326,7 @@ extension SelfTest {
             let (session, root, _) = filledSession()
             session.go(to: "general")
             session.openThread(root)
-            for (name, width) in [("wide", 1400.0), ("narrow", 880.0)] {
+            for (name, width) in [("wide", 1400.0), ("narrow", Double(MainView.minimumWidth))] {
                 let size = CGSize(width: width, height: 600)
                 let window = AccentWindow(
                     contentRect: NSRect(origin: CGPoint(x: -30000, y: -30000), size: size),
@@ -335,7 +335,7 @@ extension SelfTest {
                 window.titlebarAppearsTransparent = true
                 window.titleVisibility = .hidden
                 window.appearance = NSAppearance(named: appearance)
-                let host = NSHostingView(rootView: MainView(session: session).frame(minWidth: 880, minHeight: 420))
+                let host = NSHostingView(rootView: MainView(session: session).frame(minWidth: MainView.minimumWidth, minHeight: 420))
                 host.sceneBridgingOptions = .all
                 window.contentView = host
                 window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
@@ -344,8 +344,8 @@ extension SelfTest {
                 await wait(until: { inputs(in: host).count == 2 })
                 func holeCount() -> (NSBitmapImageRep, Int)? {
                     guard let bitmap = capture(window) else { return nil }
-                    // Inside the window's round corners. In the wide window the sidebar is left of this.
-                    let left = name == "wide" ? 420 : 24
+                    // Right of the rail, which is glass, and inside the window's round corners.
+                    let left = Int(AreaList.width + 8) * 2
                     let holes = stride(from: left, to: bitmap.pixelsWide - 24, by: 7).reduce(0) { count, x in
                         count + stride(from: 24, to: bitmap.pixelsHigh - 24, by: 7)
                             .filter { (bitmap.colorAt(x: x, y: $0)?.alphaComponent ?? 0) < 0.99 }.count

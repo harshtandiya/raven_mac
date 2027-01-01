@@ -24,7 +24,7 @@ extension SelfTest {
         // Search, the four areas, the header and the workspace.
         check("workspaces: one workspace still has its section", table(1, in: host)?.numberOfRows == 7)
         check("workspaces: and column 2 is called by its name",
-              ListColumn(session: session, isUnderTitleBar: true).title == "Acme")
+              ListColumn(session: session).title == "Acme")
         window.orderOut(nil)
         session.stop()
     }

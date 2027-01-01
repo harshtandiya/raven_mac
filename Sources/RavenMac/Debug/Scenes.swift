@@ -47,7 +47,7 @@ struct UIScene {
             session.handle(.typersChanged(channelID: "general", userIDs: ["u1", "u2", "u3", "u4"]))
             session.handle(.typersChanged(channelID: root.id, userIDs: ["u0", "u1"]))
         },
-        app("narrow-thread", "a thread in a small window", size: CGSize(width: 880, height: 600)) { session, root, _ in
+        app("narrow-thread", "a thread in a small window", size: CGSize(width: MainView.minimumWidth, height: 600)) { session, root, _ in
             session.go(to: "general")
             session.openThread(root)
         },
@@ -57,7 +57,7 @@ struct UIScene {
         app("toolbar-mine", "the hover toolbar over my message", hovering: ["general-3"]) { session, _, _ in
             session.go(to: "general")
         },
-        app("toolbar-narrow", "both toolbars in the narrowest window", size: CGSize(width: 880, height: 600),
+        app("toolbar-narrow", "both toolbars in the narrowest window", size: CGSize(width: MainView.minimumWidth, height: 600),
             hovering: ["general-3", "general-2-10"]
         ) { session, root, _ in
             session.go(to: "general")
@@ -103,7 +103,7 @@ struct UIScene {
                 SearchResult(id: "sn2", messageID: "m2", channelID: "design", authorID: "u1", createdAt: "2026-12-30 14:00:00.000000", snippet: "Very long message about <mark>डिज़ाइन</mark> tokens and typography across narrow columns that wraps onto two lines neatly.", isHighlighted: true),
             ])
         },
-        app("search-narrow", "search in a narrow window", size: CGSize(width: 880, height: 600)) { session, _, _ in
+        app("search-narrow", "search in a narrow window", size: CGSize(width: MainView.minimumWidth, height: 600)) { session, _, _ in
             session.go(to: "general")
             session.show(.search)
             session.searchText = "index"
@@ -143,7 +143,7 @@ struct UIScene {
             session.notificationList.seed([])
         },
         // Nothing answers, so the list fails to load and column 3 stays empty.
-        app("failed", "a list that did not load", size: CGSize(width: 880, height: 600)) { session, _, _ in
+        app("failed", "a list that did not load", size: CGSize(width: MainView.minimumWidth, height: 600)) { session, _, _ in
             session.show(.saved)
         },
         app("long-names", "a very long channel and workspace name") { session, _, _ in
@@ -171,6 +171,14 @@ struct UIScene {
         app("no-server", "live updates are off") { session, _, _ in
             session.go(to: "general")
             session.handle(.unreachable(address: "raven-mac.localhost:9018"))
+        },
+        app("rail-many", "more workspaces than the rail holds, scrolled halfway",
+            size: CGSize(width: MainView.minimumWidth, height: 420), scrolledTo: 8
+        ) { session, _, _ in
+            session.workspaces += (1...5).map { Workspace(id: "w\($0)", name: "Quality Assurance and Release \($0)") }
+            session.channels["general"]?.workspace = "Side Project"
+            session.mentions = ["general": Set((1...120).map { "x\($0)" })]
+            session.go(to: "general")
         },
         app("focused-list", "the keyboard is in column 2", focus: 2) { session, _, _ in session.go(to: "dm1") },
         app("focused-areas", "the keyboard is in column 1", focus: 1) { session, _, _ in session.go(to: "dm1") },
@@ -206,7 +214,7 @@ struct UIScene {
                 previous: Credentials(siteURL: URL(string: "http://raven-mac.localhost:8018")!, apiKey: "", apiSecret: "")) { _ in }
         },
         view("sidebar", "column 2 alone", width: 252, height: 480) {
-            ListColumn(session: SelfTest.syntheticSession(), isUnderTitleBar: true)
+            ListColumn(session: SelfTest.syntheticSession())
         },
         view("new-channel", "the form for a new channel", width: 320, height: 260) { SelfTest.newChannelView() },
         view("new-channel-filled", "a name that changes, private", width: 320, height: 280) {
@@ -288,7 +296,7 @@ struct UIScene {
         view("mention-warning", "composer with non-member warning line", width: 560, height: 130) {
             SelfTest.mentionComposerScene(warning: true)
         },
-        app("mention-narrow-thread", "narrow thread with mention draft and non-member line", size: CGSize(width: 880, height: 600)) { session, root, _ in
+        app("mention-narrow-thread", "narrow thread with mention draft and non-member line", size: CGSize(width: MainView.minimumWidth, height: 600)) { session, root, _ in
             session.go(to: "general")
             session.openThread(root)
             session.memberIDs["general"] = ["u0"]
@@ -324,7 +332,7 @@ struct UIScene {
         view("edit-toolbar-web", "hover toolbar on own formatted message", width: 420, height: 70) {
             SelfTest.editToolbarScene(kind: "web")
         },
-        app("edit-narrow", "narrow window editing a message with non-Latin text", size: CGSize(width: 820, height: 560)) { session, _, _ in
+        app("edit-narrow", "narrow window editing a message with non-Latin text", size: CGSize(width: MainView.minimumWidth, height: 560)) { session, _, _ in
             let own = Message(
                 id: "edit-m1", channelID: "general", authorID: "u0",
                 html: "<p>नमस्ते — release notes updated for next Monday.</p>",
@@ -455,7 +463,7 @@ struct UIScene {
                 isMultiChoice: true
             )
         },
-        app("poll-window", "a poll in the transcript and at the head of a narrow thread", size: CGSize(width: 880, height: 640)) { session, _, _ in
+        app("poll-window", "a poll in the transcript and at the head of a narrow thread", size: CGSize(width: MainView.minimumWidth, height: 640)) { session, _, _ in
             let msg = SelfTest.samplePollMessage(isThread: true)
             session.polls[msg.id] = .loaded(SelfTest.samplePoll())
             session.seed([msg], in: "general")
@@ -535,7 +543,7 @@ struct UIScene {
     /// The whole window, over a session with something in every list.
     private static func app(
         _ name: String, _ note: String, size: CGSize = CGSize(width: 1180, height: 740), focus: Int? = nil,
-        hovering: [String] = [], _ prepare: @escaping (Session, Message, [ThreadItem]) -> Void
+        hovering: [String] = [], scrolledTo: Int? = nil, _ prepare: @escaping (Session, Message, [ThreadItem]) -> Void
     ) -> UIScene {
         UIScene(name: name, note: note, size: size) { size, appearance in
             let (session, root, threads) = SelfTest.filledSession()
@@ -551,6 +559,7 @@ struct UIScene {
             SelfTest.lookKey(window)
             try? await Task.sleep(for: .milliseconds(900))
             if let focus { await SelfTest.focus(column: focus, of: window, host) }
+            if let scrolledTo { SelfTest.table(1, in: host)?.scrollRowToVisible(scrolledTo) }
             for id in hovering { await SelfTest.showToolbar(on: id, in: window, host) }
             return Stage(window: window, host: host, session: session) {
                 window.orderOut(nil)
