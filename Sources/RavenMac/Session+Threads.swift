@@ -10,6 +10,7 @@ extension Session {
     }
 
     func loadSummary(_ id: String) {
+        guard unmadeThreads[id] == nil else { return }
         requestedSummaries.insert(id)
         let revision = summaryRevisions[id, default: 0] + 1
         summaryRevisions[id] = revision
@@ -27,32 +28,6 @@ extension Session {
     /// In a channel or DM I am in. A thread is neither, so a thread's own messages get none.
     func canCreateThread(in id: String) -> Bool {
         channels[id].map { $0.isMember || $0.isDirectMessage || $0.kind == .open } ?? false
-    }
-
-    func createThread(on message: Message) {
-        guard canCreateThread(in: message.channelID), busyIDs.insert(message.id).inserted else { return }
-        // Read now: the server answers after other events.
-        let byMouse = Motion.isClick(NSApp.currentEvent?.type)
-        Task {
-            defer { busyIDs.remove(message.id) }
-            do {
-                let id = try await client.createThread(on: message.id)
-                guard !isStopped else { return }
-                markThread(message.id, in: message.channelID)
-                requestedSummaries.insert(id)
-                threadSummaries[id] = ThreadSummary(memberIDs: [me.id], replyCount: 0)
-                // The server adds the author of the message too.
-                loadSummary(id)
-                // The user may have moved on while the server made it.
-                guard selectedID == message.channelID else { return }
-                var root = message
-                root.isThread = true
-                openThread(root)
-                isThreadOpenedByMouse = byMouse
-            } catch {
-                show(notice: "Couldn't create the thread. \(error.userText)")
-            }
-        }
     }
 
     // MARK: Thread panel and page
@@ -75,7 +50,8 @@ extension Session {
     /// The conversation a thread hangs in, from whatever knows it.
     func parentID(ofThread id: String) -> String? {
         if thread?.id == id, let parent = thread?.parentID { return parent }
-        return windows.first { $0.value.items.contains { $0.message.id == id } }?.key
+        return unmadeThreads[id]?.channelID
+            ?? windows.first { $0.value.items.contains { $0.message.id == id } }?.key
             ?? threadList.items.first { $0.id == id }?.root.channelID
             ?? notificationList.items.first { $0.channelID == id }?.parentChannelID
             ?? savedList.items.first { $0.message.channelID == id }?.parentChannelID

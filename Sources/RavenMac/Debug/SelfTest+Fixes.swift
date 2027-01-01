@@ -14,6 +14,8 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
         var calls: [String: Int] = [:]
         /// What was posted, by the same names as `calls`.
         var bodies: [String: [String]] = [:]
+        /// Every call in order: the method, what the address asks for, and what was posted.
+        var log: [(method: String, text: String)] = []
         /// Of the newest client, in the port of its address.
         var port = 1000
     }
@@ -34,6 +36,7 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
     static func hold(_ method: String) { _ = state.withLock { $0.held.insert(method) } }
     static func count(_ method: String) -> Int { state.withLock { $0.calls[method] ?? 0 } }
     static func bodies(_ method: String) -> [String] { state.withLock { $0.bodies[method] ?? [] } }
+    static var log: [(method: String, text: String)] { state.withLock { $0.log } }
 
     /// Answers the held call number `index`, counted from the first that is still waiting.
     static func release(_ method: String, _ message: String?, at index: Int = 0) {
@@ -56,6 +59,7 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
             // A session that was stopped still says "away". That is no call of the check that runs now.
             guard port == state.port else { return (false, nil) }
             state.calls[method, default: 0] += 1
+            state.log.append((method, "\(request.url?.absoluteString.removingPercentEncoding ?? "") \(body)"))
             state.bodies[method, default: []].append(body)
             if full != method { state.calls[full, default: 0] += 1 }
             let isHeld = state.held.contains(full) || state.held.contains(method)
@@ -83,7 +87,9 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
     private func reply(_ message: String?) {
         let response = HTTPURLResponse(url: request.url!, statusCode: message == nil ? 500 : 200, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(#"{"message": \#(message ?? "null")}"#.utf8))
+        // A document comes under "data", a method's answer under "message".
+        let key = request.url?.path().contains("/api/resource/") == true ? "data" : "message"
+        client?.urlProtocol(self, didLoad: Data(#"{"\#(key)": \#(message ?? "null")}"#.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 }
@@ -420,7 +426,9 @@ extension SelfTest {
         session.seed([message(1)], in: "general")
         session.select("general")
         FakeSite.hold("create_thread")
-        session.createThread(on: message(1))
+        session.replyInThread(on: message(1))
+        session.drafts["m1"] = .init(text: "first")
+        session.send(in: "m1")
         await wait("summaries: a thread is asked for") { FakeSite.count("create_thread") == 1 }
         session.select("design")
         FakeSite.release("create_thread", #"{"thread_id": "m1"}"#)

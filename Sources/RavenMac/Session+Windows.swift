@@ -16,6 +16,8 @@ extension Session {
 
     /// Fetches the latest messages, and older pages until they meet what is already there.
     @discardableResult func load(_ id: String, isJump: Bool = false) -> Task<Void, Never> {
+        // A thread the server does not have yet: its window is empty and stays so.
+        guard unmadeThreads[id] == nil else { return Task {} }
         let isFirstLoad = windows[id]?.isLoaded != true || windows[id]?.hasNewer == true
         let loadID = windows[id, default: ChannelWindow()].beginLoad()
         // ponytail: with more than 90 unread the divider sits at the oldest loaded message.
@@ -36,6 +38,8 @@ extension Session {
                 noteAuthors(page.messages)
                 requestPreviews(for: page.messages)
                 if isFirstLoad { placeDivider(id) }
+                // The event that says so may have been missed.
+                for message in page.messages where message.isThread { noteThreadExists(message.id) }
             } catch {
                 guard windows[id]?.loadID == loadID else { return }
                 windows[id]?.failLoad(error.userText)

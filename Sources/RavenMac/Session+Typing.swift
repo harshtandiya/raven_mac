@@ -10,7 +10,7 @@ extension Session {
     func noteTyping(_ text: String, in id: String) {
         guard !text.isEmpty else { return stopTyping() }
         // An edit is no new message.
-        guard edits[id] == nil, visibleIDs.contains(id) else { return }
+        guard edits[id] == nil, visibleIDs.contains(id), unmadeThreads[id] == nil else { return }
         if typingIn != id {
             stopTyping()
             guard !isOffline else { return }
@@ -40,7 +40,8 @@ extension Session {
 
     /// Another conversation or thread came on screen, or one left it.
     func viewChanged() {
-        let ids = Set(visibleIDs)
+        // Nothing is said about a thread the server does not have yet.
+        let ids = Set(visibleIDs.filter { unmadeThreads[$0] == nil })
         if let typingIn, !ids.contains(typingIn) { stopTyping() }
         for id in typerIDs.keys where !ids.contains(id) { clearTypers(in: id) }
         tellConnection { await $0.view(ids) }

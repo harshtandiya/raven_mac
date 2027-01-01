@@ -30,7 +30,7 @@ struct TranscriptActions {
     var openInBrowser: (Message) -> Void
     /// Authenticated download of a site file or image.
     var loadData: (String) async throws -> Data
-    var createThread: (Message) -> Void
+    var replyInThread: (Message) -> Void
     /// A row with a thread came on screen: load its summary once.
     var threadAppeared: (String) -> Void
     var edit: (Message) -> Void = { _ in }
@@ -194,6 +194,8 @@ final class TranscriptModel {
     /// The conversation as shown, for the files that go together in Quick Look.
     @ObservationIgnored var items: [TranscriptItem] = []
     @ObservationIgnored var jumpToNewest: () -> Void = {}
+    /// When a link in a message was last followed, by the clock of events.
+    @ObservationIgnored var linkOpenedAt = -TimeInterval.infinity
     /// The button's frame is in the hover toolbar.
     @ObservationIgnored var pickReaction: (Message, CGRect) -> Void = { _, _ in }
 

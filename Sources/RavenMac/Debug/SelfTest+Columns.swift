@@ -558,20 +558,42 @@ extension SelfTest {
         let id = sent.id
         await wait("live: the first message arrives") { find(id, alice, in: room) != nil }
         guard let root = find(id, alice, in: room) else { return }
-        alice.createThread(on: root)
-        await wait("live: a thread is created and opens beside the channel") {
-            alice.thread?.id == id && alice.selectedID == room && alice.windows[id]?.isLoaded == true
+        func onServer(_ id: String, in channel: String) async -> Bool? {
+            (try? await alice.client.message(id, channelID: channel))?.isThread
+        }
+        alice.replyInThread(on: root)
+        check("live: the pane opens beside the channel, loaded and empty",
+              alice.thread?.id == id && alice.selectedID == room && alice.windows[id]?.isLoaded == true && alice.items(in: id).isEmpty)
+        alice.drafts[id] = .init(text: "selftest opening")
+        try? await Task.sleep(for: .seconds(1))
+        alice.closeThread()
+        let unmade = await onServer(id, in: room), noChannel = (try? await alice.client.messages(in: id)) == nil
+        check("live: opening and closing it makes no thread on the server", unmade == false && noChannel)
+        alice.replyInThread(on: root)
+        check("live: and the draft is still there", alice.drafts[id]?.text == "selftest opening")
+        alice.send(in: id)
+        await wait("live: the first send makes the thread") {
+            alice.unmadeThreads[id] == nil && has("opening", alice, in: id)
+        }
+        let isMade = await onServer(id, in: room)
+        let held = (try? await alice.client.messages(in: id))?.messages ?? []
+        check("live: on the server too, and it holds the message", isMade == true && held.contains { $0.plainText == "selftest opening" })
+        await wait("live: with the server's line about who was added") {
+            alice.items(in: id).contains { $0.message.kind == .system }
+                && alice.items(in: id).count { $0.message.plainText == "selftest opening" } == 1
         }
         await wait("live: the other side sees that the message has a thread") { find(id, bob, in: room)?.isThread == true }
         if let copy = find(id, bob, in: room) { bob.openThread(copy) }
         await wait("live: bob opens it") { bob.windows[id]?.isLoaded == true }
+        // The first send came to him before he opened it. Seen, so that what comes later is what makes it unread.
+        if let newest = bob.windows[id]?.items.last?.message { bob.didSee(newest) }
         try? await Task.sleep(for: .seconds(2))
         say("from alice", alice, in: id)
         await wait("live: a reply arrives") { has("from alice", bob, in: id) }
         say("from bob", bob, in: id)
         await wait("live: and one back") { has("from bob", alice, in: id) }
-        await wait("live: the first message counts both replies") {
-            alice.threadSummaries[id]?.replyCount == 2 && bob.threadSummaries[id]?.replyCount == 2
+        await wait("live: the first message counts all three replies") {
+            alice.threadSummaries[id]?.replyCount == 3 && bob.threadSummaries[id]?.replyCount == 3
         }
         check("live: both are in the thread",
               alice.threadSummaries[id].map { Set($0.memberIDs).isSuperset(of: [alice.me.id, bob.me.id]) } == true)
@@ -579,6 +601,7 @@ extension SelfTest {
         bob.closeThread()
         say("while away", alice, in: id)
         await wait("live: a reply to a closed thread makes it unread") { bob.unreadThreads[id] != nil }
+        await wait("live: and it is on the server") { has("while away", alice, in: id) }
         let away = alice.items(in: id).last { $0.message.plainText == "selftest while away" }?.message.id ?? ""
         await wait("live: and notifies bob, not alice") {
             bob.notifier.postedIDs.contains(away) && !alice.notifier.postedIDs.contains(away)
@@ -635,6 +658,35 @@ extension SelfTest {
         }
         // Deleting the first message takes its thread and the replies with it.
         await delete([id], as: bob)
+        await checkThreadMadeElsewhere(aliceLogin, bob, room: room)
+    }
+
+    /// Someone else makes the thread while the pane is open, and no event says so: the send finds out. A channel and a
+    /// DM refuse the second thread differently.
+    private static func checkThreadMadeElsewhere(_ aliceLogin: Credentials, _ bob: Session, room: String) async {
+        // Not started: it hears nothing.
+        guard let quiet = try? await Session.open(aliceLogin, notifier: Notifier()),
+              let dm = quiet.channels.values.first(where: { $0.isDirectMessage && $0.peerID == bob.me.id })?.id
+        else { return check("live: a quiet session opens", false) }
+        defer { quiet.stop() }
+        for (name, channel) in [("channel", room), ("DM", dm)] {
+            guard let root = try? await bob.client.send(html: "<p>selftest taken root</p>", to: channel) else {
+                return check("live: bob can write", false)
+            }
+            quiet.go(to: channel)
+            await wait("live: the \(name) loads") { quiet.windows[channel]?.isLoaded == true }
+            quiet.replyInThread(on: root)
+            let theirs = try? await bob.client.createThread(on: root.id)
+            quiet.drafts[root.id] = .init(text: "selftest too late")
+            quiet.send(in: root.id)
+            await wait("live: a thread someone else made in the \(name) takes the message") {
+                quiet.unmadeThreads[root.id] == nil && quiet.outbox[root.id]?.isEmpty != false
+            }
+            let held = (try? await bob.client.messages(in: root.id))?.messages ?? []
+            check("live: and holds it on the server", theirs == root.id && held.contains { $0.plainText == "selftest too late" })
+            quiet.closeThread()
+            await delete([root.id], as: bob)
+        }
     }
 }
 #endif

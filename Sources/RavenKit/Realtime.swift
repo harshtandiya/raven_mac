@@ -183,6 +183,10 @@ public actor RealtimeConnection {
         }
     }
 
+    #if DEBUG
+    var roomsForChecks: Set<String> { channelIDs.union(viewedIDs) }
+    #endif
+
     /// Receive live messages of this channel. Kept across reconnects.
     public func subscribe(to channelID: String) {
         guard channelIDs.insert(channelID).inserted, isJoined, !renewIfSpent() else { return }

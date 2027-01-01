@@ -49,6 +49,7 @@ enum SelfTest {
         ("checkOrdering", checkOrdering),
         ("checkThreads", checkThreads),
         ("checkThreadViews", checkThreadViews),
+        ("checkNewThread", checkNewThread),
         ("checkAreas", checkAreas),
         ("checkUnread", checkUnread),
         ("checkLists", checkLists),

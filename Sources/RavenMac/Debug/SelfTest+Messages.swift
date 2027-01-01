@@ -18,7 +18,7 @@ private struct FeedView: View {
             actions: TranscriptActions(
                 loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
                 openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
-                loadData: { _ in throw CancellationError() }, createThread: { _ in }, threadAppeared: { _ in }))
+                loadData: { _ in throw CancellationError() }, replyInThread: { _ in }, threadAppeared: { _ in }))
     }
 }
 

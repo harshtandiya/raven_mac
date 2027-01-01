@@ -24,7 +24,7 @@ extension SelfTest {
         var actions = TranscriptActions(
             loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
             openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in }, loadData: { _ in SelfTest.logo() },
-            createThread: { _ in }, threadAppeared: { _ in })
+            replyInThread: { _ in }, threadAppeared: { _ in })
         actions.files = session.attachments
         let summary = ThreadSummary(memberIDs: ["u1", "u2"], replyCount: 3)
         return TranscriptView(

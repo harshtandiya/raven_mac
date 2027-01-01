@@ -322,7 +322,13 @@ extension SelfTest {
                 let isQuiet = look == "light" ? empty > 0.85 : empty < 0.25
                 let isStrong = look == "light" ? full < 0.25 && join < 0.25 : full > 0.7 && join > 0.7
                 check("buttons \(look): Send is quiet with nothing to send", isQuiet)
-                check("buttons \(look): Send with text and Join are the dark button, not blue", isStrong)
+                // Behind the lock screen no window is drawn as the active one.
+                let isLocked = (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+                if !isStrong, isLocked {
+                    print("skip buttons \(look): Send with text and Join are the dark button, the screen is locked")
+                } else {
+                    check("buttons \(look): Send with text and Join are the dark button, not blue", isStrong)
+                }
             } else {
                 print("skip buttons \(look), no screen capture")
             }

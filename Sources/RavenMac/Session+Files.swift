@@ -407,6 +407,8 @@ extension Session {
             return
         }
         do {
+            // After the uploads, so that a failed one leaves no empty thread.
+            try await makeThread(id)
             transfers.pendingBatches[batchID]?.wasAttempted = true
             let sent = try await client.sendAttachments(
                 html: batch.html, files: inputs, to: id, clientID: batchID, replyingTo: batch.replyToID
@@ -414,7 +416,7 @@ extension Session {
             confirmBatch(batchID, with: sent, in: id, preserveOrder: true)
         } catch {
             guard transfers.pendingBatches[batchID] != nil else { return }
-            setBatchState(.failed(error.userText), batchID: batchID, in: id)
+            if !failUnmade(id, error.userText) { setBatchState(.failed(error.userText), batchID: batchID, in: id) }
         }
     }
 

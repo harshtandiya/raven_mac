@@ -89,6 +89,7 @@ extension Session {
 
     func showThread(_ thread: OpenThread, focus: Bool = true) {
         reveal = nil
+        if thread.root?.isThread == true { noteThreadExists(thread.id) }
         guard thread.id != self.thread?.id else { return ask(toFocus: thread.id, focus) }
         flushReads()
         isThreadOpenedByMouse = Motion.isClick(NSApp.currentEvent?.type)
@@ -107,10 +108,10 @@ extension Session {
         // Another device may have marked it as unread since.
         readUpTo[id] = unsentReads[id]
         ask(toFocus: id, focus)
+        // A thread the server does not have yet: nothing to load, and nothing to hear.
+        guard unmadeThreads[id] == nil else { return }
         loadMembers(id)
-        warmIDs.removeAll { $0 == id }
-        warmIDs.insert(id, at: 0)
-        for old in warmIDs.dropFirst(Self.warmLimit) where !visibleIDs.contains(old) { evict(old) }
+        keepWarm(id)
         if let window = windows[id], window.error == nil {
             if window.hasNewer { load(id, isJump: true) }
             else if window.isLoaded { placeDivider(id) }
@@ -118,6 +119,13 @@ extension Session {
             tellConnection { await $0.subscribe(to: id) }
             load(id)
         }
+    }
+
+    /// First among the conversations with live updates. The oldest ones over the limit go.
+    func keepWarm(_ id: String) {
+        warmIDs.removeAll { $0 == id }
+        warmIDs.insert(id, at: 0)
+        for old in warmIDs.dropFirst(Self.warmLimit) where !visibleIDs.contains(old) { evict(old) }
     }
 
     func placeDivider(_ id: String) {

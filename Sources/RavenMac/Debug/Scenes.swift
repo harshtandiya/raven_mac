@@ -41,6 +41,12 @@ struct UIScene {
             session.go(to: "general")
             session.openThread(root)
         },
+        app("new-thread", "a thread still to be made, with a few typed words") { session, _, _ in
+            session.go(to: "general")
+            guard let root = session.items(in: "general").last?.message else { return }
+            session.replyInThread(on: root)
+            session.drafts[root.id] = .init(text: "Which numbers do you mean? ")
+        },
         app("typing", "people type in a channel and in its thread") { session, root, _ in
             session.go(to: "general")
             session.openThread(root)

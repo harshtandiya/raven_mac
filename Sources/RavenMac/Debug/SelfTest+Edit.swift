@@ -154,7 +154,7 @@ extension SelfTest {
         model.actions = TranscriptActions(
             loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
             openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in }, loadData: { _ in Data() },
-            createThread: { _ in }, threadAppeared: { _ in })
+            replyInThread: { _ in }, threadAppeared: { _ in })
         func items(_ author: String, _ html: String) -> [NSMenuItem] {
             let message = Message(id: "m", channelID: "general", authorID: author, html: html, plainText: "x", createdAt: "2026-12-31 10:00:00.000000")
             let row = TranscriptRow(id: "message m", content: .message(TranscriptItem(message: message, id: "m"), date: .now, isFirst: true))
@@ -610,7 +610,7 @@ extension SelfTest {
             actions: TranscriptActions(
                 loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
                 openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in }, loadData: { _ in Data() },
-                createThread: { _ in }, threadAppeared: { _ in }, delete: session.requestDelete)))
+                replyInThread: { _ in }, threadAppeared: { _ in }, delete: session.requestDelete)))
         let row = TranscriptRow(id: "message m1", content: .message(TranscriptItem(message: mine("m1", "one"), id: "m1"), date: .now, isFirst: true))
         if let item = controller.menuForChecks(row)?.items.first(where: { $0.title == "Delete…" }), let action = item.action {
             NSApp.sendAction(action, to: item.target, from: item)
@@ -643,7 +643,7 @@ extension SelfTest {
             actions: TranscriptActions(
                 loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in },
                 reply: { _ in }, react: { _, _ in }, openThread: { _ in }, openChannel: { _ in },
-                openInBrowser: { _ in }, loadData: { _ in Data() }, createThread: { _ in }, threadAppeared: { _ in }
+                openInBrowser: { _ in }, loadData: { _ in Data() }, replyInThread: { _ in }, threadAppeared: { _ in }
             )
         )
         let controller = TranscriptController(model: model)
@@ -975,7 +975,7 @@ extension SelfTest {
                 actions: TranscriptActions(
                     loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in },
                     reply: { _ in }, react: { _, _ in }, openThread: { _ in }, openChannel: { _ in },
-                    openInBrowser: { _ in }, loadData: { _ in Data() }, createThread: { _ in }, threadAppeared: { _ in }
+                    openInBrowser: { _ in }, loadData: { _ in Data() }, replyInThread: { _ in }, threadAppeared: { _ in }
                 )
             )
         }

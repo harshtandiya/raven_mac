@@ -75,7 +75,7 @@ private struct StageView: View {
                     try await Task.sleep(for: stage.imageDelay)
                     return try Sample.image(path)
                 },
-                createThread: { stage.created.append($0.id) }, threadAppeared: { stage.appeared.append($0) }
+                replyInThread: { stage.created.append($0.id) }, threadAppeared: { stage.appeared.append($0) }
             )
         )
     }
@@ -602,8 +602,8 @@ private final class Run {
             Sample.item("sending", "me", "<p>On its way</p>", minute: 20, state: .sending),
             Sample.item("system", "bob", "", minute: 30, kind: .system) { $0.plainText = "Bob joined" },
         ]
-        expect("create thread: allowed for", items.filter { $0.allowsThread(true) }.map(\.id), is: ["plain"])
-        expect("create thread: not without permission", items.contains { $0.allowsThread(false) }, is: false)
+        expect("reply in thread: allowed for", items.filter { $0.allowsThread(true) }.map(\.id), is: ["plain"])
+        expect("reply in thread: not without permission", items.contains { $0.allowsThread(false) }, is: false)
 
         let theater = Theater(items: items)
         await theater.rest()
@@ -617,21 +617,21 @@ private final class Run {
                 context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
             return cell.menu(for: click)?.items.map(\.title) ?? []
         }
-        expect("create thread: not in the menu", menu("plain").contains("Create Thread"), is: false)
+        expect("reply in thread: not in the menu", menu("plain").contains("Reply in Thread"), is: false)
         controller.hover("message plain")
         await theater.rest()
         let without = controller.toolbar.frame
         theater.stage.canCreateThread = true
         await theater.rest()
-        expect("create thread: in the menu", menu("plain").contains("Create Thread"), is: true)
-        expect("create thread: not for a thread", menu("threaded").contains("Create Thread"), is: false)
-        expect("create thread: in the toolbar", controller.toolbar.rootView.canCreateThread, is: true)
-        expect("create thread: the toolbar is wider", controller.toolbar.frame.width - without.width > 20, is: true)
-        expect("create thread: from the right edge", scrollView.contentView.frame.maxX - controller.toolbar.frame.maxX, near: 16)
+        expect("reply in thread: in the menu", menu("plain").contains("Reply in Thread"), is: true)
+        expect("reply in thread: not for a thread", menu("threaded").contains("Reply in Thread"), is: false)
+        expect("reply in thread: in the toolbar", controller.toolbar.rootView.canCreateThread, is: true)
+        expect("reply in thread: the toolbar is wider", controller.toolbar.frame.width - without.width > 20, is: true)
+        expect("reply in thread: from the right edge", scrollView.contentView.frame.maxX - controller.toolbar.frame.maxX, near: 16)
         controller.hover("message threaded")
         await theater.rest()
-        expect("create thread: not in its toolbar", controller.toolbar.rootView.canCreateThread, is: false)
-        expect("create thread: the toolbar is narrow again", controller.toolbar.frame.width - without.width)
+        expect("reply in thread: not in its toolbar", controller.toolbar.rootView.canCreateThread, is: false)
+        expect("reply in thread: the toolbar is narrow again", controller.toolbar.frame.width - without.width)
     }
 
     func revealing() async {

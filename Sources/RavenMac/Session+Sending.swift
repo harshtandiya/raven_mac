@@ -64,11 +64,11 @@ extension Session {
         guard !sendingIDs.contains(id) else { return }
         sendingIDs.insert(id)
         Task {
+            let isNewThread = unmadeThreads[id] != nil
             while !isStopped, let index = outbox[id]?.firstIndex(where: { $0.item.state == .sending }), let pending = outbox[id]?[index] {
                 if let batchID = pending.batchID {
                     await attemptBatch(batchID, in: id)
                 } else {
-                    outbox[id]?[index].wasAttempted = true
                     await attempt(pending, in: id)
                 }
                 for echo in heldEchoes.removeValue(forKey: id) ?? [] {
@@ -77,12 +77,16 @@ extension Session {
                 }
             }
             sendingIDs.remove(id)
+            // The server's "added" line, and whatever came before the subscription.
+            if isNewThread, !isStopped, unmadeThreads[id] == nil { load(id) }
         }
     }
 
     private func attempt(_ pending: PendingSend, in id: String) async {
         let message = pending.item.message
         do {
+            try await makeThread(id)
+            if let index = outbox[id]?.firstIndex(where: { $0.item.id == pending.item.id }) { outbox[id]?[index].wasAttempted = true }
             if pending.wasAttempted {
                 // The first try may have reached the server although its answer did not reach us.
                 let page = try await latestPages(in: id, limit: 50) { ($0.first?.createdAt ?? "") <= pending.sentAfter }
@@ -92,7 +96,7 @@ extension Session {
             let sent = try await client.send(html: message.html, to: id, replyingTo: message.quote?.messageID)
             confirm(pending.item.id, as: sent, in: id)
         } catch {
-            setState(.failed(error.userText), of: pending.item.id, in: id)
+            if !failUnmade(id, error.userText) { setState(.failed(error.userText), of: pending.item.id, in: id) }
         }
     }
 

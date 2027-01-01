@@ -299,6 +299,7 @@ extension Session {
 
         let snapshot = loaded(messageID, in: id) ?? message
         let closedThread = thread?.id == messageID ? thread : nil
+        let closedRoot = unmadeThreads[messageID]
         let rows = windows[id]?.items ?? []
         let row = rows.firstIndex { $0.message.id == messageID }
         let neighbours = Set(row.map { row in [row - 1, row + 1].filter(rows.indices.contains).map { rows[$0].message.id } } ?? [])
@@ -325,7 +326,10 @@ extension Session {
                     guard !isStopped, editSync.pendingDeletes.contains(messageID) else { return }
                 }
                 restoreRow(snapshot, beside: neighbours, in: id)
-                if let closedThread, thread == nil { showThread(closedThread, focus: false) }
+                if let closedThread, thread == nil {
+                    if let closedRoot { holdUnmade(closedRoot) }
+                    showThread(closedThread, focus: false)
+                }
                 show(notice: "Couldn't delete message. \(error.userText)")
             }
         }
@@ -341,6 +345,7 @@ extension Session {
         threadList.items.removeAll { $0.id == messageID }
         threadSummaries[messageID] = nil
         unreadThreads[messageID] = nil
+        if unmadeThreads.removeValue(forKey: messageID) != nil { windows[messageID] = nil }
         editSync.unsavedEdits[messageID] = nil
         editSync.sentEditHTML[messageID] = nil
         if thread?.id == messageID { closeThread() }
@@ -350,6 +355,7 @@ extension Session {
 
     func handleRemoteEdit(_ edit: MessageEdit) {
         let (id, messageID) = (edit.channelID, edit.messageID)
+        if edit.isThread { noteThreadExists(messageID) }
         var shown = edit
         var sent = editSync.sentEditHTML[messageID] ?? []
         if let index = sent.firstIndex(where: { Self.sameHTML($0, edit.html) }) {

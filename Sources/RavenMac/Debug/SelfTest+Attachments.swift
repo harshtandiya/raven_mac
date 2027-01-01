@@ -81,7 +81,7 @@ extension SelfTest {
         var actions = TranscriptActions(
             loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
             openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in }, loadData: { _ in Data() },
-            createThread: { _ in }, threadAppeared: { _ in })
+            replyInThread: { _ in }, threadAppeared: { _ in })
         actions.files = session.attachments
         model.actions = actions
         return model
@@ -730,7 +730,7 @@ extension SelfTest {
         var actions = TranscriptActions(
             loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
             openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in }, loadData: { _ in SelfTest.sampleBannerPNG() },
-            createThread: { _ in }, threadAppeared: { _ in })
+            replyInThread: { _ in }, threadAppeared: { _ in })
         actions.files = session.attachments
         return TranscriptView(
             channelID: "general", items: messages.map { TranscriptItem(message: $0, id: $0.id) }, users: session.users,

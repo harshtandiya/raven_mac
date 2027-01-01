@@ -37,7 +37,10 @@ final class CreatePollForm {
         isCreating = true
         failure = nil
         defer { isCreating = false }
+        let isNewThread = session.unmadeThreads[channelID] != nil
+        defer { if isNewThread, !session.isStopped, session.unmadeThreads[channelID] == nil { session.load(channelID) } }
         do {
+            try await session.makeThread(channelID)
             _ = try await session.client.createPoll(
                 channelID: channelID,
                 question: question,

@@ -62,6 +62,7 @@ final class Session {
     var thread: OpenThread? {
         didSet {
             if oldValue?.id != thread?.id {
+                if let old = oldValue?.id { dropUnmade(old) }
                 if pollFormChannelID == oldValue?.id { pollFormChannelID = nil }
                 syncInactiveDraftText()
                 viewChanged()
@@ -89,6 +90,9 @@ final class Session {
     /// Who is in a channel, for the faces in its header.
     var memberIDs: [String: [String]] = [:]
     var threadSummaries: [String: ThreadSummary] = [:]
+    /// Threads the server does not have yet, by id, with their first message. See `Session+NewThread.swift`.
+    var unmadeThreads: [String: Message] = [:]
+    @ObservationIgnored var threadMakers: [String: Task<Void, Error>] = [:]
     /// The conversation the Create Poll form was opened in. It closes when that one leaves the screen.
     var pollFormChannelID: String?
     /// Poll state by message id, shared by transcript and thread head.

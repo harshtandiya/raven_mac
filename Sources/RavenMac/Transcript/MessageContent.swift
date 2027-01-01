@@ -83,7 +83,7 @@ struct MessageContent: View {
             if parsed.isCut {
                 HStack(spacing: 6) {
                     Text("This message is too long to show here.").foregroundStyle(.secondary)
-                    Button("Open in Browser", action: openInBrowser).controlSize(.small)
+                    Button("Open in Browser", action: openInBrowser).controlSize(.small).hasOwnClick()
                 }
                 .font(.callout)
             }
@@ -99,6 +99,7 @@ struct MessageContent: View {
     private var style: InlineStyle { InlineStyle(messageID: id, model: model) }
 
     private func open(_ url: URL) -> OpenURLAction.Result {
+        model.linkOpenedAt = ProcessInfo.processInfo.systemUptime
         switch url.scheme {
         case InlineStyle.channelScheme:
             if let id = url.absoluteString.dropFirst(InlineStyle.channelScheme.count + 1).removingPercentEncoding {
@@ -372,6 +373,7 @@ private struct CodeBlock: View {
                         if isOpen { model.opened.remove(key) } else { model.opened.insert(key) }
                     }
                     .controlSize(.small)
+                    .hasOwnClick()
                     .padding(.horizontal, 12).padding(.vertical, 6)
                 }
             }
@@ -379,7 +381,7 @@ private struct CodeBlock: View {
         }
         .background(Theme.codeFill, in: shape)
         .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
-        .overlay(alignment: .topTrailing) { copyButton }
+        .overlay(alignment: .topTrailing) { copyButton.hasOwnClick() }
         .padding(.vertical, 2)
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement(children: .contain)
@@ -471,7 +473,7 @@ private struct InlineImage: View {
 
     var body: some View {
         if path.hasPrefix("/") || Self.isKnownHost(path) {
-            RemoteImage(path: path, label: alt ?? "image", declaredSize: nil, model: model)
+            RemoteImage(path: path, label: alt ?? "image", declaredSize: nil, model: model).hasOwnClick()
         } else if let url = URL(string: path) {
             Link(destination: url) {
                 HStack(spacing: 5) {

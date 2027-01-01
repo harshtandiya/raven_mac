@@ -51,10 +51,12 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         var canCreate: Bool
         var canEdit: Bool
     }
-    /// Without and with "Create Thread" / "Edit". Too slow to ask for on every scroll step.
+    /// Without and with "Reply in Thread" / "Edit". Too slow to ask for on every scroll step.
     private var toolbarSizes: [ToolbarKey: NSSize] = [:]
     /// While a menu is open the hover stays, so the toolbar does not go from under it.
     private var openMenu: NSMenu?
+    /// See `takeDoubleClick`.
+    private var clickMonitor: Any?
 
     private let model: TranscriptModel
     /// Who reacted, for the chip under the pointer.
@@ -154,6 +156,9 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         center.addObserver(self, selector: #selector(menuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
         model.jumpToNewest = { [weak self] in self?.jumpToNewest() }
         model.pickReaction = { [weak self] in self?.pickReaction(for: $0.id, at: $1) }
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            self?.takeDoubleClick(event) == true ? nil : event
+        }
     }
 
     #if DEBUG
@@ -171,6 +176,8 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         card.close()
         picker.cancel()
         NotificationCenter.default.removeObserver(self)
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
     }
 
     // MARK: Updates
@@ -715,7 +722,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             }
         }
         hover(id)
-        hover(parts: Set(under.compactMap { ($0 as? PartAnchorView)?.part }))
+        hover(parts: Set(under.compactMap { ($0 as? PartAnchorView)?.part }.filter { !$0.isEmpty }))
         card.hover(under.lazy.compactMap { $0 as? ChipAnchorView }.first)
     }
 
@@ -725,12 +732,34 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
               let hit = content.hitTest(content.superview?.convert(scrollView.convert(point, to: nil), from: nil) ?? point),
               hit.isDescendant(of: cell)
         else { return [] }
-        func find(_ view: NSView) -> [NSView] {
-            let isAnchor = view is ChipAnchorView || view is PartAnchorView
-            let own = isAnchor && view.convert(view.bounds, to: scrollView).contains(point) ? [view] : []
-            return own + view.subviews.flatMap(find)
-        }
-        return find(cell)
+        return parts(at: point, in: cell)
+    }
+
+    private func parts(at point: NSPoint, in view: NSView) -> [NSView] {
+        let isPart = view is ChipAnchorView || view is PartAnchorView || view is AttachmentSourceView
+        let own = isPart && view.convert(view.bounds, to: scrollView).contains(point) ? [view] : []
+        return own + view.subviews.flatMap { parts(at: point, in: $0) }
+    }
+
+    // MARK: Double click
+
+    /// A double click on a message opens its thread, anywhere on its row that has no click of its own. Taken before
+    /// the window gets it: AppKit gives the second click to the view that had the first, such as the selectable text,
+    /// and does not ask the row. The clicks after the second are taken too, and do nothing.
+    private func takeDoubleClick(_ event: NSEvent) -> Bool {
+        guard event.clickCount > 1, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
+              view?.canCreateThread == true,
+              // A link has its click already: the first one of the two followed it.
+              event.timestamp - model.linkOpenedAt > NSEvent.doubleClickInterval,
+              let window = scrollView.window, event.window === window, let content = window.contentView,
+              let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow),
+              hit.isDescendant(of: table),
+              let cell = sequence(first: hit, next: \.superview).lazy.compactMap({ $0 as? RowCell }).first,
+              let item = cell.row?.item, item.state == .sent, item.message.kind != .system,
+              parts(at: scrollView.convert(event.locationInWindow, from: nil), in: cell).isEmpty
+        else { return false }
+        if event.clickCount == 2 { model.actions?.replyInThread(item.message) }
+        return true
     }
 
     private func hover(parts: Set<String>) {
@@ -887,7 +916,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         case .sent:
             menu.addItem(MenuAction.item("Reply", symbol: "arrowshape.turn.up.left") { actions.reply(message) })
             if item.allowsThread(view?.canCreateThread == true) {
-                menu.addItem(MenuAction.item("Create Thread", symbol: "text.bubble") { actions.createThread(message) })
+                menu.addItem(MenuAction.item("Reply in Thread", symbol: "text.bubble") { actions.replyInThread(message) })
             }
             if message.isThread {
                 menu.addItem(MenuAction.item("View Thread", symbol: "bubble.left.and.bubble.right") { actions.openThread(message) })
@@ -980,7 +1009,7 @@ final class RowCell: NSView {
     private let host: RowHostingView<RowRoot>
     private weak var controller: TranscriptController?
     private let model: TranscriptModel
-    private var row: TranscriptRow?
+    private(set) var row: TranscriptRow?
     private weak var wheelTarget: NSScrollView?
     private var waitingWheelEvents: [NSEvent] = []
     #if DEBUG

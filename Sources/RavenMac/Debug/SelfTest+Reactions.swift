@@ -21,7 +21,7 @@ private struct FeedView: View {
             actions: TranscriptActions(
                 loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in },
                 react: { feed.reactions.append("\($0.id) \($1)") }, openThread: { _ in }, openChannel: { _ in },
-                openInBrowser: { _ in }, loadData: { _ in SelfTest.logo() }, createThread: { _ in }, threadAppeared: { _ in }))
+                openInBrowser: { _ in }, loadData: { _ in SelfTest.logo() }, replyInThread: { _ in }, threadAppeared: { _ in }))
     }
 }
 
@@ -38,7 +38,7 @@ extension SelfTest {
         model.actions = TranscriptActions(
             loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
             openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in }, loadData: { _ in SelfTest.logo() },
-            createThread: { _ in }, threadAppeared: { _ in })
+            replyInThread: { _ in }, threadAppeared: { _ in })
         let reaction = Reaction(
             value: custom ? "/files/party.png" : "👍", key: custom ? "party-parrot" : "👍", isCustom: custom,
             userIDs: names.indices.map { "u\($0)" })

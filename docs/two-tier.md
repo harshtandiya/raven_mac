@@ -44,7 +44,9 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 ## Threads
 
 - Under a message with a thread: curved line from the avatar, up to 4 faces, "1 reply" / "3 replies". Updates live.
-- "Create Thread" in the hover toolbar and the More menu, for sent messages in a channel or DM I am a member of, that have no thread and are not in a thread.
+- A double click on a sent message in a channel or DM I am a member of opens its thread beside it, composer focused: anywhere on the row, its words too, except on what has a click of its own (reaction, quote, thread line, file, picture, link card, link, code button, poll).
+- "Reply in Thread" in the hover toolbar, its More menu, the right-click menu and VoiceOver's actions does the same for a message that has no thread.
+- A message with no thread opens an unmade one: the message on top and no replies, and the server hears nothing. The first send (text, files or a poll) makes the thread. Closed without a send, nothing is left on the server, and a typed draft is kept.
 - Thread panel and page: header "Thread" ("in #channel" on the page), menu with Leave Thread and Open in Browser, close button on the panel. The first message stays on top, clipped to a few lines, click to expand. "3 replies", then the replies.
 - Not a member: a bar with "Join" in place of the composer. The same bar joins a public channel.
 
@@ -128,7 +130,7 @@ let canCreateThread: Bool
 let openThreadID: String?                 // its thread line is shown as active
 let reveal: (id: String, count: Int)?     // a new count scrolls to the message and marks it briefly
 // TranscriptActions, new members
-var createThread: (Message) -> Void
+var replyInThread: (Message) -> Void
 var threadAppeared: (String) -> Void      // a row with a thread came on screen: load its summary once
 ```
 

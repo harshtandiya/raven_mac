@@ -367,7 +367,7 @@ extension SelfTest {
             let actions = TranscriptActions(
                 loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in },
                 react: { _, _ in }, openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
-                loadData: { _ in Data() }, createThread: { _ in }, threadAppeared: { _ in })
+                loadData: { _ in Data() }, replyInThread: { _ in }, threadAppeared: { _ in })
             let window = offscreenWindow(EmptyView(), width: 520, height: 220)
             window.contentView = controller.scrollView
             controller.scrollView.frame = NSRect(x: 0, y: 0, width: 520, height: 220)
@@ -420,7 +420,7 @@ extension SelfTest {
                 },
                 retry: { _ in }, discard: { _ in }, reply: { _ in }, react: { _, _ in },
                 openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
-                loadData: { _ in Data() }, createThread: { _ in }, threadAppeared: { _ in })
+                loadData: { _ in Data() }, replyInThread: { _ in }, threadAppeared: { _ in })
             let window = offscreenWindow(EmptyView(), width: 520, height: 400)
             window.contentView = controller.scrollView
             controller.scrollView.frame = NSRect(x: 0, y: 0, width: 520, height: 400)

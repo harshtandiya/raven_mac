@@ -354,7 +354,7 @@ extension SelfTest {
         let actions = TranscriptActions(
             loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in },
             react: { _, _ in }, openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
-            loadData: { _ in throw CancellationError() }, createThread: { _ in }, threadAppeared: { _ in }
+            loadData: { _ in throw CancellationError() }, replyInThread: { _ in }, threadAppeared: { _ in }
         )
         let host = NSHostingController(rootView: PollCard(
             message: pollMsg, state: .loading, notice: nil, isBusy: false, canVote: true,
@@ -547,7 +547,7 @@ extension SelfTest {
             let actions = TranscriptActions(
                 loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in },
                 react: { _, _ in }, openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
-                loadData: { _ in throw CancellationError() }, createThread: { _ in }, threadAppeared: { _ in }
+                loadData: { _ in throw CancellationError() }, replyInThread: { _ in }, threadAppeared: { _ in }
             )
             let unvoted = samplePoll(
                 id: "p-hit", question: "Pick?",
@@ -645,7 +645,7 @@ extension SelfTest {
             let actions = TranscriptActions(
                 loadOlder: {}, didSee: { _ in }, retry: { _ in }, discard: { _ in }, reply: { _ in },
                 react: { _, _ in }, openThread: { _ in }, openChannel: { _ in }, openInBrowser: { _ in },
-                loadData: { _ in throw CancellationError() }, createThread: { _ in }, threadAppeared: { _ in }
+                loadData: { _ in throw CancellationError() }, replyInThread: { _ in }, threadAppeared: { _ in }
             )
             func push(_ state: PollState, notice: String? = nil) {
                 controller.update(TranscriptView(

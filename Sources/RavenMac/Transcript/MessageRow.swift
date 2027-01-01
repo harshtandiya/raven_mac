@@ -142,7 +142,7 @@ struct MessageRow: View {
         .accessibilityAction(named: "Reply") { if item.state == .sent { model.actions?.reply(message) } }
         .accessibilityActions {
             if item.allowsThread(model.canCreateThread) {
-                Button("Create Thread") { model.actions?.createThread(message) }
+                Button("Reply in Thread") { model.actions?.replyInThread(message) }
             }
             if message.hasText { Button("Copy Text") { message.copyText() } }
             if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
@@ -210,7 +210,7 @@ struct MessageRow: View {
         case .file:
             FileCard(message: message, isSent: item.state == .sent, model: model)
             text
-        case .poll: MessagePollRow(message: message, model: model)
+        case .poll: MessagePollRow(message: message, model: model).hasOwnClick()
         case .voice: notice("Voice message", "waveform")
         case .location: notice("Location", "mappin.and.ellipse")
         case .contact: notice("Contact", "person.crop.circle")
@@ -239,7 +239,7 @@ struct MessageRow: View {
         HStack(spacing: 6) {
             Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
             Text(message.plainText.isEmpty || message.plainText == title ? title : "\(title): \(message.plainText)").lineLimit(2)
-            Button("Open in browser") { model.actions?.openInBrowser(message) }.controlSize(.small).fixedSize()
+            Button("Open in browser") { model.actions?.openInBrowser(message) }.controlSize(.small).fixedSize().hasOwnClick()
         }
         .font(.system(size: 14))
     }
@@ -327,6 +327,11 @@ private struct PartAnchor: NSViewRepresentable {
     func updateNSView(_ view: PartAnchorView, context: Context) { view.part = part }
 }
 
+extension View {
+    /// It has a click of its own, so a double click on it is not one for the row's thread.
+    func hasOwnClick() -> some View { background { PartAnchor(part: "") } }
+}
+
 /// Says where a part is.
 final class PartAnchorView: NSView {
     var part = ""
@@ -400,7 +405,7 @@ struct HoverToolbar: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("toolbar")) } action: { addFrame = $0 }
                 ToolbarButton(title: "Reply", action: { model.actions?.reply(message) }) { Image(systemName: "arrowshape.turn.up.left") }
                 if canCreateThread {
-                    ToolbarButton(title: "Create Thread", action: { model.actions?.createThread(message) }) { Image(systemName: "text.bubble") }
+                    ToolbarButton(title: "Reply in Thread", action: { model.actions?.replyInThread(message) }) { Image(systemName: "text.bubble") }
                 }
                 if canEditInline {
                     ToolbarButton(title: "Edit", action: { model.actions?.edit(message) }) { Image(systemName: "pencil") }
@@ -420,7 +425,7 @@ struct HoverToolbar: View {
     private func more(_ message: Message, isOwnModifiable: Bool) -> some View {
         Menu {
             if canCreateThread {
-                Button("Create Thread", systemImage: "text.bubble") { model.actions?.createThread(message) }
+                Button("Reply in Thread", systemImage: "text.bubble") { model.actions?.replyInThread(message) }
             }
             if message.kind == .poll, let actions = model.actions {
                 if actions.canRetractVote(message) {
@@ -589,6 +594,8 @@ private struct ThreadLine: View {
             .contentShape(.rect)
         }
         .buttonStyle(PressStyle())
+        // Also when it is open, and has no hover.
+        .hasOwnClick()
         .padding(.leading, -4)
         .accessibilityLabel(count.map { "\($0), view thread" } ?? "View thread")
         .accessibilityAddTraits(isOpen ? .isSelected : [])

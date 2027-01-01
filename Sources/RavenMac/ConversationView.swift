@@ -133,7 +133,7 @@ struct ConversationBody: View {
                     openChannel: session.openMentionedChannel,
                     openInBrowser: { session.openInBrowser($0) },
                     loadData: session.client.data(at:),
-                    createThread: session.createThread(on:),
+                    replyInThread: session.replyInThread(on:),
                     threadAppeared: session.threadAppeared,
                     edit: session.beginEdit,
                     delete: session.requestDelete,
@@ -178,6 +178,8 @@ struct ThreadPane: View {
     }
 
     private var count: Int? {
+        // Not the waiting sends of a thread that is still to be made.
+        if session.unmadeThreads[thread.id] != nil { return 0 }
         let loaded = session.windows[thread.id]?.isLoaded == true ? session.items(in: thread.id).count : nil
         return session.threadSummaries[thread.id]?.replyCount ?? loaded
     }
@@ -204,7 +206,7 @@ struct ThreadPane: View {
             GlassEffectContainer {
                 HStack(spacing: 8) {
                     Menu {
-                        if !session.mustJoin(thread.id) { Button("Leave Thread") { session.leave(thread.id) } }
+                        if !session.mustJoin(thread.id), session.unmadeThreads[thread.id] == nil { Button("Leave Thread") { session.leave(thread.id) } }
                         Button("Open in Browser", action: session.openThreadInBrowser)
                     } label: {
                         Image(nsImage: menuEllipsis)
