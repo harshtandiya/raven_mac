@@ -51,18 +51,7 @@ struct SearchList: View {
         .onChange(of: session.searchText) {
             session.scheduleSearch()
         }
-        #if DEBUG
-        .onChange(of: isFieldFocused) { SearchFocusProbe.isFieldFocused = isFieldFocused }
-        .onChange(of: isListFocused) { SearchFocusProbe.isListFocused = isListFocused }
-        #endif
     }
-
-    #if DEBUG
-    enum SearchFocusProbe {
-        static var isFieldFocused = false
-        static var isListFocused = false
-    }
-    #endif
 
     private var searchBar: some View {
         @Bindable var session = session
@@ -210,6 +199,9 @@ private struct SearchFilterMenu: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = SelfTest.filterMenuBuildsForChecks += 1
+        #endif
         let symbol = hasActiveFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
         Menu {
             Section("Kind") {

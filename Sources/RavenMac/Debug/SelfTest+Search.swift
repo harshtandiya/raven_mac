@@ -114,7 +114,173 @@ extension SelfTest {
         await checkDeepRevealAndPaging()
         await checkSearchKeyboardAndSwitcher()
         await checkReviewPoints()
+        await checkReviewGaps()
     }
+
+    /// Cases the first round of checks above did not reach.
+    private static func checkReviewGaps() async {
+        // A message held at the seam is still edited and deleted like any other.
+        var held = ChannelWindow()
+        held.replaceAround(MessagePage(messages: [message(10)], hasOlder: true, hasNewer: true))
+        held.isLoadingNewer = true
+        held.apply(.messageCreated(message(14)))
+        held.apply(.messageCreated(message(15)))
+        held.apply(.messageDeleted(channelID: "general", messageID: "m14"))
+        held.apply(.messageEdited(MessageEdit(
+            channelID: "general", messageID: "m15", html: "<p>new</p>", plainText: "new", isEdited: true, isThread: false,
+            reactions: [])))
+        held.append(MessagePage(messages: [message(13)], hasOlder: false), after: "m10")
+        check("review 1c: a held message that was deleted or edited meanwhile comes out that way",
+              held.items.map(\.id) == ["m10", "m13", "m15"] && held.items.last?.message.plainText == "new")
+
+        // A page that arrives while the reconnect refresh runs stays.
+        var raced = ChannelWindow()
+        raced.replaceAround(MessagePage(messages: [message(10), message(11)], hasOlder: true, hasNewer: true))
+        raced.append(MessagePage(messages: [message(12)], hasOlder: false, hasNewer: true), after: "m11")
+        raced.applyRefreshedSlice(
+            MessagePage(messages: [message(10), message(11)], hasOlder: false, hasNewer: true),
+            oldestID: "m10", newestPosition: message(11).position)
+        check("review 2c: the refresh keeps a newer page that arrived meanwhile", raced.items.map(\.id) == ["m10", "m11", "m12"])
+
+        func reconnected(slice: ClosedRange<Int>, gone: Set<Int>) async -> [TranscriptItem] {
+            let session = syntheticSession(client: SearchFakeSite.client { history($0, gone: gone) })
+            session.select("general")
+            await wait("review 2: latest page is in") { session.windows["general"]?.isLoaded == true }
+            session.replaceWindow(MessagePage(messages: slice.map { message($0) }, hasOlder: true, hasNewer: true), in: "general")
+            session.handle(.connected(isReconnect: true))
+            await pause(400)
+            defer { session.stop() }
+            return session.windows["general"]?.items ?? []
+        }
+        let long = await reconnected(slice: 1...150, gone: [])
+        check("review 2d: a slice longer than one page is refreshed whole",
+              long.count == 150 && long.last?.id == "m150" && long.last?.message.plainText == "M150")
+        let headless = await reconnected(slice: 10...20, gone: [10])
+        check("review 2e: a slice whose oldest message was deleted is still refreshed",
+              headless.first?.id == "m011" && headless.count == 10)
+
+        // Jumping to latest from far back asks for the latest page, not for the way back to the slice.
+        let jumper = syntheticSession(client: SearchFakeSite.client { history($0, gone: []) })
+        jumper.select("general")
+        await wait("review 3: latest page is in") { jumper.windows["general"]?.isLoaded == true }
+        jumper.replaceWindow(MessagePage(messages: (10...20).map { message($0) }, hasOlder: true, hasNewer: true), in: "general")
+        func pageCalls() -> Int { SearchFakeSite.calls().count { $0.url!.path.contains("chat_stream") } }
+        let callsBefore = pageCalls()
+        jumper.jumpToLatest(in: "general")
+        await wait("review 3: jumped") { jumper.windows["general"]?.hasNewer == false }
+        check("review 3c: jump to latest is one page request", pageCalls() == callsBefore + 1)
+
+        // A result in a slice that is still held, opened from another conversation, must not be thrown to the present.
+        jumper.replaceWindow(MessagePage(messages: (10...20).map { message($0) }, hasOlder: true, hasNewer: true), in: "general")
+        jumper.select("design")
+        jumper.openConversation("general", parent: nil, at: "m15", focus: false)
+        await pause(400)
+        check("review 3d: a result in a kept slice stays on screen",
+              jumper.reveal?.id == "m15" && jumper.windows["general"]?.items.contains { $0.id == "m15" } == true)
+
+        // A slice is kept only while it is being read: opening the conversation anew and sending both go to the present.
+        jumper.replaceWindow(MessagePage(messages: (10...20).map { message($0) }, hasOlder: true, hasNewer: true), in: "general")
+        jumper.select("design")
+        jumper.select("general")
+        await wait("review 2f: opening the conversation anew goes to the present") {
+            jumper.windows["general"]?.hasNewer == false && jumper.windows["general"]?.items.last?.id == "m400"
+        }
+        jumper.replaceWindow(MessagePage(messages: (10...20).map { message($0) }, hasOlder: true, hasNewer: true), in: "general")
+        jumper.drafts["general"] = Session.Draft(text: "here")
+        jumper.send(in: "general")
+        await wait("review 2g: an own send goes to the present") {
+            jumper.windows["general"]?.hasNewer == false && jumper.windows["general"]?.items.last?.id == "m400"
+        }
+        jumper.stop()
+
+        // ⌘F from outside drops the limit of ⇧⌘F from the results too, not only from the token.
+        let limited = syntheticSession(client: SearchFakeSite.client { _ in .init(body: rowsJSON("a", 1)) })
+        limited.show(.directMessages)
+        limited.searchText = "x"
+        limited.openSearch(in: "design")
+        await wait("review 7: limited results are in") { limited.searchLoader.isLoaded }
+        limited.show(.directMessages)
+        limited.openSearch()
+        await pause(200)
+        check("review 7d: ⌘F from outside searches everywhere again", limited.searchLoader.activeQuery == limited.currentSearchQuery)
+        limited.stop()
+
+        // Leaving and coming back keeps paging alive.
+        let paged = syntheticSession(client: SearchFakeSite.client { request in
+            .init(body: rowsJSON(request.url!.absoluteString.contains("cursor_id") ? "b" : "a", 30))
+        })
+        paged.show(.directMessages)
+        paged.openSearch()
+        paged.searchAuthorID = "u1"
+        paged.runSearchNow()
+        await wait("review 5: first page is in") { paged.searchLoader.items.count == 30 }
+        paged.leaveSearch()
+        paged.show(.search)
+        paged.searchLoader.loadMore()
+        await pause(300)
+        check("review 5b: after leaving and coming back, more results still load", paged.searchLoader.items.count == 60)
+        paged.stop()
+
+        // Both sides of the merge: a revealed slice and the pages after it get their link cards like any other page.
+        let linked = syntheticSession(client: SearchFakeSite.client { request in
+            guard request.url!.path.contains("get_newer_messages") else { return .init() }
+            return .init(body: #"{"message": {"messages": [\#(msgJSON(21))], "has_new_messages": false, "previews": {"https://newer.example": null}}}"#)
+        })
+        linked.replaceWindow(
+            MessagePage(messages: [message(20)], hasOlder: true, hasNewer: true, previews: ["https://around.example": nil]),
+            in: "general")
+        check("review 13a: a revealed slice brings its link previews", linked.linkPreviews.keys.contains("https://around.example"))
+        await linked.loadNewer(in: "general")?.value
+        check("review 13b: and so does the next newer page", linked.linkPreviews.keys.contains("https://newer.example"))
+        linked.stop()
+
+        // A send from far back that fails must not be taken for the same words I wrote long after the slice.
+        let sender = syntheticSession(client: SearchFakeSite.client { request in
+            guard request.httpMethod == "GET", request.url!.path.contains("get_messages") else { return nil }
+            let mine = #"{"name":"m300","owner":"u0","creation":"2026-12-31 10:05:00.000000","text":"<p>ok</p>","content":"ok","channel_id":"general"}"#
+            return .init(body: #"{"message": {"messages": [\#(mine)], "has_old_messages": false}}"#)
+        })
+        sender.select("general")
+        await wait("review 14: latest page is in") { sender.windows["general"]?.isLoaded == true }
+        sender.replaceWindow(MessagePage(messages: [message(10)], hasOlder: true, hasNewer: true), in: "general")
+        sender.drafts["general"] = Session.Draft(text: "ok")
+        sender.send(in: "general")
+        await pause(400)
+        check("review 14: a failed send from far back stays, whatever I said before",
+              sender.outbox["general"]?.count == 1)
+        sender.stop()
+    }
+
+    // The server for the checks below: messages 1 to 400, `gone` deleted while offline.
+    private nonisolated static func history(_ request: URLRequest, gone: Set<Int>) -> SearchFakeSite.Entry {
+        let url = request.url!
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        func number(_ name: String) -> Int? { value(name).flatMap { Int($0.dropFirst()) } }
+        let limit = value("limit").flatMap { Int($0) } ?? 30
+        func body(_ numbers: [Int], older: Bool, newer: Bool) -> SearchFakeSite.Entry {
+            let rows = numbers.reversed().map(msgJSON).joined(separator: ",")
+            return .init(body: #"{"message": {"messages": [\#(rows)], "has_old_messages": \#(older), "has_new_messages": \#(newer)}}"#)
+        }
+        if url.path.contains("get_newer_messages"), let from = number("from_message") {
+            // As Raven does: nothing at all from a message it no longer has.
+            guard !gone.contains(from) else { return body([], older: false, newer: false) }
+            let include = value("include_from_message") == "true"
+            let all = (1...400).filter { !gone.contains($0) && (include ? $0 >= from : $0 > from) }
+            return body(Array(all.prefix(limit)), older: false, newer: all.count > limit)
+        }
+        if url.path.contains("get_older_messages"), let from = number("from_message") {
+            return body(Array((1..<from).suffix(limit)), older: from - limit > 1, newer: true)
+        }
+        if url.path.contains("get_messages") { return body(Array(371...400), older: true, newer: false) }
+        return .init()
+    }
+    private nonisolated static func rowsJSON(_ prefix: String, _ count: Int) -> String {
+        let list = (0..<count).map { jsonRow(id: "\(prefix)\($0)", content: "x", creation: String(format: "2026-12-31 10:00:%02d", 59 - $0)) }
+        return #"{"message": [\#(list.joined(separator: ","))]}"#
+    }
+    /// Times the filter menu was built, which sorts every person and channel.
+    static var filterMenuBuildsForChecks = 0
 
     private static func checkReviewPoints() async {
         // Point 1: Live message lost at the seam during final loadNewer & failed load after own send.
@@ -382,7 +548,12 @@ extension SelfTest {
             let fieldResponder = window.firstResponder as? NSTextView
             check("review 12a: ⌘F opens Search and focuses field", session.area == .search && fieldResponder != nil)
 
-            session.searchText = "hi"
+            let builds = filterMenuBuildsForChecks
+            for text in ["h", "hi", "hit", "hi"] {
+                session.searchText = text
+                await pause(60)
+            }
+            check("review 10: typing does not build the filter menu again", builds > 0 && filterMenuBuildsForChecks == builds)
             session.runSearchNow()
             await wait("review 12: results loaded") { session.searchLoader.items.map(\.id) == ["k1", "k2"] }
             await pause(300)
@@ -394,11 +565,14 @@ extension SelfTest {
             await pause(300)
             check("review 9: ↓ from field selects AND opens first result",
                   session.openedRow == "k1" && session.selectedID == "general")
+            check("review 9b: and the list has the keys", window.firstResponder is NSTableView)
 
-            // Press Return (keyCode 36) on list.
+            // A row selected but not shown, so that Return has something to do.
+            session.openedRow = "k2"
+            await pause(100)
             sendKey("\r", code: 36)
             await pause(200)
-            check("review 12b: Return opens selected result", session.openedRow == "k1" && session.selectedID == "general")
+            check("review 12b: Return opens selected result", session.selectedID == "design")
 
             // Esc while composing (marked text) must NOT clear search or leave Search.
             if let field = window.firstResponder as? NSTextView ?? fieldResponder {

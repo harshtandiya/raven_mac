@@ -719,6 +719,8 @@ final class Session {
         thread = nil
     }
 
+    func keepSlice(_ id: String) { windows[id]?.keepSlice() }
+
     func markThread(_ messageID: String, in id: String) { windows[id]?.markThread(messageID) }
 
     func setWindowLinkPreviewHidden(_ hidden: Bool, on messageID: String, in id: String) {
@@ -843,18 +845,35 @@ final class Session {
     }
 
     /// Refreshes edits, reactions and deletions inside a kept historical slice after reconnect.
+    /// All of it or nothing: a part would cut the slice short under the reader.
     private func refreshSlice(_ id: String) {
         guard let window = windows[id], window.isLoaded, window.hasNewer,
               let oldest = window.items.first?.message.id,
               let newestPosition = window.items.last?.message.position
         else { return }
-        let limit = min(max(window.items.count + 10, 50), 100)
+        let anchors = window.items.map(\.message.id)
         Task {
             do {
-                let page = try await client.messages(in: id, after: oldest, includeFrom: true, limit: limit)
+                // Nothing comes from a message the server no longer has: try the next one.
+                var page = MessagePage(messages: [], hasOlder: false)
+                for anchor in anchors {
+                    page = try await client.messages(in: id, after: anchor, includeFrom: true, limit: 100)
+                    if !page.messages.isEmpty || isStopped { break }
+                }
+                var messages = page.messages
+                var previews = page.previews
+                while page.hasNewer, let last = messages.last, last.position < newestPosition {
+                    page = try await client.messages(in: id, after: last.id, limit: 100)
+                    guard !page.messages.isEmpty else { return }
+                    messages += page.messages
+                    previews.merge(page.previews) { current, incoming in current ?? incoming }
+                }
                 guard !isStopped, windows[id]?.hasNewer == true else { return }
-                windows[id]?.applyRefreshedSlice(page, oldestID: oldest, newestPosition: newestPosition)
-                noteAuthors(page.messages)
+                seedPreviews(previews)
+                windows[id]?.applyRefreshedSlice(
+                    MessagePage(messages: messages, hasOlder: false), oldestID: oldest, newestPosition: newestPosition)
+                noteAuthors(messages)
+                requestPreviews(for: messages)
             } catch {
                 // Keep the slice on screen; the next reconnect or scroll will retry.
             }
@@ -930,8 +949,10 @@ final class Session {
                     anchor = previous
                     page = check
                 }
+                seedPreviews(page.previews)
                 windows[id]?.append(page, after: anchor)
                 noteAuthors(page.messages)
+                requestPreviews(for: page.messages)
             } catch {
                 // Still near the bottom, the transcript would ask again at once.
                 try? await Task.sleep(for: .seconds(3))
@@ -956,8 +977,10 @@ final class Session {
     /// Replaces the channel window with a historical slice centered on an older message.
     func replaceWindow(_ page: MessagePage, in id: String) {
         if windows[id] == nil { windows[id] = ChannelWindow() }
+        seedPreviews(page.previews)
         windows[id]?.replaceAround(page)
         noteAuthors(page.messages)
+        requestPreviews(for: page.messages)
     }
 
     /// A subscription takes a moment to start and has no confirmation, so a live message can be missed.
@@ -1081,7 +1104,10 @@ final class Session {
             quote: draft.replyTo.map { .init(messageID: $0.id, authorID: $0.authorID, preview: $0.plainText) }
         )
         let item = TranscriptItem(message: message, state: .sending, id: message.id)
-        outbox[id, default: []].append(PendingSend(item: item, sentAfter: window.newestAt))
+        // Far back, the newest message here is old, and the same words of mine from since then would pass for this send.
+        // ponytail: a floor by this Mac's clock; more than 10 min fast, and a lost answer from there sends twice.
+        let floor = window.hasNewer ? ServerTime.string(from: .now - 600, in: site.timeZone) : ""
+        outbox[id, default: []].append(PendingSend(item: item, sentAfter: max(window.newestAt, floor)))
         drafts[id] = nil
         if window.hasNewer { load(id) }
         sendNext(in: id)

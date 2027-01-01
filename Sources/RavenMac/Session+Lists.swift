@@ -66,6 +66,7 @@ extension Session {
     func scroll(to messageID: String, in id: String) {
         wantedReveal = messageID
         reveal = nil
+        keepSlice(id)
         let isLoaded = { self.windows[id]?.items.contains { $0.message.id == messageID } == true }
         let showIt = {
             self.revealCount += 1

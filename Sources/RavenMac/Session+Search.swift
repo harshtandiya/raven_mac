@@ -89,8 +89,8 @@ final class SearchLoader {
         activeTask?.cancel()
         isLoading = false
         isStale = false
-        // Allow the same query to run again immediately when returning to Search.
-        activeQuery = SearchQuery()
+        // An unanswered query runs again on return. An answered one stays, so its next page still loads.
+        if !isLoaded { activeQuery = SearchQuery() }
     }
 
     #if DEBUG
@@ -199,11 +199,8 @@ extension Session {
         }
         area = .search
         searchFocusCount += 1
-        if query != nil || channelID != nil {
-            runSearchNow()
-        } else if !searchLoader.isLoaded && !searchLoader.isLoading && !currentSearchQuery.isEmpty {
-            runSearchNow()
-        }
+        // The filters may have changed just now. An answered query is not asked again.
+        runSearchNow()
     }
 
     /// ⇧⌘F or the conversation header's Search button.
