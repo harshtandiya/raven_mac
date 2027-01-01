@@ -185,8 +185,10 @@ struct MessageRow: View {
         case .image:
             if let path = message.thumbnailPath ?? message.filePath {
                 RemoteImage(
-                    path: path, fullPath: message.filePath, label: message.safeFileName,
-                    declaredSize: message.imageSize, model: model)
+                    path: path, label: message.safeFileName,
+                    declaredSize: message.imageSize, model: model,
+                    target: item.state == .sent ? AttachmentTarget(message, in: model) : nil,
+                    fileSize: message.fileSize)
             }
             text
         case .file:
@@ -421,73 +423,6 @@ private struct ReplyQuote: View {
         .clipShape(.rect(cornerRadius: 4))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Replying to \(name ?? quote.authorID): \(quote.preview)")
-    }
-}
-
-struct FileCard: View {
-    let message: Message
-    var isSent = true
-    let model: TranscriptModel
-
-    var body: some View {
-        let name = message.safeFileName
-        let type = (name as NSString).pathExtension
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        HStack(spacing: 10) {
-            Self.badge(type.lowercased())
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle).help(name)
-                Text(Self.subtitle(type: type, fileSize: message.fileSize))
-                    .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            if isSent, let path = message.filePath, !path.hasPrefix(Session.localThumbnailPrefix), let load = model.actions?.loadData {
-                SaveButton(path: path, name: name, loadData: load, hitPadding: 5)
-                    .labelStyle(.iconOnly).buttonStyle(PressStyle()).foregroundStyle(.secondary)
-                    // The room for the click takes none from the name.
-                    .padding(-5)
-            }
-        }
-        .padding(8).padding(.trailing, 4)
-        .frame(maxWidth: 300)
-        .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(name), \(Self.subtitle(type: type, fileSize: message.fileSize))")
-    }
-
-    static func subtitle(type: String, fileSize: Int?) -> String {
-        let label = type.isEmpty || type.count > 8 ? nil : type.uppercased()
-        let size = fileSize.flatMap { $0 > 0 ? Session.formatFileSize(Int64($0)) : nil }
-        switch (label, size) {
-        case (let label?, let size?): return "\(label) · \(size)"
-        case (let label?, nil): return "\(label) file"
-        case (nil, let size?): return size
-        case (nil, nil): return "File"
-        }
-    }
-
-    static func badge(
-        _ type: String, isImage: Bool = false, size: CGFloat = 32, cornerRadius: CGFloat = 7, fontSize: CGFloat = 9
-    ) -> some View {
-        let color = switch type {
-        case "pdf": Theme.badge
-        case "xls", "xlsx", "csv", "ods", "numbers": Theme.online
-        case "doc", "docx", "odt", "rtf", "txt", "md", "pages": Theme.unreadDot
-        default: Color.gray
-        }
-        return Group {
-            if isImage {
-                Image(systemName: "photo")
-            } else if type.isEmpty || type.count > 4 && !["numbers", "pages"].contains(type) {
-                Image(systemName: "doc.fill")
-            } else {
-                Text(type.prefix(3).uppercased()).font(.system(size: fontSize, weight: .bold))
-            }
-        }
-        .foregroundStyle(.white)
-        .frame(width: size, height: size)
-        .background(color, in: .rect(cornerRadius: cornerRadius, style: .continuous))
-        .accessibilityHidden(true)
     }
 }
 

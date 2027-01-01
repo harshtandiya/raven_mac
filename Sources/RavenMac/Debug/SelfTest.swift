@@ -61,6 +61,7 @@ enum SelfTest {
         ("checkRealWindow", checkRealWindow),
         ("checkInput", checkInput),
         ("checkFiles", checkFiles),
+        ("checkAttachments", checkAttachments),
         ("checkMentions", checkMentions),
         ("checkMessages", checkMessages),
         ("checkPanePolish", checkPanePolish),

@@ -167,6 +167,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         let old = view
         view = new
         model.actions = new.actions
+        model.items = new.items
         var needsMeasuring = false
         if model.users != new.users { model.users = new.users; needsMeasuring = true }
         if model.channelNames != new.channelNames { model.channelNames = new.channelNames; needsMeasuring = true }

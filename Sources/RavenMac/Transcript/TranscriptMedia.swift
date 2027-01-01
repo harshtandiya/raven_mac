@@ -126,11 +126,12 @@ struct Entrance: ViewModifier {
 /// An image in a box whose size is known before it loads, when the message says so.
 struct RemoteImage: View {
     let path: String
-    /// What the larger view and Save use, when `path` is only a thumbnail.
-    var fullPath: String?
     let label: String
     let declaredSize: CGSize?
     let model: TranscriptModel
+    /// Opens, drags and saves the file itself; `path` may be only its thumbnail. nil while it is being sent.
+    var target: AttachmentTarget?
+    var fileSize: Int?
 
     static let limit = CGSize(width: 360, height: 280)
     private static let unknown = CGSize(width: 240, height: 160)
@@ -143,9 +144,13 @@ struct RemoteImage: View {
         let box = Self.box(for: declaredSize ?? ImageStore.size(of: path))
         let isLocal = path.hasPrefix(Session.localThumbnailPrefix)
         let image = loaded ?? ImageStore.cached(path, maxPixels: Self.pixels)
-        Button {
+        // An SVG has no picture here: Quick Look draws it.
+        let click = { (window: NSWindow?) in
             if isLocal { return }
-            if image == nil { attempt += 1 } else { model.preview = .init(path: fullPath ?? path, name: label) }
+            if image == nil, !label.lowercased().hasSuffix(".svg") { attempt += 1 } else { target?.activate(in: window) }
+        }
+        Button {
+            click(NSApp.keyWindow)
         } label: {
             ZStack {
                 Rectangle().fill(.quaternary.opacity(0.5))
@@ -165,7 +170,14 @@ struct RemoteImage: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(hasFailed ? "Load image \(label) again" : "Open image \(label)")
+        .accessibilityLabel(
+            hasFailed ? "Load image \(label) again"
+                : "Open image \(label), \(FileCard.subtitle(type: (label as NSString).pathExtension, fileSize: fileSize))")
+        .attachmentActions(target)
+        .overlay { if let target { AttachmentSource(target: target, click: click) } }
+        .overlay { if let target { AttachmentPictureStatus(target: target) } }
+        // The overlays are as large as the box above, not as the row.
+        .frame(maxWidth: box.width, maxHeight: box.height)
         .task(id: attempt) {
             guard image == nil, !isLocal, let load = model.actions?.loadData else { return }
             hasFailed = false
@@ -185,112 +197,14 @@ struct RemoteImage: View {
     }
 }
 
-/// The larger view of an image.
-struct ImagePreview: View {
-    let item: TranscriptModel.Preview
-    let loadData: (String) async throws -> Data
-
-    @Environment(\.dismiss) private var dismiss
-    @ViewState private var image: CGImage?
-    @ViewState private var hasFailed = false
-    @ViewState private var wasCached = false
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Group {
-                if let image {
-                    Image(decorative: image, scale: 2).resizable().scaledToFit()
-                        .modifier(Entrance(isNew: !wasCached, duration: 0.2))
-                        .accessibilityElement().accessibilityLabel(item.name)
-                } else if hasFailed {
-                    ContentUnavailableView("Can't Load Image", systemImage: "photo.badge.exclamationmark")
-                } else {
-                    ProgressView()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            HStack {
-                Text(item.name).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                Spacer()
-                SaveButton(path: item.path, name: item.name, loadData: loadData).labelStyle(.titleOnly)
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            .padding(12)
-        }
-        .frame(minWidth: 480, idealWidth: 860, minHeight: 360, idealHeight: 640)
-        .task {
-            wasCached = ImageStore.cached(item.path, maxPixels: 2400) != nil
-            image = await ImageStore.image(item.path, maxPixels: 2400, load: loadData)
-            hasFailed = image == nil
-        }
-    }
-}
-
-/// Downloads a file to a place the user picks. The sandbox allows nothing else.
-struct SaveButton: View {
-    let path: String
-    let name: String
-    let loadData: (String) async throws -> Data
-    /// Room around a bare icon that is still part of the button.
-    var hitPadding: CGFloat = 0
-
-    @ViewState private var isSaving = false
-    @ViewState private var problem: String?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let problem {
-                Text(problem).font(.caption).foregroundStyle(.red).lineLimit(1).help(problem)
-            }
-            if isSaving { ProgressView().controlSize(.small) }
-            Button(action: save) {
-                Label("Save…", systemImage: "arrow.down.to.line").padding(hitPadding).contentShape(.rect)
-            }
-                .disabled(isSaving).help("Save…").accessibilityLabel("Save \(name)")
-        }
-    }
-
-    private func save() {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
-        panel.isExtensionHidden = false
-        problem = nil
-        Task {
-            let window = NSApp.keyWindow
-            let answer = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
-            guard answer == .OK, let url = panel.url else { return }
-            isSaving = true
-            defer { isSaving = false }
-            do {
-                try await Self.write(try await loadData(path), to: url)
-            } catch {
-                problem = "Not saved. \(error.localizedDescription)"
-            }
-        }
-    }
-
-    @concurrent private nonisolated static func write(_ data: Data, to url: URL) async throws {
-        try data.write(to: url, options: .atomic)
-    }
-}
-
 extension Message {
-    /// File names are untrusted: no path separators, no leading dot, no control or direction characters.
+    /// File names are untrusted.
     var safeFileName: String {
         if let filePath, filePath.hasPrefix(Session.localThumbnailPrefix), !plainText.isEmpty {
-            return Self.safeFileName(plainText)
+            return AttachmentRules.safeName(plainText)
         }
         let last = filePath?.split(separator: "?").first?.split(separator: "/").last.map(String.init) ?? "file"
-        return Self.safeFileName(last.removingPercentEncoding ?? last)
-    }
-
-    static func safeFileName(_ name: String) -> String {
-        let cleaned = String(name.unicodeScalars.filter {
-            !"/:\\".unicodeScalars.contains($0) && $0.properties.generalCategory != .control
-                && !(0x202A...0x202E).contains($0.value) && !(0x2066...0x2069).contains($0.value)
-        }.map(Character.init)).drop { $0 == "." || $0 == " " }
-        return cleaned.isEmpty ? "file" : String(cleaned.suffix(200))
+        return AttachmentRules.safeName(last.removingPercentEncoding ?? last)
     }
 
     var imageSize: CGSize? {

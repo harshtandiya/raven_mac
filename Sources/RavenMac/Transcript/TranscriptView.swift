@@ -35,6 +35,8 @@ struct TranscriptActions {
     var loadPreviewImage: ((String) async throws -> Data)? = nil
     /// Sender-only toggle to hide or show a message's link preview for everyone.
     var setLinkPreviewHidden: ((Bool, Message) -> Void)? = nil
+    /// Sent files on disk, for Quick Look, drag out and the menu.
+    var files: AttachmentStore? = nil
 }
 
 /// Scrolling history of one channel. Opens at the bottom, or at the unread divider.
@@ -85,7 +87,6 @@ struct TranscriptView: View {
                 }
             }
             .animation(.easeOut(duration: 0.16), value: showsJump)
-            .sheet(item: $model.preview) { ImagePreview(item: $0, loadData: actions.loadData) }
     }
 
     private var showsJump: Bool { model.newCount > 0 || model.isFarFromNewest }
@@ -122,12 +123,6 @@ struct TranscriptView: View {
 /// What the rows read, and what they do. Rows live in their own hosting views, so it reaches them as an object.
 @Observable
 final class TranscriptModel {
-    struct Preview: Identifiable {
-        var path: String
-        var name: String
-        var id: String { path }
-    }
-
     var users: [String: User] = [:]
     var channelNames: [String: String] = [:]
     var currentUserID = ""
@@ -153,7 +148,8 @@ final class TranscriptModel {
     var newCount = 0
     /// More than one and a half screens above the newest message.
     var isFarFromNewest = false
-    var preview: Preview?
+    /// The conversation as shown, for the files that go together in Quick Look.
+    @ObservationIgnored var items: [TranscriptItem] = []
     @ObservationIgnored var jumpToNewest: () -> Void = {}
 
     static func chip(_ messageID: String, _ key: String) -> String { "\(messageID)\n\(key)" }

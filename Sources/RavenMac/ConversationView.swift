@@ -120,7 +120,8 @@ struct ConversationBody: View {
                     createThread: session.createThread(on:),
                     threadAppeared: session.threadAppeared,
                     loadPreviewImage: session.client.previewImageData(at:),
-                    setLinkPreviewHidden: { session.setLinkPreviewHidden($0, on: $1) }
+                    setLinkPreviewHidden: { session.setLinkPreviewHidden($0, on: $1) },
+                    files: session.attachments
                 )
             )
         }
@@ -251,9 +252,7 @@ struct ThreadRoot: View {
                             Text(session.shortTime(message.createdAt)).font(.caption).foregroundStyle(.secondary)
                         }
                         if message.filePath != nil {
-                            Label(message.plainText.isEmpty ? "Attachment" : message.plainText, systemImage: "paperclip")
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                            ThreadRootFile(session: session, message: message)
                         } else {
                             text
                         }
