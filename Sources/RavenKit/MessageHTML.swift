@@ -80,7 +80,7 @@ public enum MessageHTML {
                     let marker = ordered ? "\(start + index). " : "- "
                     return prefixed(plainText(item), first: marker, rest: String(repeating: " ", count: marker.count))
                 }.joined(separator: "\n")
-            case .image(let path, let alt): alt ?? path
+            case .image(let path, let alt, _, _): alt ?? path
             case .table(let header, let rows):
                 ((header.isEmpty ? [] : [header]) + rows)
                     .map { $0.map { $0.map(\.text).joined() }.joined(separator: "\t") }.joined(separator: "\n")
@@ -100,9 +100,19 @@ public enum MessageHTML {
         case code(language: String?, String)
         case quote([Block])
         case list(ordered: Bool, start: Int, items: [[Block]])
-        case image(path: String, alt: String?)
+        /// `isGIF` is Raven's own mark on a GIF, and `size` is what the `width` and `height` attributes say.
+        case image(path: String, alt: String?, isGIF: Bool = false, size: ImageSize? = nil)
         case table(header: [[Inline]], rows: [[[Inline]]])
         case divider
+    }
+
+    public struct ImageSize: Sendable, Hashable {
+        public var width, height: Double
+
+        public init(width: Double, height: Double) {
+            self.width = width
+            self.height = height
+        }
     }
 
     public struct Inline: Sendable, Hashable {
@@ -700,11 +710,19 @@ extension MessageHTML {
             } else if let path = tag["src"].flatMap(MessageHTML.safeImagePath) {
                 endBlock()
                 isInParagraph = false
-                add(.image(path: path, alt: alt))
+                add(.image(path: path, alt: alt, isGIF: tag["data-type"] == "gif", size: Self.size(tag)))
             } else if let alt {
                 append(alt)
                 lineEndsInSpace = false
             }
+        }
+
+        /// Both or neither. The attributes are untrusted.
+        private static func size(_ tag: Tag) -> ImageSize? {
+            guard let width = tag["width"].flatMap(Double.init), let height = tag["height"].flatMap(Double.init),
+                  (1...20_000).contains(width), (1...20_000).contains(height)
+            else { return nil }
+            return ImageSize(width: width, height: height)
         }
 
         /// `language-python` on `<code>`, or on `<pre>` in some bots' HTML.

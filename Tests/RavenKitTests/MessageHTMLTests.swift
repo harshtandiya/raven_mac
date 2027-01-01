@@ -72,6 +72,20 @@ private func text(_ html: String) -> String { MessageHTML.plainText(MessageHTML.
         #expect(text("<p>hi <img data-type=\"customEmoji\" src=\"/files/x.png\" alt=\":party:\" class=\"emoji\"> there</p>") == "hi :party: there")
     }
 
+    @Test func gifMarkAndSize() {
+        func image(_ attributes: String) -> MessageHTML.Block? {
+            MessageHTML.parse("<p><img src=\"https://static.klipy.com/a.webp\" \(attributes)></p>").first
+        }
+        let path = "https://static.klipy.com/a.webp"
+        #expect(image("data-type=\"gif\" alt=\"Wave\" width=\"498\" height=\"280\" data-klipy-slug=\"wave\"")
+            == .image(path: path, alt: "Wave", isGIF: true, size: .init(width: 498, height: 280)))
+        // Nonsense, or half a size, is no size.
+        for bad in ["", "width=\"498\"", "width=\"0\" height=\"280\"", "width=\"-1\" height=\"280\"", "width=\"nan\" height=\"280\"",
+                    "width=\"inf\" height=\"280\"", "width=\"1e9\" height=\"280\"", "width=\"100px\" height=\"280\""] {
+            #expect(image(bad) == .image(path: path, alt: nil), "\(bad)")
+        }
+    }
+
     @Test func spoiler() {
         #expect(MessageHTML.parse("<p>a <span data-spoiler=\"true\" class=\"spoiler\">b</span></p>")
             == [.paragraph([inline("a "), inline("b") { $0.isSpoiler = true }])])

@@ -204,6 +204,9 @@ struct UIScene {
             session.show(.search)
         },
 
+        SelfTest.gifScene("gif-picker", "the GIF picker with trending", width: 320, height: 420),
+        SelfTest.gifScene("gif-composer", "a composer with a staged GIF and a few words", width: 560, height: 180),
+        view("gif", "GIFs in messages: a GIF, a WebP and one that failed", width: 560, height: 600) { SelfTest.gifScene() },
         view("login", "login, before the site is known", width: 640, height: 560) { LoginView(message: nil) { _ in } },
         login("login-checking", "asking the site", .checking),
         login("login-waiting", "the browser has the login", .waiting),

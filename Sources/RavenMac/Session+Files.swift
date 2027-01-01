@@ -340,7 +340,8 @@ extension Session {
 
     func sendBatch(draft: Draft, in id: String, window: ChannelWindow) {
         let (text, mentions) = Mention.trimming(draft.text, mentions: draft.mentions)
-        let html = text.isEmpty ? "" : MessageHTML.compose(text, mentions: mentions)
+        // A GIF goes with the caption, as on the web.
+        let html = Self.messageHTML(text, mentions: mentions, gif: draft.gif)
         let clientID = UUID().uuidString
         let now = ServerTime.string(from: .now, in: site.timeZone)
         let quote = draft.replyTo.map { Message.Quote(messageID: $0.id, authorID: $0.authorID, preview: $0.plainText) }
@@ -348,7 +349,7 @@ extension Session {
 
         for (index, file) in draft.files.enumerated() {
             let rowID = "local \(UUID().uuidString)"
-            let isLast = text.isEmpty && index == draft.files.count - 1
+            let isLast = html.isEmpty && index == draft.files.count - 1
             let localPath = "\(Self.localThumbnailPrefix)\(file.id.uuidString)"
             if file.isImage, let thumb = file.thumbnail {
                 let size = file.orientedSize ?? CGSize(width: thumb.width, height: thumb.height)
@@ -365,11 +366,11 @@ extension Session {
             )
             items.append(TranscriptItem(message: message, state: .sending, id: rowID))
         }
-        if !text.isEmpty {
+        if !html.isEmpty {
             let rowID = "local \(UUID().uuidString)"
             let message = Message(
                 id: rowID, channelID: id, authorID: me.id, kind: .text,
-                html: html, plainText: text, createdAt: now, batchID: clientID, quote: quote
+                html: html, plainText: Self.plainText(text, gif: draft.gif), createdAt: now, batchID: clientID, quote: quote
             )
             items.append(TranscriptItem(message: message, state: .sending, id: rowID))
         }

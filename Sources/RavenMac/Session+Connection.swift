@@ -65,6 +65,7 @@ extension Session {
                 refetchUnread(after: .zero)
             }
             flushReads()
+            fetchGifConfig()
         case .disconnected:
             noteDisconnected()
             forgetTyping()

@@ -9,6 +9,8 @@ struct ComposerView: View {
     @ViewState private var focusedID: String?
     @ViewState private var insertAtCount = 0
     @ViewState private var mentionPopup = MentionPopupPresenter()
+    /// The conversation the GIF picker was opened in.
+    @ViewState private var gifPickerID: String?
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
     @Environment(\.colorScheme) private var colorScheme
 
@@ -56,6 +58,7 @@ struct ComposerView: View {
         .onDisappear { mentionPopup.close() }
         .onChange(of: channelID) { _, newID in
             mentionPopup.close()
+            gifPickerID = nil
             session.ensureMembersLoadedForMentions(in: newID)
         }
         .onChange(of: session.onlineIDs) { _, newIDs in
@@ -84,6 +87,9 @@ struct ComposerView: View {
                     onRetry: { session.retryUpload($0, in: channelID) },
                     onRemove: { session.removeStagedFile($0, in: channelID) }
                 )
+            }
+            if let staged = session.drafts[channelID]?.gif, let klipy = session.gifs.klipy {
+                StagedGifPreview(gif: staged.gif, klipy: klipy) { session.removeStagedGif(in: channelID) }
             }
             ChatTextView(
                 text: text,
@@ -134,6 +140,9 @@ struct ComposerView: View {
                     .buttonStyle(.borderless)
                     .frame(width: 24, height: 24)
                     .help("Emoji & Symbols")
+                if session.offersGifs(in: channelID), let klipy = session.gifs.klipy {
+                    gifButton(klipy)
+                }
                 Button("Create Poll", systemImage: "chart.bar") { session.pollFormChannelID = channelID }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -205,6 +214,29 @@ struct ComposerView: View {
         Task { NSApp.orderFrontCharacterPalette(nil) }
     }
 
+    private func gifButton(_ klipy: KlipyClient) -> some View {
+        Button {
+            mentionPopup.close()
+            gifPickerID = channelID
+        } label: {
+            Text("GIF").font(.system(size: 11, weight: .bold)).frame(width: 24, height: 24).contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .help("GIF")
+        .accessibilityLabel("GIF")
+        // Hidden while a message is edited: the picker does not come back by itself after.
+        .onDisappear { gifPickerID = nil }
+        .popover(isPresented: Binding(get: { gifPickerID == channelID }, set: { if !$0 { gifPickerID = nil } })) {
+            GifPicker(search: GifSearch(klipy: klipy, state: session.gifs)) { gif, query in
+                gifPickerID = nil
+                session.stageGif(gif, query: query, in: channelID)
+            } onClose: {
+                gifPickerID = nil
+                session.focusComposer(channelID)
+            }
+        }
+    }
+
     private var text: Binding<String> {
         Binding { session.drafts[channelID]?.text ?? "" } set: {
             session.drafts[channelID, default: .init()].text = $0
@@ -237,6 +269,12 @@ struct ComposerView: View {
             }
         case #selector(NSResponder.moveUp(_:)):
             return session.editLastMessage(in: channelID)
+        case #selector(NSResponder.deleteBackward(_:)):
+            // In an empty composer, and not by the held key that has just emptied it.
+            guard session.drafts[channelID]?.text.isEmpty == true, session.drafts[channelID]?.gif != nil,
+                  NSApp.currentEvent.map({ $0.type == .keyDown && $0.isARepeat }) != true
+            else { return false }
+            session.removeStagedGif(in: channelID)
         // The input method gets Esc first while text is being composed.
         case #selector(NSResponder.cancelOperation):
             if session.edits[channelID] != nil {

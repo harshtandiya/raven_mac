@@ -54,6 +54,15 @@ struct ClientLiveTests {
         await #expect(throws: RavenError.notAuthorized) { try await RavenClient(credentials: wrong).currentUser() }
     }
 
+    /// The page that names the KLIPY key takes the API login: its boot is my own, not a guest's.
+    @Test func webAppPage() async throws {
+        let http = SiteHTTP(siteURL: server.url, credentials: server.credentials(server.alice))
+        let boot = try #require(KlipyConfig.boot(in: try await http.webAppPage()))
+        #expect((boot["user"] as? [String: Any])?["name"] as? String == server.alice.user)
+        let key = boot["klipy_api_key"] as? String
+        #expect(try await alice.klipyConfig()?.apiKey == (key?.isEmpty == false ? key : nil))
+    }
+
     @Test func channels() async throws {
         let channels = Dictionary(uniqueKeysWithValues: try await alice.channels().map { ($0.id, $0) })
         let general = try #require(channels[server.channels["general"]!])

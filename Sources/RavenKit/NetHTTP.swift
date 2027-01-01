@@ -86,6 +86,13 @@ struct SiteHTTP: Sendable {
         return try await send(URLRequest(url: url), withSecret: Self.wantsSecret(url))
     }
 
+    /// The web app's page, for what the API does not say (see `KlipyConfig`). One fixed path of the site itself, with
+    /// the login: not through `data(at:)`, whose paths come from messages and get no login for this.
+    func webAppPage() async throws -> Data {
+        guard let url = URL(string: "/raven", relativeTo: siteURL)?.absoluteURL else { throw RavenError.badResponse }
+        return try await send(URLRequest(url: url))
+    }
+
     /// Same rules as `data(at:)`, but the body goes to disk, so a large file never sits in memory.
     func download(at path: String, progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         guard let url = fileURL(path) else { throw RavenError.badResponse }

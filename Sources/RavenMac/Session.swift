@@ -11,7 +11,9 @@ final class Session {
         var replyTo: Message?
         var files: [StagedFile] = []
         var mentions: [Mention] = []
-        var isEmpty: Bool { text.allSatisfy(\.isWhitespace) && files.isEmpty }
+        /// Goes out with the next send, below the text.
+        var gif: StagedGif?
+        var isEmpty: Bool { text.allSatisfy(\.isWhitespace) && files.isEmpty && gif == nil }
     }
 
     /// A thread shown beside the selected channel. Its id is a channel id and also the id of its first message.
@@ -102,6 +104,7 @@ final class Session {
     /// Poll message ids with a mutation in flight.
     var busyPollIDs: Set<String> = []
     let pollQueue = PollQueue()
+    let gifs = GifState()
     var unreadThreads: [String: Int] = [:]
     var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
@@ -324,6 +327,7 @@ final class Session {
         olderTasks.values.forEach { $0.cancel() }
         newerTasks.values.forEach { $0.cancel() }
         clearPolls()
+        stopGifs()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         tellConnection { await $0.stop() }
     }
@@ -404,6 +408,8 @@ final class Session {
             guard id != selectedID, id != thread?.id, !draft.isEmpty else { return }
             if !draft.text.allSatisfy(\.isWhitespace) {
                 result[id] = draft.text
+            } else if draft.files.isEmpty {
+                result[id] = "GIF"
             } else if draft.files.count == 1 {
                 result[id] = draft.files[0].name
             } else {

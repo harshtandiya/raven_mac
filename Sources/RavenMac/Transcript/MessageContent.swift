@@ -243,7 +243,10 @@ private struct BlockView: View {
                 }
             }
             .reading(rightToLeft: Piece.isRightToLeft(items.first ?? []))
-        case .image(let path, let alt): InlineImage(path: path, alt: alt, model: style.model)
+        case .image(let path, let alt, let isGIF, let size):
+            // The identity is the path's, so a reused row keeps nothing of the last picture.
+            InlineImage(path: path, alt: alt, isGIF: isGIF, size: size.map { CGSize(width: $0.width, height: $0.height) }, model: style.model)
+                .id(path)
         case .table(let header, let rows): TableBlock(header: header, rows: rows, style: style)
         case .divider: Divider().padding(.vertical, 4)
         }
@@ -469,11 +472,22 @@ struct CappedWidth: Layout {
 private struct InlineImage: View {
     let path: String
     let alt: String?
+    let isGIF: Bool
+    let size: CGSize?
     let model: TranscriptModel
 
+    /// Read from the file, for a GIF whose message does not say.
+    @ViewState private var loadedSize: CGSize?
+
     var body: some View {
-        if path.hasPrefix("/") || Self.isKnownHost(path) {
-            RemoteImage(path: path, label: alt ?? "image", declaredSize: nil, model: model).hasOwnClick()
+        if MessageContent.isKnownGIFHost(path) {
+            gif
+        } else if path.hasPrefix("/") {
+            if isGIF || MessageContent.isGIFFile(path) {
+                gif
+            } else {
+                RemoteImage(path: path, label: alt ?? "image", declaredSize: nil, model: model).hasOwnClick()
+            }
         } else if let url = URL(string: path) {
             Link(destination: url) {
                 HStack(spacing: 5) {
@@ -484,8 +498,32 @@ private struct InlineImage: View {
         }
     }
 
-    private static func isKnownHost(_ path: String) -> Bool {
-        guard let url = URL(string: path), url.scheme == "https", let host = url.host() else { return false }
-        return ["media.tenor.com", "static.klipy.com"].contains(host)
+    /// The box is known before the file is, so the row keeps its height.
+    private var gif: some View {
+        let box = RemoteImage.box(for: size ?? AnimationStore.size(of: path) ?? loadedSize)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return AnimatedImage(path: path, label: alt ?? "GIF", maxPixels: RemoteImage.pixels) { path in
+            let data = try await model.load(path)
+            if size == nil { loadedSize = AnimationStore.noteSize(of: data, for: path) }
+            return data
+        }
+        .aspectRatio(box.width / box.height, contentMode: .fit)
+        .frame(maxWidth: box.width, maxHeight: box.height)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
+        .hasOwnClick()
+    }
+}
+
+extension MessageContent {
+    /// The GIF services Raven uses: Klipy now, Tenor in old messages.
+    static func isKnownGIFHost(_ path: String) -> Bool {
+        guard let url = URL(string: path), url.scheme?.lowercased() == "https", let host = url.host()?.lowercased()
+        else { return false }
+        return ["media.tenor.com", "static.klipy.com", "static1.klipy.com", "static2.klipy.com"].contains(host)
+    }
+
+    static func isGIFFile(_ path: String) -> Bool {
+        path.prefix { $0 != "?" && $0 != "#" }.lowercased().hasSuffix(".gif")
     }
 }

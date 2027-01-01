@@ -89,7 +89,9 @@ nonisolated final class FakeSite: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         // A document comes under "data", a method's answer under "message".
         let key = request.url?.path().contains("/api/resource/") == true ? "data" : "message"
-        client?.urlProtocol(self, didLoad: Data(#"{"\#(key)": \#(message ?? "null")}"#.utf8))
+        // The web app's page is a page, not a method's answer.
+        let body = request.url?.path() == "/raven" ? message ?? "" : #"{"\#(key)": \#(message ?? "null")}"#
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 }

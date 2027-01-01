@@ -204,7 +204,7 @@ struct MessageRow: View {
                     path: path, label: message.safeFileName,
                     declaredSize: message.imageSize, model: model,
                     target: item.state == .sent ? AttachmentTarget(message, in: model) : nil,
-                    fileSize: message.fileSize)
+                    fileSize: message.fileSize, gifPath: message.playableGIFPath)
             }
             text
         case .file:

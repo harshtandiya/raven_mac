@@ -13,13 +13,14 @@ extension Session {
         stopTyping()
         if !draft.files.isEmpty {
             sendBatch(draft: draft, in: id, window: window)
+            registerShare(of: draft.gif)
             return
         }
         let (text, mentions) = Mention.trimming(draft.text, mentions: draft.mentions)
         let message = Message(
             id: "local \(UUID().uuidString)", channelID: id, authorID: me.id,
-            html: MessageHTML.compose(text, mentions: mentions),
-            plainText: text, createdAt: ServerTime.string(from: .now, in: site.timeZone),
+            html: Self.messageHTML(text, mentions: mentions, gif: draft.gif),
+            plainText: Self.plainText(text, gif: draft.gif), createdAt: ServerTime.string(from: .now, in: site.timeZone),
             quote: draft.replyTo.map { .init(messageID: $0.id, authorID: $0.authorID, preview: $0.plainText) }
         )
         let item = TranscriptItem(message: message, state: .sending, id: message.id)
@@ -29,6 +30,7 @@ extension Session {
         outbox[id, default: []].append(PendingSend(item: item, sentAfter: max(window.newestAt, floor)))
         drafts[id] = nil
         sendNext(in: id)
+        registerShare(of: draft.gif)
     }
 
     func retry(_ item: TranscriptItem) {

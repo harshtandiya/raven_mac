@@ -73,6 +73,7 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Reactions, with the emoji picker of macOS, and who reacted
 - Polls: making one, voting and closing
 - Link previews
+- Picking and sending GIFs from KLIPY, when the site has them on. Your searches go from your Mac to KLIPY directly, as they do from Raven's website
 - Search in messages, files and links (from the field at the top, and ⇧⌘F in one conversation)
 - Unread messages, mentions, saved messages and presence
 - Who is typing

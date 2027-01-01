@@ -169,6 +169,7 @@ Out of scope now: voice, edit, delete, pin, search page.
 
 ## Files and images
 
+- A GIF in a message (marked `data-type="gif"`, on a GIF host, or a `.gif` on the site) plays in a box made from its `width` and `height`, so its row keeps its height; without them the box is 240 × 160 until the file says. Only `media.tenor.com` and `static*.klipy.com` are loaded besides the site, over HTTPS; a picture anywhere else stays a link. An uploaded `.gif` up to 20 MB plays over its thumbnail, and not with Reduce Motion. One that fails says "GIF unavailable" in the same box, and a click tries again. The head of a thread shows a GIF's message as text, as it does other pictures.
 - Paperclip button (`NSOpenPanel`, multiple selection), drag-and-drop onto conversation/thread (`FileDropZone`), and paste of Finder files or screenshots into the composer. Text drags and browser rich-text pastes remain text.
 - Staged files wait as cards above the text with a downsampled oriented thumbnail or type badge, size, upload progress ring, error/limit text, Try Again (for retryable failures) and Remove. Height is capped (`126 pt`, which shows half of the third row) and scrollable for many files; then 6 pt stay before the text, and the edge fades while there is more below.
 - Uploads start immediately on staging; Send waits for running uploads. Removing while uploading cancels; removing after upload sends `DELETE /api/resource/File/<name>` (server answers 202).
@@ -181,6 +182,12 @@ Out of scope now: voice, edit, delete, pin, search page.
 - Drag a sent file or picture to Finder or Mail: a file promise, downloaded on drop, under its own name.
 - Menu: Quick Look, Open, Save As…, Share…. Apps, scripts, installers, disk images, internet locations and unknown types have Save As… only, and a click on them saves. Web pages and SVGs have no Open.
 - A download shows progress on the card after 0.4 s and can be cancelled; a failure says why on the card.
+
+## GIFs
+
+- A "GIF" button beside emoji, only when the site has a KLIPY key, and not while a message is edited. It opens a popover: "Search KLIPY" with the keyboard, and two columns of tiles in KLIPY's order, each tile in the shorter column. Trending until something is typed.
+- ↑ ↓ move in a column. ← → move between columns when the field is empty, or after ↑ ↓. Return picks, Esc closes and gives the composer the keyboard.
+- A pick waits above the text with a remove button, one per conversation. Backspace in an empty composer removes it. It goes out with the next Send, in one message below the text.
 
 ## Polls
 

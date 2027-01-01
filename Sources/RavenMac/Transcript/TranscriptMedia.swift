@@ -9,6 +9,7 @@ enum TranscriptCache {
         MessageContent.cache.removeAllObjects()
         ServerDate.clear()
         ImageStore.clear()
+        AnimationStore.clear()
     }
 }
 
@@ -132,6 +133,8 @@ struct RemoteImage: View {
     /// Opens, drags and saves the file itself; `path` may be only its thumbnail. nil while it is being sent.
     var target: AttachmentTarget?
     var fileSize: Int?
+    /// An uploaded GIF itself, which plays over its still thumbnail.
+    var gifPath: String?
 
     static let limit = CGSize(width: 360, height: 280)
     private static let unknown = CGSize(width: 240, height: 160)
@@ -139,6 +142,7 @@ struct RemoteImage: View {
     @ViewState private var loaded: CGImage?
     @ViewState private var hasFailed = false
     @ViewState private var attempt = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let box = Self.box(for: declaredSize ?? ImageStore.size(of: path))
@@ -158,6 +162,11 @@ struct RemoteImage: View {
                     // `loaded` is set only when the picture was not in the cache.
                     Image(decorative: image, scale: 1).resizable().interpolation(.high).scaledToFit()
                         .modifier(Entrance(isNew: loaded != nil, duration: 0.2))
+                    // With Reduce Motion the thumbnail stays, and Quick Look plays it.
+                    if let gifPath, !reduceMotion {
+                        AnimatedImage(path: gifPath, label: label, maxPixels: Self.pixels, load: model.load)
+                            .allowsHitTesting(false)
+                    }
                 } else if hasFailed {
                     Label("Image not loaded. Click to try again.", systemImage: "arrow.clockwise")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(8)
@@ -205,6 +214,14 @@ extension Message {
         }
         let last = filePath?.split(separator: "?").first?.split(separator: "/").last.map(String.init) ?? "file"
         return AttachmentRules.safeName(last.removingPercentEncoding ?? last)
+    }
+
+    /// An uploaded GIF small enough to play in the row. Only with a known size, so the picture is not cut.
+    var playableGIFPath: String? {
+        guard let filePath, filePath.hasPrefix("/"), !filePath.hasPrefix(Session.localThumbnailPrefix),
+              MessageContent.isGIFFile(filePath), imageSize != nil, (fileSize ?? 0) <= 20 << 20
+        else { return nil }
+        return filePath
     }
 
     var imageSize: CGSize? {

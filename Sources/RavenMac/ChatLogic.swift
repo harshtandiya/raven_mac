@@ -230,7 +230,10 @@ struct PendingSend {
     /// Compares the HTML and not `plainText`, which the server derives in its own way:
     /// it swaps backticks for a lookalike and drops the fences of code.
     private static func text(of message: Message) -> String {
-        MessageHTML.plainText(MessageHTML.parse(message.html)).filter { !$0.isWhitespace }
+        let blocks = MessageHTML.parse(message.html)
+        // A GIF's words are its title, which many share. Its address tells two apart.
+        let images = blocks.compactMap { if case .image(let path, _, _, _) = $0 { path } else { nil } }
+        return (MessageHTML.plainText(blocks) + images.joined()).filter { !$0.isWhitespace }
     }
 }
 

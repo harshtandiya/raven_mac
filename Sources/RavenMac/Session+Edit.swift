@@ -92,7 +92,7 @@ extension Session {
     @discardableResult
     func editLastMessage(in id: String) -> Bool {
         guard edits[id] == nil, canModifyMessages(in: id),
-              (drafts[id]?.text ?? "").isEmpty, drafts[id]?.files.isEmpty != false,
+              (drafts[id]?.text ?? "").isEmpty, drafts[id]?.files.isEmpty != false, drafts[id]?.gif == nil,
               // A message still on its way is my newest one: never skip past it.
               outbox[id]?.isEmpty != false,
               // A slice of the history does not end with my last message.
@@ -410,5 +410,5 @@ extension Session {
 }
 
 extension Session.Draft {
-    var hasNoContent: Bool { text.isEmpty && replyTo == nil && mentions.isEmpty && files.isEmpty }
+    var hasNoContent: Bool { text.isEmpty && replyTo == nil && mentions.isEmpty && files.isEmpty && gif == nil }
 }
