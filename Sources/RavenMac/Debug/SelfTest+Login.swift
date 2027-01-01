@@ -113,7 +113,7 @@ extension SelfTest {
             window.contentView = NSHostingView(rootView: SettingsView(model: model))
             window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
             window.orderFrontRegardless()
-            try? await Task.sleep(for: .milliseconds(200))
+            await wait(until: { window.isVisible && model.settingsWindow === window })
             return window
         }
         let model = AppModel()

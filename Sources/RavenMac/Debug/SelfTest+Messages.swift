@@ -71,7 +71,7 @@ extension SelfTest {
         check("messages: nothing moves when a channel loads", model.movingChips.isEmpty)
         var moved = await react(59, by: "u1")
         check("messages: a reaction on a row in view moves its chip", moved == [TranscriptModel.chip("m60", "👍")])
-        await rest(400)
+        await wait(until: { model.movingChips.isEmpty })
         check("messages: and only once", model.movingChips.isEmpty)
         moved = await react(0, by: "u1")
         check("messages: a reaction out of view moves nothing", moved.isEmpty)
@@ -79,7 +79,8 @@ extension SelfTest {
         await rest(200)
         check("messages: nothing moves when a row scrolls into view", model.movingChips.isEmpty)
         table.scrollRowToVisible(controller.rows.count - 1)
-        await rest(200)
+        await wait(until: { NSLocationInRange(controller.rows.count - 1, table.rows(in: table.visibleRect)) })
+        host.layoutSubtreeIfNeeded()
 
         model.react(feed.items[59].message, "👍", event: .keyDown)
         moved = await react(59, by: "u2")

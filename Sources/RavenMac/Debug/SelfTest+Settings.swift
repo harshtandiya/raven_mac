@@ -321,11 +321,11 @@ extension SelfTest {
         guard let (window, host) = realWindow(
             session, width: 1000, height: 600, store: UserDefaults(suiteName: "local.raven-mac.scenes")!)
         else { return }
-        try? await Task.sleep(for: .milliseconds(900))
+        await wait(until: { table(2, in: host) != nil && bitmap(of: host)?.tiffRepresentation != nil })
         let before = bitmap(of: host)?.tiffRepresentation
         session.account.profile.is24Hour = true
         check("settings: 24-hour times", Clock.shared.time(date).contains("13:05") && listDate(date, now: date) == Clock.shared.time(date))
-        try? await Task.sleep(for: .milliseconds(300))
+        await wait(until: { before != nil && bitmap(of: host)?.tiffRepresentation != before })
         check("settings: the times on screen are written anew", before != nil && bitmap(of: host)?.tiffRepresentation != before)
         window.orderOut(nil)
         window.contentView = nil
@@ -380,7 +380,7 @@ extension SelfTest {
             window.contentView = nil
             LocalSettings.store.removeObject(forKey: LocalSettings.reactionsKey)
         }
-        try? await Task.sleep(for: .milliseconds(100))
+        await wait(until: { (window.contentView.map { views(NSTextField.self, in: $0).filter(\.isEditable) } ?? []).count == 4 })
         let fields = window.contentView.map { views(NSTextField.self, in: $0).filter(\.isEditable) } ?? []
         guard fields.count == 4, window.makeFirstResponder(fields[1]), let editor = fields[1].currentEditor() as? NSTextView
         else { return check("settings: four fields to type into", false) }
@@ -389,7 +389,7 @@ extension SelfTest {
         await wait("settings: an emoji typed into a field is kept") {
             LocalSettings.reactions(LocalSettings.store.string(forKey: LocalSettings.reactionsKey) ?? "") == ["👍", "🚀", "👀", "🎉"]
         }
-        try? await Task.sleep(for: .milliseconds(100))
+        await wait(until: { fields[1].stringValue == "🚀" })
         check("settings: and the field shows just that one", fields[1].stringValue == "🚀")
     }
 

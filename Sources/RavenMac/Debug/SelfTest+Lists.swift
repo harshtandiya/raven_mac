@@ -86,7 +86,13 @@ extension SelfTest {
             window.contentView = host
             window.orderFrontRegardless()
             lookKey(window)
-            try? await Task.sleep(for: .milliseconds(700))
+            await wait(until: {
+                guard let field = views(NSTextField.self, in: host).first(where: { $0.isEditable }),
+                      let picker = views(NSSegmentedControl.self, in: host).first else { return false }
+                let (search, filter) = (field.convert(field.bounds, to: nil), picker.convert(picker.bounds, to: nil))
+                return abs(search.minX - filter.minX) <= 1 && abs(search.maxX - filter.maxX) <= 1
+                    && abs(search.minY - filter.maxY - 8) <= 1
+            })
 
             let field = views(NSTextField.self, in: host).first { $0.isEditable }
             let picker = views(NSSegmentedControl.self, in: host).first
@@ -125,7 +131,7 @@ extension SelfTest {
         // The list changes with the press, not after any motion.
         check("threads filter: a press lists the other threads at once (\(suffix))", session.threadScope == .other)
         session.threadList.seed(threads)
-        try? await Task.sleep(for: .milliseconds(500))
+        await wait(until: { picked() == [0, 1] })
         check("threads filter: and the second is said to be picked (\(suffix))", picked() == [0, 1])
         if let bitmap = capture(window) { save(bitmap, as: "lists-threads-other-\(suffix)") }
     }
@@ -137,11 +143,12 @@ extension SelfTest {
             session.go(to: "general")
             guard let (window, host) = realWindow(session, width: 900, height: 500, appearance: appearance) else { return }
             lookKey(window)
-            try? await Task.sleep(for: .milliseconds(900))
+            await wait(until: { (table(2, in: host)?.numberOfRows ?? 0) > 0 })
             guard let list = table(2, in: host) else { return check("fold: there is a list", false) }
             let folded = list.numberOfRows
             /// A click on the header, which is `offset` rows above the end.
             func click(_ offset: Int) async {
+                let before = list.numberOfRows
                 let rect = list.rect(ofRow: list.numberOfRows - 1 - offset)
                 let point = list.convert(NSPoint(x: rect.minX + 40, y: rect.midY), to: nil)
                 func event(_ type: NSEvent.EventType) -> NSEvent {
@@ -152,7 +159,7 @@ extension SelfTest {
                 NSApp.postEvent(event(.leftMouseUp), atStart: false)
                 window.sendEvent(event(.leftMouseDown))
                 if let up = NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .default, dequeue: true) { window.sendEvent(up) }
-                try? await Task.sleep(for: .milliseconds(500))
+                await wait(until: { list.numberOfRows != before })
             }
             await click(0)
             let joinable = list.numberOfRows - folded
@@ -190,14 +197,12 @@ extension SelfTest {
                 window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
                 window.orderFrontRegardless()
                 if state != "inactive" { lookKey(window) }
-                try? await Task.sleep(for: .milliseconds(900))
+                await wait(until: { (table(1, in: host)?.selectedRow ?? -1) >= 0 })
                 guard let areas = table(1, in: host), areas.selectedRow >= 0 else {
                     return check("sidebar: a row of column 1 is selected", false)
                 }
-                window.makeFirstResponder(state == "focused" ? areas : nil)
-                try? await Task.sleep(for: .milliseconds(200))
-                if let bitmap = capture(window) {
-                    save(bitmap, as: "lists-sidebar-\(state)-\(suffix)")
+                func readContrast() -> (NSBitmapImageRep, CGFloat, CGFloat)? {
+                    guard let bitmap = capture(window) else { return nil }
                     // The label: from behind the icon to where it ends, inside the selection.
                     let row = areas.convert(areas.rect(ofRow: areas.selectedRow), to: nil)
                     let scale = CGFloat(bitmap.pixelsWide) / window.frame.width
@@ -209,12 +214,47 @@ extension SelfTest {
                         }
                     }
                     levels.sort()
+                    guard !levels.isEmpty else { return (bitmap, 0, 0) }
                     // The middle value is the fill; the letters are the end farthest from it.
                     let fill = levels[levels.count / 2]
                     let ends = [levels[levels.count / 50], levels[levels.count * 49 / 50]]
-                    let difference = ends.map { abs($0 - fill) }.max() ?? 0
+                    return (bitmap, fill, ends.map { abs($0 - fill) }.max() ?? 0)
+                }
+                var unfocusedFill: CGFloat?
+                if state == "focused", CGPreflightScreenCaptureAccess() {
+                    await wait(until: {
+                        guard let reading = readContrast(), reading.2 > 0.2 else { return false }
+                        unfocusedFill = reading.1
+                        return true
+                    })
+                }
+                window.makeFirstResponder(state == "focused" ? areas : nil)
+                await wait(until: {
+                    guard state == "focused" ? window.firstResponder === areas : window.firstResponder !== areas else {
+                        return false
+                    }
+                    if state == "focused" {
+                        return areas.rowView(atRow: areas.selectedRow, makeIfNecessary: false)?.isEmphasized == true
+                    }
+                    return true
+                })
+                let threshold: CGFloat = state == "inactive" ? 0.25 : 0.35
+                var reading: (NSBitmapImageRep, CGFloat, CGFloat)?
+                if CGPreflightScreenCaptureAccess() {
+                    await wait(until: {
+                        reading = readContrast()
+                        guard let current = reading, current.2 > threshold else { return false }
+                        // Wait for AppKit to repaint the focused pill, not the unfocused gray one.
+                        if state == "focused", let before = unfocusedFill {
+                            return abs(current.1 - before) > 0.05
+                        }
+                        return true
+                    })
+                }
+                if let (bitmap, fill, difference) = reading {
+                    save(bitmap, as: "lists-sidebar-\(state)-\(suffix)")
                     print("      sidebar \(state) \(suffix): fill \(fill), label differs by \(difference)")
-                    check("sidebar: the selected label is readable, \(state) (\(suffix))", difference > (state == "inactive" ? 0.25 : 0.35))
+                    check("sidebar: the selected label is readable, \(state) (\(suffix))", difference > threshold)
                 } else {
                     print("skip sidebar: the selected label is readable, no screen capture")
                 }
@@ -245,23 +285,32 @@ extension SelfTest {
             window.setFrameOrigin(frame.origin)
             window.orderFrontRegardless()
             lookKey(window)
-            try? await Task.sleep(for: .milliseconds(900))
+            await wait(until: {
+                (table(1, in: host)?.numberOfRows ?? 0) > 0 && views(ClickHandOnView.self, in: host).first != nil
+            })
             guard let areas = table(1, in: host), let sidebar = views(ClickHandOnView.self, in: host).first else {
                 return check("focus: there is a column 1 that watches for clicks", false)
             }
+            func isPastColumnOne() -> Bool {
+                window.firstResponder is InputTextView || window.firstResponder === table(2, in: host)
+            }
             /// Column 1 has the keyboard, then `event` picks an area, as the selection binding does.
-            func pick(_ area: Area, _ event: NSEvent.EventType) async {
+            func pick(_ area: Area, _ event: NSEvent.EventType, expectsList: Bool = false) async {
                 window.makeFirstResponder(areas)
                 sidebar.handOn(after: event)
                 session.show(area, focus: Motion.isClick(event))
-                // The list comes after the click, as from the server.
-                try? await Task.sleep(for: .milliseconds(150))
-                if area == .threads { session.threadList.seed(threads) }
-                if area == .notifications { session.notificationList.seed(sampleNotifications()) }
-                try? await Task.sleep(for: .milliseconds(600))
-            }
-            func isPastColumnOne() -> Bool {
-                window.firstResponder is InputTextView || window.firstResponder === table(2, in: host)
+                if area == .threads || area == .notifications {
+                    // The list comes after the click, as from the server.
+                    try? await Task.sleep(for: .milliseconds(150))
+                    if area == .threads { session.threadList.seed(threads) }
+                    if area == .notifications { session.notificationList.seed(sampleNotifications()) }
+                }
+                if Motion.isClick(event) {
+                    await wait(until: { expectsList ? window.firstResponder === table(2, in: host) : isPastColumnOne() })
+                } else {
+                    // Negative check: a key must leave the keyboard in column 1.
+                    try? await Task.sleep(for: .milliseconds(600))
+                }
             }
 
             // The last one is the area already open: nothing changes but the keyboard.
@@ -270,7 +319,7 @@ extension SelfTest {
                 ("a workspace", .workspace("Acme")), ("Threads", .threads), ("Threads again", .threads),
             ]
             for (index, (name, area)) in clicks.enumerated() {
-                await pick(area, index.isMultiple(of: 2) ? .leftMouseDown : .leftMouseUp)
+                await pick(area, index.isMultiple(of: 2) ? .leftMouseDown : .leftMouseUp, expectsList: name == "Threads")
                 check("focus: a click on \(name) puts the keyboard in the composer or column 2 (\(suffix))", isPastColumnOne())
                 if name == "Threads" {
                     check("focus: on Threads it is the list (\(suffix))", window.firstResponder === table(2, in: host))
@@ -304,7 +353,11 @@ extension SelfTest {
             session.go(to: "dm1")
             guard let (window, host) = realWindow(session, width: 900, height: 500, appearance: appearance) else { return }
             lookKey(window)
-            try? await Task.sleep(for: .milliseconds(900))
+            await wait(until: {
+                guard let list = table(2, in: host), table(1, in: host) != nil else { return false }
+                return views(RowHoverView.self, in: host)
+                    .filter { $0.isDescendant(of: list) && $0.visibleRect.height == $0.bounds.height }.count > 3
+            })
             let all = views(RowHoverView.self, in: host)
             func hovered() -> [RowHoverView] { views(RowHoverView.self, in: host).filter(\.isHovered) }
             func middle(_ view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
@@ -355,7 +408,11 @@ extension SelfTest {
             let origin = scroll.contentView.bounds.origin
             scroll.contentView.scroll(to: NSPoint(x: origin.x, y: origin.y + rows[2].bounds.height * 3))
             scroll.reflectScrolledClipView(scroll.contentView)
-            try? await Task.sleep(for: .milliseconds(200))
+            await wait(until: {
+                let current = hovered()
+                return current.count == 1 && current != [rows[2]]
+                    && current.allSatisfy { $0.visibleRect.contains($0.convert(pointer!, from: nil)) }
+            })
             let now = hovered()
             check("hover: the list scrolled under a resting pointer",
                   now.count == 1 && now != [rows[2]] && now.allSatisfy { $0.visibleRect.contains($0.convert(pointer!, from: nil)) })
