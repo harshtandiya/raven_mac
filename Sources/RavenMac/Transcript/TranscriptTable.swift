@@ -176,6 +176,19 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         if model.onlineIDs != new.onlineIDs { model.onlineIDs = new.onlineIDs }
         if model.canCreateThread != new.canCreateThread { model.canCreateThread = new.canCreateThread }
         if model.openThreadID != new.openThreadID { model.openThreadID = new.openThreadID }
+        if model.timeZone != new.timeZone { model.timeZone = new.timeZone }
+        var pollRowsChanged: Set<String> = []
+        if model.polls != new.polls {
+            pollRowsChanged.formUnion(Set(model.polls.keys).union(new.polls.keys).filter { model.polls[$0] != new.polls[$0] })
+            model.polls = new.polls
+        }
+        if model.pollNotices != new.pollNotices {
+            pollRowsChanged.formUnion(Set(model.pollNotices.keys).union(new.pollNotices.keys).filter { model.pollNotices[$0] != new.pollNotices[$0] })
+            model.pollNotices = new.pollNotices
+        }
+        if model.busyPollIDs != new.busyPollIDs { model.busyPollIDs = new.busyPollIDs }
+        if model.canVoteOnPolls != new.canVoteOnPolls { model.canVoteOnPolls = new.canVoteOnPolls }
+        if !pollRowsChanged.isEmpty { invalidateHeights(for: pollRowsChanged) }
         if model.siteURL != new.siteURL { model.siteURL = new.siteURL }
         var previewChanged = false
         if model.linkPreviews != new.linkPreviews {
@@ -463,6 +476,18 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         for id in heights.keys { heights[id]?.isExact = false }
     }
 
+    private func invalidateHeights(for messageIDs: Set<String>) {
+        var didInvalidate = false
+        for id in messageIDs {
+            let key = "message \(id)"
+            if heights[key] != nil {
+                heights[key]?.isExact = false
+                didInvalidate = true
+            }
+        }
+        if didInvalidate { measureWhenIdle() }
+    }
+
     private func measureWhenIdle() {
         guard idleTask == nil, rows.contains(where: { heights[$0.id]?.isExact != true }) else { return }
         idleTask = Task { [weak self] in
@@ -734,8 +759,16 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         DispatchQueue.main.async { actions.threadAppeared(message.id) }
     }
 
+    private func announcePoll(_ row: TranscriptRow) {
+        guard let message = row.item?.message, message.kind == .poll, let actions = model.actions else { return }
+        DispatchQueue.main.async { actions.pollAppeared(message.id) }
+    }
+
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow index: Int) {
-        if rows.indices.contains(index) { announceThread(rows[index]) }
+        if rows.indices.contains(index) {
+            announceThread(rows[index])
+            announcePoll(rows[index])
+        }
     }
 
     // MARK: Menu
@@ -767,6 +800,14 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             }
             if message.isThread {
                 menu.addItem(MenuAction.item("View Thread", symbol: "bubble.left.and.bubble.right") { actions.openThread(message) })
+            }
+            if message.kind == .poll {
+                if actions.canRetractVote(message) {
+                    menu.addItem(MenuAction.item("Retract Vote", symbol: "arrow.uturn.backward") { actions.retractVote(message) })
+                }
+                if actions.canClosePoll(message) {
+                    menu.addItem(MenuAction.item("Close Poll…", symbol: "xmark.circle") { actions.closePoll(message) })
+                }
             }
             if message.authorID == model.currentUserID, message.firstPreviewableLink(siteURL: model.siteURL) != nil,
                let toggle = actions.setLinkPreviewHidden,
@@ -825,8 +866,13 @@ private struct RowRoot: View {
     }
 }
 
+final class RowHostingView<Content: View>: NSHostingView<Content> {
+    var allowsFirstMouse = false
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { allowsFirstMouse || super.acceptsFirstMouse(for: event) }
+}
+
 final class RowCell: NSView {
-    private let host: NSHostingView<RowRoot>
+    private let host: RowHostingView<RowRoot>
     private weak var controller: TranscriptController?
     private let model: TranscriptModel
     private var row: TranscriptRow?
@@ -839,7 +885,7 @@ final class RowCell: NSView {
     init(controller: TranscriptController, model: TranscriptModel) {
         self.controller = controller
         self.model = model
-        host = NSHostingView(rootView: RowRoot(row: nil, model: model, report: nil))
+        host = RowHostingView(rootView: RowRoot(row: nil, model: model, report: nil))
         super.init(frame: .zero)
         // The table gives the size. Without this the hosting view adds constraints that fight it.
         host.sizingOptions = []
@@ -852,10 +898,13 @@ final class RowCell: NSView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("not used") }
 
     override var isFlipped: Bool { true }
+    /// A click while the window is behind votes on a poll on the first try without firing links/reactions elsewhere.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { row?.item?.message.kind == .poll || super.acceptsFirstMouse(for: event) }
 
     func show(_ row: TranscriptRow) {
         guard row != self.row else { return }
         self.row = row
+        host.allowsFirstMouse = row.item?.message.kind == .poll
         host.rootView = RowRoot(row: row, model: model) { [weak controller] id, size in controller?.report(id, size) }
     }
 

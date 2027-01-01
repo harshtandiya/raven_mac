@@ -47,6 +47,7 @@ final class Session {
     private(set) var selectedID: String? {
         didSet {
             if oldValue != selectedID {
+                if pollFormChannelID == oldValue { pollFormChannelID = nil }
                 releaseUnread()
                 syncInactiveDraftText()
             }
@@ -59,7 +60,10 @@ final class Session {
     /// A thread: beside `selectedID`, or in column 3 when that is nil.
     var thread: OpenThread? {
         didSet {
-            if oldValue?.id != thread?.id { syncInactiveDraftText() }
+            if oldValue?.id != thread?.id {
+                if pollFormChannelID == oldValue?.id { pollFormChannelID = nil }
+                syncInactiveDraftText()
+            }
         }
     }
     /// A click opened it, so its card may come in with motion.
@@ -81,6 +85,20 @@ final class Session {
     /// Who is in a channel, for the faces in its header.
     var memberIDs: [String: [String]] = [:]
     var threadSummaries: [String: ThreadSummary] = [:]
+    /// The conversation the Create Poll form was opened in. It closes when that one leaves the screen.
+    var pollFormChannelID: String?
+    /// Poll state by message id, shared by transcript and thread head.
+    var polls: [String: PollState] = [:]
+    /// Last refusal reason from voting, retracting or closing, shown on the poll card.
+    var pollNotices: [String: String] = [:]
+    /// Poll message ids with a mutation in flight.
+    var busyPollIDs: Set<String> = []
+    @ObservationIgnored var pollRevisions: [String: Int] = [:]
+    @ObservationIgnored var pollLoadQueue: [String] = []
+    @ObservationIgnored var activePollLoads: Set<String> = []
+    @ObservationIgnored var pendingPollRefreshes: Set<String> = []
+    @ObservationIgnored var stalePollIDs: Set<String> = []
+    @ObservationIgnored var pendingPollExpectations: [String: (Poll) -> Bool] = [:]
     var unreadThreads: [String: Int] = [:]
     var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
@@ -283,6 +301,7 @@ final class Session {
         timers = [:]
         loadTasks.values.forEach { $0.cancel() }
         olderTasks.values.forEach { $0.cancel() }
+        clearPolls()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         tellConnection { await $0.stop() }
     }
@@ -376,6 +395,7 @@ final class Session {
             if case .connected(true) = event {
                 failedPreviewURLs = []
                 refreshExtras(includeAccount: true)
+                refreshVisiblePolls()
             }
             // A report that did not get through while offline goes out now.
             if isWindowActive, lastReport == nil { notePresence() }
@@ -416,6 +436,8 @@ final class Session {
             }
         case .messageDeleted(let channelID, let messageID):
             windows[channelID]?.apply(event)
+            polls[messageID] = nil
+            pollNotices[messageID] = nil
             forgetMention(messageID)
             forgetListed(messageID)
         case .mentionRemoved(let messageID):
@@ -434,6 +456,8 @@ final class Session {
             receiveUnreadThread(threadID, from: senderID)
         case .presenceChanged(let userID, let isActive):
             setOnline(userID, isActive)
+        case .pollUpdated(let channelID, let messageID, _):
+            receivePollUpdate(channelID: channelID, messageID: messageID)
         case .linkPreviewsUpdated(let channelID, let previews):
             applyPreviewsUpdated(channelID: channelID, previews: previews)
         }
@@ -793,6 +817,7 @@ final class Session {
     }
 
     private func evict(_ id: String) {
+        markChannelPollsStale(id)
         warmIDs.removeAll { $0 == id }
         windows[id] = nil
         tellConnection { await $0.unsubscribe(from: id) }
