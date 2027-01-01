@@ -89,6 +89,10 @@ need_server() {
     echo "FAIL  live        no local test server (.local/testserver.json, .local/server.sh), see $logs/server.log"
     exit 1
   fi
+  # One live run at a time on this Mac: all use the same two users. Lanes and commit checks link to this one file.
+  # After the start of the server, which must not inherit the lock. It ends with this script.
+  exec 9<"$server"
+  lockf -s -t 300 9 || { echo "FAIL  live        another live run did not end in 300 s"; exit 1; }
 }
 finish() {
   echo "$([ "$failed" = 0 ] && echo "all passed" || echo "FAILED") in $((SECONDS - total)) s"
