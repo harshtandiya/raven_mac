@@ -155,6 +155,42 @@ struct UIScene {
                 replyTo: SelfTest.message(1, by: "u1", "Which database should we use for the search index?"))
             return ComposerView(session: session, channelID: "general")
         },
+        view("mention-people", "mention list for people", width: 320, height: 220) {
+            SelfTest.mentionPopupView(kind: .user, selectedIndex: 1)
+        },
+        view("mention-channels", "mention list for channels", width: 320, height: 220) {
+            SelfTest.mentionPopupView(kind: .channel, selectedIndex: 0)
+        },
+        view("mention-empty", "mention list with no match", width: 320, height: 90) {
+            SelfTest.mentionPopupView(kind: .user, query: "zzzz")
+        },
+        view("mention-long", "mention list with long and non-Latin names", width: 320, height: 220) {
+            let users = [
+                User(id: "u0", fullName: "Alice Tester"),
+                User(id: "u1", fullName: "प्रिया शर्मा"),
+                User(id: "u2", fullName: "محمد العبدالله"),
+                User(id: "u3", fullName: "Maximiliane Featherstonehaugh-Cholmondeley"),
+                User(id: "dup1@example.com", fullName: "Alex Smith"),
+                User(id: "dup2@example.com", fullName: "Alex Smith"),
+            ]
+            return SelfTest.mentionPopupView(kind: .user, selectedIndex: 3, users: users, onlineIDs: ["u1", "u2"])
+        },
+        view("mention-draft", "composer with picked mentions in text", width: 560, height: 90) {
+            SelfTest.mentionComposerScene(warning: false)
+        },
+        view("mention-warning", "composer with non-member warning line", width: 560, height: 130) {
+            SelfTest.mentionComposerScene(warning: true)
+        },
+        app("mention-narrow-thread", "narrow thread with mention draft and non-member line", size: CGSize(width: 880, height: 600)) { session, root, _ in
+            session.go(to: "general")
+            session.openThread(root)
+            session.memberIDs["general"] = ["u0"]
+            let text = "Looping in @Bob Builder and @Carol Danvers"
+            session.drafts[root.id] = Session.Draft(text: text, mentions: [
+                Mention(kind: .user, id: "u1", label: "Bob Builder", range: (text as NSString).range(of: "@Bob Builder")),
+                Mention(kind: .user, id: "u2", label: "Carol Danvers", range: (text as NSString).range(of: "@Carol Danvers")),
+            ])
+        },
         view("status-bar", "an action that failed", width: 560, height: 40) {
             let session = SelfTest.syntheticSession()
             session.show(notice: "Couldn't react. Can't reach the site.")
