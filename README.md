@@ -9,6 +9,17 @@
 
 A small native macOS client for a Raven site. It uses SwiftUI and AppKit, has no third-party packages, and runs in the App Sandbox.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/channel-dark.png">
+  <img alt="A channel with messages, a file and reactions, and a thread open beside it" src="docs/images/channel-light.png">
+</picture>
+
+| Polls and link previews | Search |
+|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/poll-dark.png"><img alt="A poll with votes and a link preview in a channel" src="docs/images/poll-light.png"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/search-dark.png"><img alt="Search results beside the conversation" src="docs/images/search-light.png"></picture> |
+
+The people and messages in the pictures are made up.
+
 ## Requirements
 
 - A Mac with Apple silicon (M1 or later). It does not run on Intel Macs.
@@ -20,6 +31,9 @@ A small native macOS client for a Raven site. It uses SwiftUI and AppKit, has no
 
 1. Download `Raven-<version>.dmg` from the [latest release](https://github.com/harshtandiya/raven_mac/releases/latest).
 2. Open it, and drag **Raven** into **Applications**.
+
+   <img alt="The window of the DMG: drag Raven to Applications" src="docs/images/install.png" width="480">
+
 3. Open Raven from Applications. macOS says that it cannot check the app, because it is not signed with an Apple Developer account. Close that message. Do not move the app to the Trash.
 4. Open **System Settings**, **Privacy & Security**, and scroll down to **Security**. Next to the message about Raven, click **Open Anyway**, and confirm with your password.
 

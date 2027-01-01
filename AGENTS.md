@@ -28,6 +28,9 @@ A native macOS client for a Raven site. Agents do the work, the owner looks at t
 
 The full `scripts/check.sh --live` runs once, when the work is done. Not after each change.
 
+The README's pictures are the scenes `readme-channel`, `readme-poll` and `readme-search`. When the look changes, draw them
+again and copy them to `docs/images/`.
+
 A new state worth looking at gets a scene in `Debug/Scenes.swift`. New logic gets a check.
 Motion cannot be judged from a picture: say what only a person can judge.
 

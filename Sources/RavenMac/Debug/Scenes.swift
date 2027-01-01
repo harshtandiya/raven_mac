@@ -169,6 +169,21 @@ struct UIScene {
         app("focused-list", "the keyboard is in column 2", focus: 2) { session, _, _ in session.go(to: "dm1") },
         app("focused-areas", "the keyboard is in column 1", focus: 1) { session, _, _ in session.go(to: "dm1") },
 
+        app("readme-channel", "for the README: a channel and a thread", size: CGSize(width: 1180, height: 760)) { session, _, _ in
+            let root = SelfTest.fillForReadme(session)
+            session.go(to: "launch")
+            session.openThread(root)
+        },
+        app("readme-poll", "for the README: a poll and a link preview", size: CGSize(width: 960, height: 680)) { session, _, _ in
+            SelfTest.fillPollForReadme(session)
+            session.go(to: "general")
+        },
+        app("readme-search", "for the README: search", size: CGSize(width: 960, height: 680)) { session, _, _ in
+            SelfTest.fillSearchForReadme(session)
+            session.go(to: "launch")
+            session.show(.search)
+        },
+
         view("login", "login, before the site is known", width: 640, height: 560) { LoginView(message: nil) { _ in } },
         login("login-checking", "asking the site", .checking),
         login("login-waiting", "the browser has the login", .waiting),
