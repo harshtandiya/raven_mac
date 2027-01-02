@@ -211,8 +211,12 @@ extension SelfTest {
         askAsVoiceOver()
         func myAvatar() -> CGFloat {
             accessibilityElements(host)
-                .filter { $0.responds(to: NSSelectorFromString("accessibilityLabel")) }
-                .first { ($0.value(forKey: "accessibilityLabel") as? String)?.hasPrefix(session.me.fullName + ", ") == true }
+                .filter { $0.responds(to: NSSelectorFromString("accessibilityTitle")) }
+                // A menu button has its name as its title.
+                .first {
+                    let title = $0.value(forKey: "accessibilityTitle")
+                    return ((title as? NSAttributedString)?.string ?? title as? String)?.hasPrefix(session.me.fullName + ", ") == true
+                }
                 .flatMap { $0.value(forKey: "accessibilityFrame") as? NSValue }.map { window.convertFromScreen($0.rectValue).midY } ?? 0
         }
         await wait(until: { myAvatar() > 0 })

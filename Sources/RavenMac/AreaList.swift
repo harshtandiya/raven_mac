@@ -74,19 +74,11 @@ struct AreaList: View {
     }
 
     private var me: some View {
-        let isOnline = session.isOnline(session.me.id)
-        let name = "\(session.me.fullName), \(isOnline ? "Online" : "Away")"
-        return AvatarView(
-            user: session.me, name: session.me.fullName, size: 32, isOnline: isOnline, ring: .clear, isSquare: true,
-            load: session.client.data(at:)
-        )
-        .help(name)
-        .accessibilityElement()
-        .accessibilityLabel(name)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 8)
-        // Its center is level with the composer's row of buttons, 33 points from the bottom.
-        .padding(.bottom, 17)
+        UserMenu(session: session)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 8)
+            // Its center is level with the composer's row of buttons, 33 points from the bottom.
+            .padding(.bottom, 17)
     }
 }
 

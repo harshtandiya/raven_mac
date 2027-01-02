@@ -174,6 +174,9 @@ final class Session {
 
     /// Offline for long enough to tell the user.
     var isOffline = false
+    /// The year of the recap the site offers, and its switch for that.
+    var recapYear: Int?
+    var siteShowsRecap = false
     /// Why the server refused the live connection.
     var rejection: String?
     /// "host:port" of a live server that is not there.

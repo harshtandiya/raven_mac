@@ -56,6 +56,21 @@ struct SettingsTests {
         #expect(StubProtocol.seen("pins.settings.test").count == 1)
     }
 
+    @Test func aRecapIsOfferedOnlyByAClearYes() async throws {
+        let yes = client("yes.recap.test", #"{"available": true, "year": 2026, "qualifies": false}"#)
+        #expect(try await yes.recapYear() == 2026)
+        #expect(yes.recapURL.absoluteString == "https://yes.recap.test/raven/recap")
+        let seen = StubProtocol.seen("yes.recap.test")
+        #expect(seen.map(\.method) == ["POST"] && seen[0].url.hasSuffix("/api/method/raven.api.year_recap.get_year_recap"))
+        for (index, answer) in [#"{"available": false}"#, #"{"available": true}"#, #"{"year": 2026}"#, #""yes""#, "null", "[]"]
+            .enumerated()
+        {
+            #expect(try await client("no\(index).recap.test", answer).recapYear() == nil)
+        }
+        // An older Raven, without the method.
+        await #expect(throws: RavenError.self) { try await client("old.recap.test", status: 417).recapYear() }
+    }
+
     @Test func aChangeSendsOnlyItsFields() async throws {
         func sent<Value: Sendable>(_ field: ProfileField<Value>, _ value: Value, host: String) async throws -> NSDictionary {
             _ = try await client(host).update(field, to: value, of: "a@x.test")

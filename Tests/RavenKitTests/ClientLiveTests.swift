@@ -60,7 +60,12 @@ struct ClientLiveTests {
         let boot = try #require(KlipyConfig.boot(in: try await http.webAppPage()))
         #expect((boot["user"] as? [String: Any])?["name"] as? String == server.alice.user)
         let key = boot["klipy_api_key"] as? String
-        #expect(try await alice.klipyConfig()?.apiKey == (key?.isEmpty == false ? key : nil))
+        #expect(try await alice.webBoot()?.klipy?.apiKey == (key?.isEmpty == false ? key : nil))
+    }
+
+    /// Only that the method is there and answers: whether a recap is built is the server's business.
+    @Test func yearRecap() async throws {
+        _ = try await alice.recapYear()
     }
 
     @Test func channels() async throws {

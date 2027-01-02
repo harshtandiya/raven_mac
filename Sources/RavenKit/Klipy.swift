@@ -16,12 +16,9 @@ public struct KlipyConfig: Sendable, Equatable {
         self.customerID = customerID
     }
 
-    /// Takes these two out of `frappe.boot = JSON.parse("…")`, a JSON string that holds JSON. The rest of the page,
-    /// with its CSRF token and personal data, is dropped. Nil for a Guest, a login page, or a site without a key.
-    public init?(page: Data) {
-        guard let boot = Self.boot(in: page), (boot["user"] as? [String: Any])?["name"] as? String != "Guest",
-              // "." and ".." would walk up the API's path.
-              let key = boot["klipy_api_key"] as? String, !key.isEmpty, key.utf8.count <= 512, key != ".", key != ".."
+    init?(boot: [String: Any]) {
+        // "." and ".." would walk up the API's path.
+        guard let key = boot["klipy_api_key"] as? String, !key.isEmpty, key.utf8.count <= 512, key != ".", key != ".."
         else { return nil }
         let id = boot["raven_klipy_customer_id"] as? String
         self.init(apiKey: key, customerID: id.flatMap { $0.isEmpty ? nil : $0 })
@@ -39,6 +36,22 @@ public struct KlipyConfig: Sendable, Equatable {
               let text = try? JSONSerialization.jsonObject(with: page[start...index], options: .fragmentsAllowed) as? String
         else { return nil }
         return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+    }
+}
+
+/// What is taken out of the web app's page. The rest of it, with its CSRF token and personal data, is dropped.
+public struct WebBoot: Sendable, Equatable {
+    /// Nil when GIFs are off.
+    public var klipy: KlipyConfig?
+    /// False when the site has switched the year recap off.
+    public var showsYearRecap: Bool
+
+    /// Nil for a Guest, a login page, or a page without `frappe.boot`.
+    public init?(page: Data) {
+        guard let boot = KlipyConfig.boot(in: page), (boot["user"] as? [String: Any])?["name"] as? String != "Guest"
+        else { return nil }
+        klipy = KlipyConfig(boot: boot)
+        showsYearRecap = (boot["raven_show_year_recap"] as? NSNumber)?.boolValue != false
     }
 }
 
@@ -222,8 +235,8 @@ private final class KlipyRedirects: NSObject, URLSessionTaskDelegate {
 }
 
 extension RavenClient {
-    /// The site's KLIPY key and my id there, or nil when GIFs are off. Throws when the page did not come.
-    public func klipyConfig() async throws -> KlipyConfig? {
-        KlipyConfig(page: try await http.webAppPage())
+    /// The site's KLIPY key and my id there, and its switches. Throws when the page did not come.
+    public func webBoot() async throws -> WebBoot? {
+        WebBoot(page: try await http.webAppPage())
     }
 }

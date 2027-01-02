@@ -111,7 +111,7 @@ struct RootView: View {
                 Button("Log Out") { model.logOut() }
             }
         case .ready(let session):
-            MainView(session: session)
+            MainView(session: session).environment(model)
         }
     }
 }

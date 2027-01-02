@@ -25,16 +25,17 @@ extension Session {
     /// An edit changes the text of a message and nothing else.
     func offersGifs(in id: String) -> Bool { gifs.klipy != nil && edits[id] == nil && !mustJoin(id) }
 
-    /// Once per login. A page that did not come is asked for again after a reconnect.
+    /// The web app's page, for the GIF key and the recap switch. Once per login. A page that did not come is asked for again after a reconnect.
     func fetchGifConfig() {
         guard !isStopped, !gifs.isAnswered, gifs.fetch == nil else { return }
         gifs.fetch = Task(priority: .low) {
             defer { gifs.fetch = nil }
             do {
-                let config = try await client.klipyConfig()
+                let boot = try await client.webBoot()
                 guard !isStopped else { return }
                 gifs.isAnswered = true
-                gifs.klipy = config.map { KlipyClient($0) }
+                gifs.klipy = boot?.klipy.map { KlipyClient($0) }
+                siteShowsRecap = boot?.showsYearRecap == true
             } catch {
                 // Silent: without an answer there are no GIFs, and nothing else changes.
             }

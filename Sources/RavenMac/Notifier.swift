@@ -22,6 +22,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UserDefaults.standard.register(defaults: [Self.enabledKey: true])
     }
 
+    #if DEBUG
+    var isDeniedForChecks = false
+    #endif
+
     func requestPermission() {
         guard let center else { return log.notice("Test mode: would ask for permission") }
         Task { _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge]) }
@@ -29,6 +33,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// False when the user turned Raven off in System Settings.
     func isAllowedBySystem() async -> Bool {
+        #if DEBUG
+        if isDeniedForChecks { return false }
+        #endif
         guard let center else { return true }
         return await center.notificationSettings().authorizationStatus != .denied
     }

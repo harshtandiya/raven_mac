@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// What Settings keeps on this Mac and not on the site.
 enum LocalSettings {
     static let appearanceKey = "appearance"
+    static let paneKey = "settingsPane"
     static let returnKey = "returnAddsLine"
     static let reactionsKey = "quickReactions"
     static let defaultReactions = "👍 ✅ 👀 🎉"
@@ -117,8 +118,9 @@ final class AccountStore {
         Clock.shared.use(is24Hour: profile.is24Hour)
     }
 
-    /// For when the Settings window opens: the web app may have changed something.
-    func load() async {
+    /// For when the Settings window opens: the web app may have changed something. A quiet load was asked for
+    /// by nobody, so its failure (offline) is not shown.
+    func load(isQuiet: Bool = false) async {
         guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
@@ -131,6 +133,7 @@ final class AccountStore {
             errors = [:]
             profile = fetched
         } catch {
+            guard !isQuiet else { return }
             loadError = "Couldn't get your settings from the site. \(error.userText)"
         }
     }

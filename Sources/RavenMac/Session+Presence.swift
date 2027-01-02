@@ -32,6 +32,8 @@ extension Session {
         guard let loaded = lastPresenceLoad, .now - loaded > .seconds(180) else { return }
         refreshPresence()
         refreshNotifications()
+        Task { await account.load(isQuiet: true) }
+        Task { await loadRecap() }
     }
 
     /// Called when the window becomes active or inactive.

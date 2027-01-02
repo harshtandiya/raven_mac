@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// The Settings window (⌘,). What lives on the site is the same in Raven on the web.
 struct SettingsView: View {
     let model: AppModel
-    @AppStorage("settingsPane", store: LocalSettings.store) private var pane = SettingsPane.Kind.profile
+    @AppStorage(LocalSettings.paneKey, store: LocalSettings.store) private var pane = SettingsPane.Kind.profile
     @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
@@ -386,11 +386,7 @@ private struct AccountSettings: View {
             }
             LabeledContent("This Mac") {
                 Button("Log Out…", role: .destructive) { isConfirmingLogOut = true }
-                    .confirmationDialog("Log out of Raven?", isPresented: $isConfirmingLogOut) {
-                        Button("Log Out", role: .destructive) { model.logOut() }
-                    } message: {
-                        Text(logOutMessage)
-                    }
+                    .logOutConfirmation(isPresented: $isConfirmingLogOut, session: session) { model.logOut() }
             }
         }
         Section {
@@ -400,13 +396,6 @@ private struct AccountSettings: View {
                 settingLabel("More settings on the web", "Users, workspaces, emoji, agents, webhooks and the rest.")
             }
         }
-    }
-
-    private var logOutMessage: String {
-        let again = isBrowserLogin
-            ? "You log in again through your browser."
-            : "You need your API key and secret to log in again."
-        return session.unsentCount > 0 ? "Messages that were not sent will be lost. \(again)" : again
     }
 
     private func logOutOthers() {
@@ -421,6 +410,28 @@ private struct AccountSettings: View {
             } catch {
                 othersResult = ("Couldn't log them out. \(error.userText)", true)
             }
+        }
+    }
+}
+
+// MARK: - Log out
+
+extension Session {
+    var logOutMessage: String {
+        let again = credentials.oauth != nil
+            ? "You log in again through your browser."
+            : "You need your API key and secret to log in again."
+        return unsentCount > 0 ? "Messages that were not sent will be lost. \(again)" : again
+    }
+}
+
+extension View {
+    /// Asked here and by the menu on my avatar, in the same words.
+    func logOutConfirmation(isPresented: Binding<Bool>, session: Session, logOut: @escaping () -> Void) -> some View {
+        confirmationDialog("Log out of Raven?", isPresented: isPresented) {
+            Button("Log Out", role: .destructive, action: logOut)
+        } message: {
+            Text(session.logOutMessage)
         }
     }
 }

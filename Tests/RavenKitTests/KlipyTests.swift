@@ -23,8 +23,8 @@ struct KlipyTests {
             "klipy_api_key": "k\"1\\", "raven_klipy_customer_id": "abc", "user": ["name": "a@b.c"],
             "note": "frappe.boot = JSON.parse(\"{}\") \" </p> प्रिया",
         ]
-        #expect(KlipyConfig(page: try Self.page(boot)) == KlipyConfig(apiKey: "k\"1\\", customerID: "abc"))
-        #expect(KlipyConfig(page: try Self.page(["klipy_api_key": "k"])) == KlipyConfig(apiKey: "k"))
+        #expect(WebBoot(page: try Self.page(boot))?.klipy == KlipyConfig(apiKey: "k\"1\\", customerID: "abc"))
+        #expect(WebBoot(page: try Self.page(["klipy_api_key": "k"]))?.klipy == KlipyConfig(apiKey: "k"))
     }
 
     @Test func noGifsForGuestsMissingKeysAndBrokenPages() throws {
@@ -32,7 +32,7 @@ struct KlipyTests {
             [:], ["klipy_api_key": ""], ["klipy_api_key": 5], ["klipy_api_key": ".."], ["klipy_api_key": ["k"]],
             ["klipy_api_key": "k", "user": ["name": "Guest"]],
         ] {
-            #expect(KlipyConfig(page: try Self.page(boot)) == nil)
+            #expect(WebBoot(page: try Self.page(boot))?.klipy == nil)
         }
         for text in [
             "", "<html><form>Login</form></html>", "frappe.boot = JSON.parse(", "frappe.boot = JSON.parse(\"",
@@ -40,8 +40,17 @@ struct KlipyTests {
             "frappe.boot = JSON.parse(\"not json\");", "frappe.boot = JSON.parse(x);",
             "frappe.boot = JSON.parse(\"" + String(repeating: "[", count: 100_000) + "\");",
         ] {
-            #expect(KlipyConfig(page: Data(text.utf8)) == nil)
+            #expect(WebBoot(page: Data(text.utf8)) == nil)
         }
+    }
+
+    @Test func theBootSaysWhetherThereIsARecap() throws {
+        func shows(_ boot: [String: Any]) throws -> Bool? { WebBoot(page: try Self.page(boot))?.showsYearRecap }
+        #expect(try shows(["raven_show_year_recap": 1]) == true)
+        #expect(try shows(["raven_show_year_recap": 0]) == false)
+        // A Raven that does not say.
+        #expect(try shows([:]) == true)
+        #expect(try shows(["raven_show_year_recap": 1, "user": ["name": "Guest"]]) == nil)
     }
 
     @Test func thePageIsFetchedWithTheLoginAndNamedPathsStillAreNot() async throws {
@@ -50,7 +59,7 @@ struct KlipyTests {
         StubProtocol.answer(host) { _ in .init(headers: ["Set-Cookie": "sid=1"], body: body) }
         let credentials = Credentials(siteURL: URL(string: "https://\(host)")!, apiKey: "key", apiSecret: "secret")
         let client = RavenClient(credentials: credentials, session: StubProtocol.session)
-        #expect(try await client.klipyConfig()?.apiKey == "k")
+        #expect(try await client.webBoot()?.klipy?.apiKey == "k")
         _ = try await client.data(at: "/raven")
         let seen = StubProtocol.seen(host)
         #expect(seen.map(\.url) == ["https://\(host)/raven", "https://\(host)/raven"])

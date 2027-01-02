@@ -84,6 +84,7 @@ enum SelfTest {
         ("checkReactionPicker", checkReactionPicker),
         ("checkHover", checkPartHover),
         ("checkMenus", checkMenus),
+        ("checkUserMenu", checkUserMenu),
     ]}
 
     /// `RAVEN_ONLY=settings,unread` leaves only the groups whose name has one of those words in it.

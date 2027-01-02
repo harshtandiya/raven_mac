@@ -155,6 +155,15 @@ extension RavenClient {
         try await http.post("raven.api.account.log_out_other_devices", [:])
     }
 
+    /// The year the site has a recap of for me, or nil. It offers one around the turn of the year.
+    public func recapYear() async throws -> Int? {
+        let reply = WireObject(try await http.post("raven.api.year_recap.get_year_recap", [:]))
+        guard reply?.flag("available") == true, let year = reply?.count("year"), year > 0 else { return nil }
+        return year
+    }
+
+    public var recapURL: URL { page("raven/recap") }
+
     /// Raven on the web. Its settings are a dialog there, with no address of its own.
     public var webAppURL: URL { page("raven") }
     public var changePasswordURL: URL { page("update-password") }

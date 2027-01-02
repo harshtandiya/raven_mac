@@ -8,7 +8,7 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 
 | Column | Width (min / ideal / max) | Content |
 |---|---|---|
-| 1. Areas | 84, fixed | A rail: DMs, Threads, Notifications, Saved, a line, then one row per workspace. Each row is an icon with a small label under it, all of one height. The labels are 10 pt regular, a little tight, with 3 pt of air inside the selection. At the bottom: "+" for a new workspace, for who may make one, which fills quietly under the pointer, and my avatar with my presence, square like the workspaces and with their hairline edge. A plain system sidebar: the system draws its material and selection |
+| 1. Areas | 84, fixed | A rail: DMs, Threads, Notifications, Saved, a line, then one row per workspace. Each row is an icon with a small label under it, all of one height. The labels are 10 pt regular, a little tight, with 3 pt of air inside the selection. At the bottom: "+" for a new workspace, for who may make one, which fills quietly under the pointer, and my avatar with my presence, square like the workspaces and with their hairline edge. It is a menu button: my name (opens Profile), Status, the year recap while the site offers it (Dec 20 to Jan 6), Settings, notifications on or off, and Log Out, which asks first. A plain system sidebar: the system draws its material and selection |
 | 2. List | 220 / 252 / 340 | Title, a field that filters the list ("Filter channels", "Filter people" and so on; Search has its own search field), then the list of the selected area |
 | 3. Conversation | rest | Rounded card with header, transcript, composer |
 | Thread | 280 / 318 / 480 | Rounded card with the thread |

@@ -270,6 +270,7 @@ extension Session {
             Task { await refreshPinned() }
         }
         Task { await loadWorkspaceRight() }
+        Task { await loadRecap() }
         refetchUnreadThreads(after: .zero)
         refreshPresence()
         notificationList.reload()

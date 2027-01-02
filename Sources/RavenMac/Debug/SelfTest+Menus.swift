@@ -20,7 +20,7 @@ extension SelfTest {
     }
 
     /// As AppKit does before it opens a menu or matches a shortcut.
-    private static func items(_ menu: NSMenu) -> [NSMenuItem] {
+    static func items(_ menu: NSMenu) -> [NSMenuItem] {
         menu.delegate?.menuNeedsUpdate?(menu)
         menu.update()
         return menu.items.filter { !$0.isSeparatorItem }
@@ -36,7 +36,7 @@ extension SelfTest {
         return marks.filter { mask.contains($0.0) }.map(\.1).joined() + key
     }
 
-    private static func listed(_ menu: NSMenu) -> [String] {
+    static func listed(_ menu: NSMenu) -> [String] {
         items(menu).map { [$0.title, shortcut($0)].filter { !$0.isEmpty }.joined(separator: " ") }
     }
 
