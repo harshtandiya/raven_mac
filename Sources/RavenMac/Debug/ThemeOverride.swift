@@ -11,7 +11,7 @@ enum ThemeOverride {
         "border": { Theme.border = $0 }, "button": { Theme.button = $0 }, "buttonInk": { Theme.buttonInk = $0 },
         "badge": { Theme.badge = $0 }, "online": { Theme.online = $0 }, "mentionInk": { Theme.mentionInk = $0 },
         "mentionFill": { Theme.mentionFill = $0 }, "ownInk": { Theme.ownInk = $0 }, "ownFill": { Theme.ownFill = $0 },
-        "unreadDot": { Theme.unreadDot = $0 }, "codeFill": { Theme.codeFill = $0 }, "reveal": { Theme.reveal = $0 },
+        "unreadDot": { Theme.unreadDot = $0 }, "codeFill": { Theme.codeFill = $0 }, "highlight": { Theme.highlight = $0 }, "reveal": { Theme.reveal = $0 },
     ]
     private static let numbers: [String: (CGFloat) -> Void] = ["cardRadius": { Theme.cardRadius = $0 }, "gap": { Theme.gap = $0 }]
 

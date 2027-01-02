@@ -10,6 +10,9 @@ struct ComposerView: View {
     @ViewState private var insertAtCount = 0
     @ViewState private var mentionPopup = MentionPopupPresenter()
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
+    @AppStorage(LocalSettings.formatBarKey, store: LocalSettings.store) private var showsFormatBar = false
+    /// What the caret is in.
+    @ViewState private var formats: Set<FormatCommand> = []
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -90,6 +93,9 @@ struct ComposerView: View {
             if let staged = session.drafts[channelID]?.gif, let klipy = session.gifs.klipy {
                 StagedGifPreview(gif: staged.gif, klipy: klipy) { session.removeStagedGif(in: channelID) }
             }
+            if showsFormatBar {
+                FormatBar(session: session, channelID: channelID, active: formats)
+            }
             ChatTextView(
                 text: text,
                 mentions: mentions,
@@ -102,6 +108,7 @@ struct ComposerView: View {
                 mentionIndex: session.mentionIndex,
                 workspaceName: session.workspaceDisplayName(for:),
                 popup: mentionPopup,
+                onFormats: showsFormatBar ? { if formats != $0 { formats = $0 } } : nil,
                 // Later: AppKit can say so in the middle of a view update.
                 onFocus: {
                     session.lastComposerID = channelID
@@ -121,7 +128,7 @@ struct ComposerView: View {
             )
             .id(channelID)
             .frame(minHeight: 22, alignment: .top)
-            HStack(spacing: 10) {
+            HStack(spacing: 4) {
                 Button("Attach files", systemImage: "paperclip", action: pickFiles)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -129,6 +136,18 @@ struct ComposerView: View {
                     .disabled(!session.takesFiles(in: channelID))
                     .help(edit == nil ? "Attach files" : "Files can't be added while you edit a message")
                     .accessibilityLabel("Attach files")
+                Button("Formatting", systemImage: "textformat") { showsFormatBar.toggle() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .frame(width: 24, height: 24)
+                    .help(showsFormatBar ? "Hide formatting" : "Show formatting")
+                    .accessibilityLabel(showsFormatBar ? "Hide formatting" : "Show formatting")
+                    .popover(isPresented: Binding(
+                        get: { session.formatting.linkChannelID == channelID },
+                        set: { if !$0, session.formatting.linkChannelID == channelID { session.formatting.linkChannelID = nil } }
+                    )) {
+                        LinkForm(session: session)
+                    }
                 Button("Mention someone", systemImage: "at", action: startMention)
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -171,8 +190,12 @@ struct ComposerView: View {
                         mentionPopup.close()
                         session.send(in: channelID)
                     } label: {
-                        Label("Send", systemImage: "arrow.up")
-                            .buttonInk(isEnabled: session.canSend(in: channelID))
+                        // Only the arrow where the pane is too narrow for the word.
+                        ViewThatFits(in: .horizontal) {
+                            Label("Send", systemImage: "arrow.up")
+                            Label("Send", systemImage: "arrow.up").labelStyle(.iconOnly)
+                        }
+                        .buttonInk(isEnabled: session.canSend(in: channelID))
                     }
                     .buttonStyle(.borderedProminent)
                     // Disabled, AppKit only dims the tint: dimmed black is a heavy block that looks pressed.
@@ -204,7 +227,7 @@ struct ComposerView: View {
         .tint(isEnabled ? Theme.button : Theme.fill)
         .fixedSize()
         // Close to Send: one control in two parts.
-        .padding(.leading, -8)
+        .padding(.leading, -2)
         .disabled(!isEnabled)
         .help("Send options")
         .accessibilityLabel("Send options")

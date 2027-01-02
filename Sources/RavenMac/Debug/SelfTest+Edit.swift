@@ -659,7 +659,7 @@ extension SelfTest {
         }
 
         let ownPlain = Message(id: "m1", channelID: "general", authorID: "u0", html: "<p>hi</p>", createdAt: "2026-12-31 10:00:00.000000")
-        let ownBold = Message(id: "m2", channelID: "general", authorID: "u0", html: "<p><strong>bold</strong></p>", createdAt: "2026-12-31 10:00:00.000000")
+        let ownBold = Message(id: "m2", channelID: "general", authorID: "u0", html: "<h2>title</h2>", createdAt: "2026-12-31 10:00:00.000000")
         let ownPoll = Message(id: "m3", channelID: "general", authorID: "u0", kind: .poll, html: "<p>Q?</p>", createdAt: "2026-12-31 10:00:00.000000")
         let otherPlain = Message(id: "m4", channelID: "general", authorID: "u1", html: "<p>hi</p>", createdAt: "2026-12-31 10:00:00.000000")
 

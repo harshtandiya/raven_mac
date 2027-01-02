@@ -59,17 +59,8 @@ struct EditTests {
         ])
     }
 
-    @Test func richFormattingAndHostileHTMLNeverEditInline() {
+    @Test func unsupportedAndHostileHTMLNeverEditInline() {
         let webOnly: [String] = [
-            "<p>This is <strong>bold</strong>.</p>",
-            "<p>This is <em>italic</em>.</p>",
-            "<p>This is <s>struck</s>.</p>",
-            "<p>This is <u>underlined</u>.</p>",
-            #"<p><span data-spoiler="">secret</span></p>"#,
-            "<ul><li><p>One</p></li><li><p>Two</p></li></ul>",
-            "<ol><li><p>One</p></li><li><p>Two</p></li></ol>",
-            "<blockquote><p>Quoted text</p></blockquote>",
-            #"<p>Docs at <a href="https://docs.frappe.io" target="_blank">the Frappe docs</a></p>"#,
             "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>",
             "<h1>Heading</h1>",
             "<hr>",
@@ -84,9 +75,7 @@ struct EditTests {
             "<p>hi<!--hidden--></p>",
             // Mismatched mention href/display or inline code with backtick:
             "<p><code>a`b</code></p>",
-            "<p><a href=\"mailto:a@example.com\">a@example.com</a></p>",
             // What the parser shows as plain text but a plain composer would drop:
-            "<p>a <mark>highlight</mark></p>",
             "<p>x<sup>2</sup> and <kbd>K</kbd></p>",
             #"<p style="text-align: center">middle</p>"#,
             #"<p><span style="color: red">red</span></p>"#,

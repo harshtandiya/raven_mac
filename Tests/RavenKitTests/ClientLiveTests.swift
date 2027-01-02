@@ -321,9 +321,9 @@ struct ClientLiveTests {
         let expectedPass: Set<String> = [
             "inline_code", "code_block", "code_block_no_lang", "user_mention", "channel_mention",
             "unbroken", "emoji_only", "emoji_mixed", "hindi", "arabic", "multi_paragraph",
-            "reply", "reactions", "edited", "thread",
+            "reply", "reactions", "edited", "thread", "marks", "numbers", "quote", "link",
         ]
-        let expectedWebOnly: Set<String> = ["marks", "bullets", "numbers", "quote", "link"]
+        let expectedWebOnly: Set<String> = ["bullets"]
         let expectedUnavailable: Set<String> = ["image", "pdf"]
         #expect(server.messages.count >= 20)
         for (name, id) in server.messages.sorted(by: { $0.key < $1.key }) {
@@ -372,20 +372,28 @@ struct ClientLiveTests {
                 #expect(fetched.isEdited)
             }
 
-            // What the web can write and a plain composer cannot: as the site stores it, never edited here.
-            let formatted = [
+            // Formats of the web as the site stores them: edited here, or never.
+            let webOnly = [
                 ("table", "<table><tbody><tr><th><p>A</p></th></tr><tr><td><p>1</p></td></tr></tbody></table>"),
+                ("heading", "<h2>title</h2>"),
+                ("nested_list", "<ul><li><p>one</p><ul><li><p>two</p></li></ul></li></ul>"),
+            ]
+            let editable = [
                 ("highlight", "<p>a <mark>highlight</mark></p>"),
                 ("named_link", #"<p><a href="https://example.com">the docs</a></p>"#),
                 ("bold", "<p><strong>bold</strong></p>"),
                 ("list", "<ul><li><p>one</p></li></ul>"),
                 ("quote_block", "<blockquote><p>quoted</p></blockquote>"),
             ]
-            for (name, html) in formatted {
+            for (name, html) in webOnly + editable {
                 let msg = try await alice.send(html: html, to: random)
                 sent.append(msg.id)
                 let stored = try await bob.message(msg.id, channelID: random)
-                #expect(stored.editInspection == .webOnly, "\(name) offered here: \(stored.html)")
+                if webOnly.contains(where: { $0.0 == name }) {
+                    #expect(stored.editInspection == .webOnly, "\(name) offered here: \(stored.html)")
+                } else {
+                    #expect(stored.editableDraft != nil, "\(name) not offered here: \(stored.html)")
+                }
             }
 
             // Mention edit keeps the message readable and Bob gets 403 on Alice's message.

@@ -57,7 +57,7 @@ extension SelfTest {
 
     /// A key as the keyboard sends it, with the characters of this Mac's layout. Nothing is posted. Menus only match
     /// an event made this way.
-    private static func keystroke(_ code: CGKeyCode, _ flags: CGEventFlags) -> NSEvent {
+    static func keystroke(_ code: CGKeyCode, _ flags: CGEventFlags) -> NSEvent {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!
         event.flags = flags
         return NSEvent(cgEvent: event)!

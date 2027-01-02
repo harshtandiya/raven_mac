@@ -21,6 +21,8 @@ enum Theme {
     static var ownInk = color(0x0B6BCB, 0x7CBCF5)
     static var ownFill = color(0xE6F2FE, 0x0D2A45)
     static var unreadDot = color(0x1A86F0, 0x1A86F0)
+    /// Behind `<mark>`, under the usual text color.
+    static var highlight = color(0xFFEC99, 0x6B5410)
     static var codeFill = color(0xF8F8F8, 0x292A29)
     /// The mark on a message that was just jumped to.
     static var reveal = color(0xFFF4D3, 0x292A29)

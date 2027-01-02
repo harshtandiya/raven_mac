@@ -25,7 +25,7 @@ public enum MessageHTML {
 
     public enum EditInspection: Sendable, Equatable {
         case editable(EditableDraft)
-        /// Valid text with formatting or structures our plain composer cannot preserve (bold, lists, quotes, named links, tables).
+        /// Valid text with formatting or structures our composer cannot preserve (headings, nested lists, tables).
         case webOnly
         /// Empty text, whitespace only, or contains inline media (image, GIF, custom emoji).
         case unavailable
@@ -57,7 +57,7 @@ public enum MessageHTML {
     }
 
     /// Plain composer text to message HTML: escapes it, keeps line breaks, links bare URLs.
-    /// Also ``` fences and `inline code`. Shapes match what Raven's own editor sends.
+    /// Also the markers of `Formatting`. Shapes match what Raven's own editor sends.
     public static func escape(_ text: String) -> String { Composer.html(from: text) }
 
     /// Plain composer text plus picked `@user` / `#channel` mentions to message HTML.
@@ -130,22 +130,25 @@ public enum MessageHTML {
         public var isCode = false
         /// `||text||` in Raven: hidden until the reader clicks it.
         public var isSpoiler = false
+        /// `<mark>`.
+        public var isHighlighted = false
         public var target: Target?
+        /// The address of a link as its `href` has it, where `URL` writes it another way, such as "ü" as "%C3%BC".
+        public var writtenLink: String?
 
         public init(_ text: String) { self.text = text }
 
         fileprivate func hasSameStyle(as other: Inline) -> Bool {
             isBold == other.isBold && isItalic == other.isItalic && isStruck == other.isStruck
                 && isUnderlined == other.isUnderlined && isCode == other.isCode
-                && isSpoiler == other.isSpoiler && target == other.target
+                && isSpoiler == other.isSpoiler && isHighlighted == other.isHighlighted && target == other.target
+                && writtenLink == other.writtenLink
         }
     }
 
     /// The one place that decides which links are live.
     public static func safeLink(_ href: String) -> URL? {
-        // Browsers ignore control characters inside a URL, so drop them before looking at the scheme.
-        let cleaned = String(String.UnicodeScalarView(href.unicodeScalars.filter { $0.value > 0x1F && $0.value != 0x7F }))
-            .trimmingCharacters(in: .whitespaces)
+        let cleaned = cleanedLink(href)
         guard cleaned.utf8.count <= 8192, let url = URL(string: cleaned), let scheme = url.scheme?.lowercased()
         else { return nil }
         switch scheme {
@@ -153,6 +156,18 @@ public enum MessageHTML {
         case "mailto": return url
         default: return nil
         }
+    }
+
+    /// Browsers ignore control characters inside a URL, so drop them before looking at the scheme.
+    private static func cleanedLink(_ href: String) -> String {
+        String(String.UnicodeScalarView(href.unicodeScalars.filter { $0.value > 0x1F && $0.value != 0x7F }))
+            .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Nil where `url` says it as `href` does.
+    fileprivate static func written(_ href: String, as url: URL) -> String? {
+        let cleaned = cleanedLink(href)
+        return cleaned == url.absoluteString ? nil : cleaned
     }
 
     /// Site paths and http(s) addresses. `data:`, `file:` and the rest are not images we load.
@@ -458,8 +473,9 @@ extension MessageHTML {
         private var headingLevel: Int?
         private var isInParagraph = false
 
-        private var bold = 0, italic = 0, struck = 0, underlined = 0, code = 0, spoiler = 0
+        private var bold = 0, italic = 0, struck = 0, underlined = 0, code = 0, spoiler = 0, highlighted = 0
         private var link: URL?
+        private var writtenLink: String?
         private var spans: [Span] = []
         private var mention: (inline: Inline, label: String)?
 
@@ -505,7 +521,9 @@ extension MessageHTML {
             inline.isUnderlined = underlined > 0
             inline.isCode = code > 0
             inline.isSpoiler = spoiler > 0
+            inline.isHighlighted = highlighted > 0
             inline.target = link.map { .link($0) }
+            inline.writtenLink = writtenLink
             // Compared in place: a copy of the last run would make every append copy its text.
             if !line.isEmpty, line[line.count - 1].hasSameStyle(as: inline) {
                 line[line.count - 1].text += text
@@ -516,15 +534,23 @@ extension MessageHTML {
 
         // MARK: Tags
 
-        /// Tags whose meaning survives a trip through the plain composer. Anything else, such as
-        /// `<mark>`, would be dropped without a trace in the parsed blocks.
-        private static let editableTags: Set<String> = ["p", "div", "br", "a", "span", "code", "pre", "img"]
+        /// Tags whose meaning survives a trip through the composer. Anything else, such as
+        /// `<sup>`, would be dropped without a trace in the parsed blocks.
+        private static let editableTags: Set<String> = [
+            "p", "div", "br", "a", "span", "code", "pre", "img",
+            "strong", "em", "u", "s", "mark", "ul", "ol", "li", "blockquote",
+        ]
 
         private static func isEditable(_ tag: Tag) -> Bool {
             guard editableTags.contains(tag.name), tag["style"] == nil else { return false }
             switch tag.name {
             case "a": return tag["href"].flatMap(MessageHTML.safeLink) != nil
-            case "span": return ["userMention", "channelMention"].contains(tag["data-type"]) && tag["data-id"]?.isEmpty == false
+            case "span":
+                if tag["data-type"] == nil { return tag["data-spoiler"] != nil }
+                return ["userMention", "channelMention"].contains(tag["data-type"]) && tag["data-id"]?.isEmpty == false
+            // A task list, a highlight of another color or a list of letters would become a plain one.
+            case "strong", "em", "u", "s", "mark", "ul", "ol", "li", "blockquote":
+                return ["data-type", "data-color", "data-checked", "type", "value"].allSatisfy { tag[$0] == nil }
             default: return true
             }
         }
@@ -546,8 +572,11 @@ extension MessageHTML {
             case "em", "i", "cite", "dfn", "var": italic += 1
             case "s", "del", "strike": struck += 1
             case "u", "ins": underlined += 1
+            case "mark": highlighted += 1
             case "code", "kbd", "samp", "tt": code += 1
-            case "a": link = tag["href"].flatMap(MessageHTML.safeLink)
+            case "a":
+                link = tag["href"].flatMap(MessageHTML.safeLink)
+                writtenLink = link.flatMap { url in tag["href"].flatMap { MessageHTML.written($0, as: url) } }
             case "span": openSpan(tag)
             case "br":
                 trimTrailingSpace()
@@ -616,8 +645,9 @@ extension MessageHTML {
             case "em", "i", "cite", "dfn", "var": italic = max(0, italic - 1)
             case "s", "del", "strike": struck = max(0, struck - 1)
             case "u", "ins": underlined = max(0, underlined - 1)
+            case "mark": highlighted = max(0, highlighted - 1)
             case "code", "kbd", "samp", "tt": code = max(0, code - 1)
-            case "a": link = nil
+            case "a": (link, writtenLink) = (nil, nil)
             case "span":
                 switch spans.popLast() {
                 case .mention: endMention()
@@ -675,12 +705,15 @@ extension MessageHTML {
             default: nil
             }
             if let target, mention == nil {
+                // The link is dropped here, so saving would drop it too.
+                if link != nil { noteUnsupportedMarkup() }
                 var inline = Inline("")
                 inline.isBold = bold > 0
                 inline.isItalic = italic > 0
                 inline.isStruck = struck > 0
                 inline.isUnderlined = underlined > 0
                 inline.isSpoiler = spoiler > 0
+                inline.isHighlighted = highlighted > 0
                 inline.target = target
                 let sigil = if case .user = target { "@" } else { "#" }
                 mention = (inline, sigil + (tag["data-label"] ?? id))
@@ -870,95 +903,53 @@ extension MessageHTML {
 
 private enum Composer {
     static func html(from text: String, mentions: [Mention] = []) -> String {
-        let lines = splitLinesPreservingUTF16(text)
-        var nextFence = [Int?](repeating: nil, count: lines.count + 1)
-        for index in lines.indices.reversed() {
-            let line = lines[index].text
-            nextFence[index] = line.drop(while: \.isWhitespace).hasPrefix("```")
-                && line.allSatisfy { $0 == "`" || $0.isWhitespace } ? index : nextFence[index + 1]
-        }
         var output = ""
-        var index = 0
         var mentionCursor = 0
-        while index < lines.count {
-            let entry = lines[index]
-            let line = entry.text
-            if let language = fenceLanguage(line), let end = nextFence[index + 1] {
-                output += codeBlock(language, lines[(index + 1)..<end].map { String($0.text) }.joined(separator: "\n"))
-                let blockEnd = lines[end].utf16Start + lines[end].text.utf16.count
-                while mentionCursor < mentions.count, mentions[mentionCursor].range.location < blockEnd {
-                    mentionCursor += 1
+        /// The list or quote that the lines go into, and its number so far.
+        var open: Formatting.Prefix.Kind = .plain
+        func close() {
+            switch open {
+            case .plain: break
+            case .bullet: output += "</ul>"
+            case .number: output += "</ol>"
+            case .quote: output += "</blockquote>"
+            }
+            open = .plain
+        }
+        for section in Formatting.sections(of: text) {
+            switch section {
+            case .code(let language, let body, _, _):
+                close()
+                output += codeBlock(language, body)
+            case .line(let line, let prefix):
+                let start = line.start + prefix.length
+                let lineMentions = Formatting.take(
+                    mentions, cursor: &mentionCursor, from: start, to: line.start + line.text.utf16.count)
+                let content = "<p>" + inline(line.text.dropFirst(prefix.length), mentions: lineMentions) + "</p>"
+                // A numbered line goes on with a list only with the next number, or the typed one would be lost.
+                let goesOn = switch (open, prefix.kind) {
+                case (.bullet, .bullet), (.quote, .quote): true
+                case (.number(let last), .number(let next)): next == last + 1
+                default: false
                 }
-                index = end + 1
-            } else if line.count > 6, line.hasPrefix("```"), line.hasSuffix("```"),
-                      !line.dropFirst(3).dropLast(3).contains("`") {
-                output += codeBlock("", String(line.dropFirst(3).dropLast(3)))
-                let lineEnd = entry.utf16Start + line.utf16.count
-                while mentionCursor < mentions.count, mentions[mentionCursor].range.location < lineEnd {
-                    mentionCursor += 1
+                if !goesOn {
+                    close()
+                    switch prefix.kind {
+                    case .plain: break
+                    case .bullet: output += "<ul>"
+                    case .number(let first): output += first == 1 ? "<ol>" : "<ol start=\"\(first)\">"
+                    case .quote: output += "<blockquote>"
+                    }
                 }
-                index += 1
-            } else {
-                let lineEnd = entry.utf16Start + line.utf16.count
-                while mentionCursor < mentions.count, NSMaxRange(mentions[mentionCursor].range) <= entry.utf16Start {
-                    mentionCursor += 1
+                open = prefix.kind
+                switch prefix.kind {
+                case .bullet, .number: output += "<li>" + content + "</li>"
+                case .plain, .quote: output += content
                 }
-                var lineMentions: [Mention] = []
-                while mentionCursor < mentions.count, NSMaxRange(mentions[mentionCursor].range) <= lineEnd {
-                    var shifted = mentions[mentionCursor]
-                    shifted.range.location -= entry.utf16Start
-                    lineMentions.append(shifted)
-                    mentionCursor += 1
-                }
-                // Skip any mention that spans across this line boundary.
-                while mentionCursor < mentions.count, mentions[mentionCursor].range.location < lineEnd {
-                    mentionCursor += 1
-                }
-                output += "<p>" + inline(line, mentions: lineMentions) + "</p>"
-                index += 1
             }
         }
+        close()
         return text.isEmpty ? "" : output
-    }
-
-    private struct LineSlice {
-        var text: Substring
-        var utf16Start: Int
-    }
-
-    private static func splitLinesPreservingUTF16(_ text: String) -> [LineSlice] {
-        var result: [LineSlice] = []
-        var lineStart = text.startIndex
-        var utf16Start = 0
-        var utf16Cursor = 0
-        var index = text.startIndex
-        while index < text.endIndex {
-            let character = text[index]
-            let width = character.utf16.count
-            if character.isNewline {
-                result.append(LineSlice(text: text[lineStart..<index], utf16Start: utf16Start))
-                let next = text.index(after: index)
-                utf16Cursor += width
-                utf16Start = utf16Cursor
-                lineStart = next
-                index = next
-            } else {
-                utf16Cursor += width
-                index = text.index(after: index)
-            }
-        }
-        result.append(LineSlice(text: text[lineStart..<text.endIndex], utf16Start: utf16Start))
-        return result
-    }
-
-    /// The same rule as Raven's composer: ``` or ```lang alone on a line.
-    private static func fenceLanguage(_ line: Substring) -> String? {
-        guard line.hasPrefix("```") else { return nil }
-        let language = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
-        let isValid = language.unicodeScalars.allSatisfy {
-            $0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil || "#+.-".unicodeScalars.contains($0))
-        }
-        return isValid && language.utf8.count <= 32 ? language : nil
     }
 
     private static func codeBlock(_ language: String, _ code: String) -> String {
@@ -969,104 +960,66 @@ private enum Composer {
 
     private static func inline(_ line: Substring, mentions: [Mention] = []) -> String {
         let mentions = expandingTabs(in: line, mentions: mentions)
-        let line = keepingSpaces(line)
+        let chars = Array(keepingSpaces(line))
+        let events = Formatting.scan(chars, mentions: Formatting.positions(of: mentions, in: chars))
         var output = ""
-        var plainStart = line.startIndex
-        var index = line.startIndex
-        var previous: Character = " "
-        var nextTick = line.startIndex
-        var utf16Offset = 0
-        var mentionCursor = 0
-        func flush() { output += escaped(line[plainStart..<index]) }
-        while index < line.endIndex {
-            while mentionCursor < mentions.count, mentions[mentionCursor].range.location < utf16Offset {
-                mentionCursor += 1
+        var plainStart = 0
+        var index = 0
+        /// The close tags of what is open, innermost last.
+        var open: [String] = []
+        func text(_ from: Int, _ to: Int) -> String { escaped(String(chars[from..<to])[...]) }
+        func flush() { if index > plainStart { output += text(plainStart, index) } }
+        while index < chars.count {
+            guard let event = events[index] else {
+                index += 1
+                continue
             }
-            if mentionCursor < mentions.count, mentions[mentionCursor].range.location == utf16Offset {
-                let mention = mentions[mentionCursor]
-                let endOffset = NSMaxRange(mention.range)
-                var endIndex = index
-                var scanned = utf16Offset
-                while endIndex < line.endIndex, scanned < endOffset {
-                    scanned += line[endIndex].utf16.count
-                    endIndex = line.index(after: endIndex)
-                }
-                if scanned == endOffset {
-                    flush()
-                    let type = mention.kind == .user ? "userMention" : "channelMention"
-                    let id = escaped(mention.id[...])
-                    let label = escaped(mention.label[...])
-                    output += "<span class=\"mention\" data-type=\"\(type)\" data-id=\"\(id)\" data-label=\"\(label)\">\(mention.sigil)\(label)</span>"
-                    index = endIndex
-                    plainStart = index
-                    utf16Offset = endOffset
-                    previous = " "
-                    mentionCursor += 1
-                    continue
-                }
+            flush()
+            switch event {
+            case .open(let style, let length):
+                let (start, end) = tags(style)
+                output += start
+                open.append(end)
+                index += length
+            case .close(let length):
+                output += open.popLast() ?? ""
+                index += length
+            case .code(let end):
+                output += "<code>" + text(index + 1, end - 1) + "</code>"
+                index = end
+            case .url(let end):
+                let url = text(index, end)
+                output += anchor(url) + url + "</a>"
+                index = end
+            case .mention(let mention, let end):
+                let type = mention.kind == .user ? "userMention" : "channelMention"
+                let id = escaped(mention.id[...])
+                let label = escaped(mention.label[...])
+                output += "<span class=\"mention\" data-type=\"\(type)\" data-id=\"\(id)\" data-label=\"\(label)\">\(mention.sigil)\(label)</span>"
+                index = end
             }
-            let character = line[index]
-            if character == "`", previous != "`" {
-                let start = line.index(after: index)
-                // Remembered between turns, so an unpaired backtick is not a new search each time.
-                if nextTick < start { nextTick = line[start...].firstIndex(of: "`") ?? line.endIndex }
-                if nextTick < line.endIndex, nextTick > start, line[line.index(after: nextTick)...].first != "`" {
-                    flush()
-                    output += "<code>" + escaped(line[start..<nextTick]) + "</code>"
-                    let afterClose = line.index(after: nextTick)
-                    utf16Offset += line[index..<afterClose].utf16.count
-                    index = afterClose
-                    plainStart = index
-                    previous = "`"
-                    continue
-                }
-            } else if character == "h" || character == "H", !previous.isLetter, !previous.isNumber {
-                let candidate = urlCandidate(in: line[index...])
-                if !candidate.isEmpty {
-                    let url = trimmedURL(candidate)
-                    if MessageHTML.safeLink(String(url)) != nil {
-                        flush()
-                        let text = escaped(url)
-                        output += "<a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"\(text)\">\(text)</a>"
-                        utf16Offset += line[index..<url.endIndex].utf16.count
-                        index = url.endIndex
-                        plainStart = index
-                    } else {
-                        utf16Offset += line[index..<candidate.endIndex].utf16.count
-                        index = candidate.endIndex
-                    }
-                    previous = "x"
-                    continue
-                }
-            }
-            previous = character
-            utf16Offset += character.utf16.count
-            index = line.index(after: index)
+            plainStart = index
         }
         flush()
         return output
     }
 
-    private static func urlCandidate(in text: Substring) -> Substring {
-        let start = text.prefix(8).lowercased()
-        guard start.hasPrefix("http://") || start.hasPrefix("https://") else { return "" }
-        return text.prefix(2048).prefix { !$0.isWhitespace && !"<>\"`".contains($0) }
+    private static func anchor(_ escapedURL: String) -> String {
+        "<a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"\(escapedURL)\">"
     }
 
-    /// Leaves out punctuation that belongs to the sentence, and a `)` that the URL did not open.
-    private static func trimmedURL(_ candidate: Substring) -> Substring {
-        var url = candidate
-        var unmatched = url.reduce(0) { $0 + ($1 == ")" ? 1 : $1 == "(" ? -1 : 0) }
-        while let last = url.last {
-            if last == ")" {
-                guard unmatched > 0 else { break }
-                unmatched -= 1
-            } else if !".,;:!?']}".contains(last) {
-                break
-            }
-            url.removeLast()
+    private static func tags(_ style: Formatting.Style) -> (String, String) {
+        switch style {
+        case .bold: ("<strong>", "</strong>")
+        case .italic: ("<em>", "</em>")
+        case .underline: ("<u>", "</u>")
+        case .strikethrough: ("<s>", "</s>")
+        case .highlight: ("<mark>", "</mark>")
+        case .spoiler: ("<span data-spoiler=\"true\" class=\"spoiler\">", "</span>")
+        case .link(let url): (anchor(escaped(url[...])), "</a>")
+        // Not pairs of the scanner.
+        case .code, .codeBlock, .bullet, .number, .quote: ("", "")
         }
-        return url
     }
 
     /// `keepingSpaces` turns each tab into 4 spaces; shift mention ranges to stay aligned.
@@ -1128,63 +1081,155 @@ private enum Composer {
 // MARK: - Editor round-trip
 
 private enum EditorRoundTrip {
+    /// Composer text with markers that should say the same as `blocks`. The caller compares to make sure.
     static func draft(from blocks: [MessageHTML.Block]) -> MessageHTML.EditableDraft? {
-        var text = ""
-        var mentions: [Mention] = []
-        var utf16Offset = 0
+        var writer = Writer()
         for (index, block) in blocks.enumerated() {
-            if index > 0 {
-                text += "\n"
-                utf16Offset += 1
-            }
+            if index > 0 { writer.add("\n") }
             switch block {
             case .paragraph(let inlines):
-                for inline in inlines {
-                    if inline.isBold || inline.isItalic || inline.isStruck || inline.isUnderlined || inline.isSpoiler {
-                        return nil
-                    }
-                    if inline.isCode {
-                        guard inline.target == nil, !inline.text.isEmpty,
-                              !inline.text.contains("`"), !inline.text.contains("\n")
-                        else { return nil }
-                        let piece = "`\(inline.text)`"
-                        text += piece
-                        utf16Offset += piece.utf16.count
-                        continue
-                    }
-                    switch inline.target {
-                    case .user(let id):
-                        guard inline.text.hasPrefix("@"), inline.text.count > 1, !inline.text.contains("\n") else { return nil }
-                        let label = String(inline.text.dropFirst())
-                        let length = inline.text.utf16.count
-                        mentions.append(Mention(kind: .user, id: id, label: label, range: NSRange(location: utf16Offset, length: length)))
-                        text += inline.text
-                        utf16Offset += length
-                    case .channel(let id):
-                        guard inline.text.hasPrefix("#"), inline.text.count > 1, !inline.text.contains("\n") else { return nil }
-                        let label = String(inline.text.dropFirst())
-                        let length = inline.text.utf16.count
-                        mentions.append(Mention(kind: .channel, id: id, label: label, range: NSRange(location: utf16Offset, length: length)))
-                        text += inline.text
-                        utf16Offset += length
-                    case .link:
-                        text += inline.text
-                        utf16Offset += inline.text.utf16.count
-                    case nil:
-                        text += inline.text
-                        utf16Offset += inline.text.utf16.count
-                    }
-                }
+                guard writer.add(inlines, prefix: "") else { return nil }
             case .code(let language, let code):
-                let lang = language ?? ""
-                let fence = "```\(lang)\n\(code)\n```"
-                text += fence
-                utf16Offset += fence.utf16.count
+                writer.add("```\(language ?? "")\n\(code)\n```")
+            case .quote(let inner):
+                for (line, block) in inner.enumerated() {
+                    if line > 0 { writer.add("\n") }
+                    guard case .paragraph(let inlines) = block, writer.add(inlines, prefix: "> ") else { return nil }
+                }
+            case .list(let isOrdered, let start, let items):
+                for (line, item) in items.enumerated() {
+                    if line > 0 { writer.add("\n") }
+                    // One line each: a list has no lists or second paragraphs in it here.
+                    guard item.count == 1, case .paragraph(let inlines) = item[0],
+                          !inlines.contains(where: { $0.text.contains("\n") }),
+                          writer.add(inlines, prefix: isOrdered ? "\(start + line). " : "- ")
+                    else { return nil }
+                }
             default:
                 return nil
             }
         }
-        return MessageHTML.EditableDraft(text: text, mentions: mentions)
+        return MessageHTML.EditableDraft(text: writer.text, mentions: writer.mentions)
+    }
+
+    /// The order breaks ties: of two that reach as far, the first goes outside.
+    private enum Mark: Equatable {
+        case link(String)
+        case spoiler, highlight, underline, strike, bold, italic
+
+        var markers: (String, String) {
+            switch self {
+            case .link(let address): ("[", "](\(address))")
+            case .spoiler: ("||", "||")
+            case .highlight: ("==", "==")
+            case .underline: ("++", "++")
+            case .strike: ("~~", "~~")
+            case .bold: ("**", "**")
+            case .italic: ("*", "*")
+            }
+        }
+    }
+
+    private static func marks(of inline: MessageHTML.Inline) -> [Mark] {
+        var marks: [Mark] = []
+        // An address that stands for itself needs no markers: sending links it again.
+        if case .link(let url) = inline.target {
+            let start = inline.text.prefix(8).lowercased()
+            let address = inline.writtenLink ?? url.absoluteString
+            let isBare = (start.hasPrefix("http://") || start.hasPrefix("https://")) && inline.text == address
+            if !isBare { marks.append(.link(address)) }
+        }
+        if inline.isSpoiler { marks.append(.spoiler) }
+        if inline.isHighlighted { marks.append(.highlight) }
+        if inline.isUnderlined { marks.append(.underline) }
+        if inline.isStruck { marks.append(.strike) }
+        if inline.isBold { marks.append(.bold) }
+        if inline.isItalic { marks.append(.italic) }
+        return marks
+    }
+
+    private struct Writer {
+        private(set) var text = ""
+        private(set) var mentions: [Mention] = []
+        private var length = 0
+
+        mutating func add(_ piece: String) {
+            text += piece
+            length += piece.utf16.count
+        }
+
+        /// One paragraph, whose `<br>`s make lines of their own. False when it cannot be written.
+        mutating func add(_ inlines: [MessageHTML.Inline], prefix: String) -> Bool {
+            var lines: [[MessageHTML.Inline]] = [[]]
+            for inline in inlines {
+                guard inline.text.contains("\n") else {
+                    lines[lines.count - 1].append(inline)
+                    continue
+                }
+                for (index, part) in inline.text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                    if index > 0 { lines.append([]) }
+                    guard !part.isEmpty else { continue }
+                    var copy = inline
+                    copy.text = String(part)
+                    lines[lines.count - 1].append(copy)
+                }
+            }
+            for (index, line) in lines.enumerated() {
+                if index > 0 { add("\n") }
+                add(prefix)
+                guard addLine(line) else { return false }
+            }
+            return true
+        }
+
+        private mutating func addLine(_ inlines: [MessageHTML.Inline]) -> Bool {
+            let marks = inlines.map(EditorRoundTrip.marks)
+            var open: [Mark] = []
+            func close(to count: Int) {
+                while open.count > count { add(open.removeLast().markers.1) }
+            }
+            /// How many pieces in a row, from this one, have the mark. Longer goes outside.
+            func reach(_ mark: Mark, from index: Int) -> Int {
+                var end = index
+                // ponytail: looks ahead at most 64 pieces, so that a hostile line stays linear.
+                while end < marks.count, end < index + 64, marks[end].contains(mark) { end += 1 }
+                return end - index
+            }
+            for (index, inline) in inlines.enumerated() {
+                close(to: open.firstIndex { !marks[index].contains($0) } ?? open.count)
+                let new = marks[index].filter { !open.contains($0) }.enumerated()
+                    .map { (mark: $0.element, order: $0.offset, reach: reach($0.element, from: index)) }
+                    .sorted { $0.reach != $1.reach ? $0.reach > $1.reach : $0.order < $1.order }
+                for entry in new {
+                    add(entry.mark.markers.0)
+                    open.append(entry.mark)
+                }
+                guard addContent(inline) else { return false }
+            }
+            close(to: 0)
+            return true
+        }
+
+        private mutating func addContent(_ inline: MessageHTML.Inline) -> Bool {
+            if inline.isCode {
+                guard inline.target == nil, !inline.text.isEmpty, !inline.text.contains("`") else { return false }
+                add("`\(inline.text)`")
+                return true
+            }
+            let mention: (kind: Mention.Kind, id: String, sigil: String)? = switch inline.target {
+            case .user(let id): (.user, id, "@")
+            case .channel(let id): (.channel, id, "#")
+            case .link, nil: nil
+            }
+            if let mention {
+                guard inline.text.hasPrefix(mention.sigil), inline.text.count > 1 else { return false }
+                mentions.append(Mention(
+                    kind: mention.kind, id: mention.id, label: String(inline.text.dropFirst()),
+                    range: NSRange(location: length, length: inline.text.utf16.count)))
+            }
+            add(inline.text)
+            return true
+        }
     }
 
     static func equal(_ lhs: [MessageHTML.Block], _ rhs: [MessageHTML.Block]) -> Bool {
@@ -1193,24 +1238,20 @@ private enum EditorRoundTrip {
 
     /// Splits `<br>` newlines inside `.paragraph` blocks into separate `.paragraph` blocks so Shift+Enter
     /// line breaks match composer newlines while preserving empty blank lines and code blocks verbatim.
-    private static func normalize(_ blocks: [MessageHTML.Block]) -> [MessageHTML.Block] {
+    private static func normalize(_ blocks: [MessageHTML.Block], isRoot: Bool = true) -> [MessageHTML.Block] {
         var result: [MessageHTML.Block] = []
         result.reserveCapacity(blocks.count)
         for block in blocks {
-            guard case .paragraph(let inlines) = block else {
-                result.append(block)
+            if case .quote(let inner) = block {
+                result.append(.quote(normalize(inner, isRoot: false)))
                 continue
             }
-            if !inlines.contains(where: { $0.text.contains("\n") }) {
+            guard case .paragraph(let inlines) = block else {
                 result.append(block)
                 continue
             }
             var current: [MessageHTML.Inline] = []
             for inline in inlines {
-                if !inline.text.contains("\n") {
-                    current.append(inline)
-                    continue
-                }
                 let parts = inline.text.split(separator: "\n", omittingEmptySubsequences: false)
                 for (partIndex, part) in parts.enumerated() {
                     if partIndex > 0 {
@@ -1220,11 +1261,7 @@ private enum EditorRoundTrip {
                     if !part.isEmpty {
                         var copy = inline
                         copy.text = String(part)
-                        if let last = current.last,
-                           last.isBold == copy.isBold, last.isItalic == copy.isItalic,
-                           last.isStruck == copy.isStruck, last.isUnderlined == copy.isUnderlined,
-                           last.isCode == copy.isCode, last.isSpoiler == copy.isSpoiler,
-                           last.target == copy.target {
+                        if let last = current.last, last.hasSameStyle(as: copy) {
                             current[current.count - 1].text += copy.text
                         } else {
                             current.append(copy)
@@ -1234,7 +1271,7 @@ private enum EditorRoundTrip {
             }
             result.append(.paragraph(current))
         }
-        while result.last == .paragraph([]) { result.removeLast() }
+        while isRoot, result.last == .paragraph([]) { result.removeLast() }
         return result
     }
 }

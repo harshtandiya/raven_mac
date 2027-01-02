@@ -129,6 +129,7 @@ final class Session {
     var busyPollIDs: Set<String> = []
     let pollQueue = PollQueue()
     let gifs = GifState()
+    let formatting = FormatState()
     var unreadThreads: [String: Int] = [:]
     var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }

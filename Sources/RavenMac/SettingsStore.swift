@@ -11,6 +11,7 @@ enum LocalSettings {
     static let appearanceKey = "appearance"
     static let paneKey = "settingsPane"
     static let returnKey = "returnAddsLine"
+    static let formatBarKey = "formatBar"
     static let reactionsKey = "quickReactions"
     static let defaultReactions = "👍 ✅ 👀 🎉"
     /// A test run has a place of its own, so that it cannot change what someone chose. One per process, in the

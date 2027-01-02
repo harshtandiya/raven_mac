@@ -74,6 +74,7 @@ public struct Mention: Sendable, Hashable, Codable {
 
     /// Trims leading and trailing whitespace/newlines while keeping mention UTF-16 ranges aligned.
     public static func trimming(_ text: String, mentions: [Mention]) -> (text: String, mentions: [Mention]) {
+        let text = Formatting.droppingEmptyLastItem(text)
         guard !text.isEmpty else { return ("", []) }
         var leading = 0
         for character in text {

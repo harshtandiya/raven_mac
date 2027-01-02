@@ -388,6 +388,14 @@ struct UIScene {
                 Mention(kind: .user, id: "u2", label: "Carol Danvers", range: (text as NSString).range(of: "@Carol Danvers")),
             ])
         },
+        view("composer-formatted", "every format in the composer, with the format bar", width: 560, height: 250) {
+            SelfTest.formattedComposerScene(showsBar: true)
+        },
+        view("composer-format-bar-hidden", "the same text without the format bar", width: 560, height: 210) {
+            SelfTest.formattedComposerScene(showsBar: false)
+        },
+        view("message-formatted", "the same as a sent message", width: 560, height: 210) { SelfTest.formattedMessageScene() },
+        view("link-form", "what Link… shows on a link that is there", width: 300, height: 130) { SelfTest.linkFormScene() },
         view("edit-bar", "composer editing a message", width: 560, height: 150) {
             SelfTest.editingScene()
         },

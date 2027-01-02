@@ -18,6 +18,8 @@ struct ChatTextView: NSViewRepresentable {
     var mentionIndex: MentionIndex?
     var workspaceName: (String?) -> String? = { $0 }
     var popup: MentionPopupPresenter?
+    /// Says what the caret is in, for the format bar. Nil while the bar is hidden.
+    var onFormats: ((Set<FormatCommand>) -> Void)?
     var onFocus: () -> Void = {}
     var onBlur: () -> Void = {}
     var onPasteFiles: ([URL]) -> Void = { _ in }
@@ -39,6 +41,7 @@ struct ChatTextView: NSViewRepresentable {
         mentionIndex: MentionIndex? = nil,
         workspaceName: @escaping (String?) -> String? = { $0 },
         popup: MentionPopupPresenter? = nil,
+        onFormats: ((Set<FormatCommand>) -> Void)? = nil,
         onFocus: @escaping () -> Void = {},
         onBlur: @escaping () -> Void = {},
         onPasteFiles: @escaping ([URL]) -> Void = { _ in },
@@ -57,6 +60,7 @@ struct ChatTextView: NSViewRepresentable {
         self.mentionIndex = mentionIndex
         self.workspaceName = workspaceName
         self.popup = popup
+        self.onFormats = onFormats
         self.onFocus = onFocus
         self.onBlur = onBlur
         self.onPasteFiles = onPasteFiles
@@ -66,6 +70,9 @@ struct ChatTextView: NSViewRepresentable {
     }
 
     static let fontSize: CGFloat = 14
+    static var plainAttributes: [NSAttributedString.Key: Any] {
+        [.font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: NSColor.labelColor]
+    }
     private let maxHeight: CGFloat = 180
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -77,7 +84,8 @@ struct ChatTextView: NSViewRepresentable {
         var lastEditResetToken = 0
         /// Trigger range dismissed with Esc, so the list stays closed until the token or caret changes.
         var dismissedRange: NSRange?
-        var isInsertingMention = false
+        /// A change of our own is going in, which has moved the mentions already.
+        var isApplying = false
         weak var textView: InputTextView?
 
         init(_ parent: ChatTextView) {
@@ -90,7 +98,7 @@ struct ChatTextView: NSViewRepresentable {
 
         func textView(_ view: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
             guard let replacementString else { return true }
-            guard !isInsertingMention else { return true }
+            guard !isApplying else { return true }
             let undo = view.undoManager
             if undo?.isUndoing != true, undo?.isRedoing != true {
                 let previous = mentions
@@ -115,13 +123,17 @@ struct ChatTextView: NSViewRepresentable {
             }
             applyMentionStyling(in: view)
             updateMentionTrigger(in: view)
+            reportFormats(in: view)
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let view = notification.object as? InputTextView else { return }
             // Ignore selection callbacks fired before text updates flush.
             guard view.string == draft || view.hasMarkedText() else { return }
+            // What is typed next is plain, whatever the character before it looks like.
+            if !view.hasMarkedText() { view.typingAttributes = ChatTextView.plainAttributes }
             updateMentionTrigger(in: view)
+            reportFormats(in: view)
         }
 
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -142,7 +154,7 @@ struct ChatTextView: NSViewRepresentable {
                 case #selector(NSResponder.insertNewline(_:)):
                     if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
                         popup.close()
-                        view.insertNewlineIgnoringFieldEditor(nil)
+                        addLine(in: view)
                         return true
                     }
                     if popup.pickSelected() { return true }
@@ -176,13 +188,99 @@ struct ChatTextView: NSViewRepresentable {
             let addsLine = selector == #selector(NSResponder.insertNewline)
                 && (LocalSettings.returnAddsLine || NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
             if addsLine {
-                view.insertNewlineIgnoringFieldEditor(nil)
+                addLine(in: view)
                 return true
             }
             if selector == #selector(NSResponder.moveUp(_:)), !view.string.isEmpty {
                 return false
             }
             return parent.onCommand(selector)
+        }
+
+        private func addLine(in view: NSTextView) {
+            if let change = FormatCommands.newLine(text: view.string, selection: view.selectedRange(), mentions: mentions) {
+                apply(change, in: view)
+            } else {
+                view.insertNewlineIgnoringFieldEditor(nil)
+            }
+        }
+
+        func format(_ command: FormatCommand, in view: NSTextView) {
+            guard !view.hasMarkedText() else { return }
+            guard let change = FormatCommands.toggle(command, text: view.string, selection: view.selectedRange(), mentions: mentions)
+            else { return NSSound.beep() }
+            apply(change, in: view)
+        }
+
+        /// One step to undo, with the mentions moved along.
+        func apply(_ change: TextChange, in view: NSTextView) {
+            let previous = mentions
+            let result = change.applied(to: view.string, mentions: previous)
+            // One replacement, from the first edit to the last.
+            guard let start = change.edits.map(\.range.location).min(),
+                  let end = change.edits.map({ NSMaxRange($0.range) }).max() else { return }
+            let range = NSRange(location: start, length: end - start)
+            let length = (result.text as NSString).length - (view.string as NSString).length + range.length
+            let replacement = (result.text as NSString).substring(with: NSRange(location: start, length: length))
+            view.breakUndoCoalescing()
+            isApplying = true
+            defer { isApplying = false }
+            guard view.shouldChangeText(in: range, replacementString: replacement) else { return }
+            if result.mentions != previous {
+                registerUndo(on: view, restoring: previous)
+                mentions = result.mentions
+                parent.mentions = result.mentions
+            }
+            view.replaceCharacters(in: range, with: replacement)
+            view.setSelectedRange(change.selection)
+            view.didChangeText()
+            view.breakUndoCoalescing()
+        }
+
+        func reportFormats(in view: NSTextView) {
+            guard let report = parent.onFormats, !view.hasMarkedText() else { return }
+            let active = FormatCommands.active(text: view.string, selection: view.selectedRange(), mentions: mentions)
+            // Later: AppKit can say so in the middle of a view update.
+            Task { report(active) }
+        }
+
+        /// Bold, italic and the rest, on the text itself. Only attributes: the string, the selection and the undo
+        /// stack stay. An input method's half-written text is left alone.
+        func applyFormatStyling(in view: NSTextView) {
+            guard !view.hasMarkedText(), let storage = view.textStorage else { return }
+            let spans = Formatting.spans(in: view.string, mentions: mentions)
+            let total = storage.length
+            storage.beginEditing()
+            storage.setAttributes(ChatTextView.plainAttributes, range: NSRange(location: 0, length: total))
+            func add(_ key: NSAttributedString.Key, _ value: Any, _ range: NSRange) {
+                guard NSMaxRange(range) <= total else { return }
+                storage.addAttribute(key, value: value, range: range)
+            }
+            func addTrait(_ trait: NSFontTraitMask, _ range: NSRange) {
+                guard NSMaxRange(range) <= total else { return }
+                storage.enumerateAttribute(.font, in: range) { font, run, _ in
+                    guard let font = font as? NSFont else { return }
+                    storage.addAttribute(.font, value: NSFontManager.shared.convert(font, toHaveTrait: trait), range: run)
+                }
+            }
+            for span in spans {
+                let content = span.content
+                switch span.style {
+                case .bold: addTrait(.boldFontMask, content)
+                case .italic: addTrait(.italicFontMask, content)
+                case .underline: add(.underlineStyle, NSUnderlineStyle.single.rawValue, content)
+                case .strikethrough: add(.strikethroughStyle, NSUnderlineStyle.single.rawValue, content)
+                case .highlight: add(.backgroundColor, NSColor(Theme.highlight), content)
+                case .spoiler: add(.backgroundColor, NSColor(Theme.border), content)
+                case .link: add(.foregroundColor, NSColor.linkColor, content)
+                case .quote: add(.foregroundColor, NSColor.secondaryLabelColor, content)
+                case .code, .codeBlock, .bullet, .number: break
+                }
+            }
+            // Last, so that a marker inside a quote or a link is dim too.
+            for marker in spans.flatMap(\.markers) { add(.foregroundColor, NSColor.tertiaryLabelColor, marker) }
+            storage.endEditing()
+            view.typingAttributes = ChatTextView.plainAttributes
         }
 
         func insertPicked(_ candidate: MentionCandidate, replacing triggerRange: NSRange, in view: InputTextView) {
@@ -199,8 +297,8 @@ struct ChatTextView: NSViewRepresentable {
             )
 
             view.breakUndoCoalescing()
-            isInsertingMention = true
-            defer { isInsertingMention = false }
+            isApplying = true
+            defer { isApplying = false }
             if view.shouldChangeText(in: triggerRange, replacementString: replacement) {
                 registerUndo(on: view, restoring: previous)
                 view.replaceCharacters(in: triggerRange, with: replacement)
@@ -288,6 +386,7 @@ struct ChatTextView: NSViewRepresentable {
         }
 
         func applyMentionStyling(in view: NSTextView) {
+            applyFormatStyling(in: view)
             guard let layout = view.layoutManager else { return }
             let total = (view.string as NSString).length
             let whole = NSRange(location: 0, length: total)
@@ -410,6 +509,7 @@ struct ChatTextView: NSViewRepresentable {
         }
         context.coordinator.applyMentionStyling(in: view)
         context.coordinator.draft = text
+        context.coordinator.reportFormats(in: view)
         // Later, because the view that gives up the focus may still be going away.
         if hasNewFocus { Task { if view.wantsFocus() { view.takeFocus() } } }
         if wantsInsertAt { Task { context.coordinator.insertAtTrigger(in: view) } }
@@ -419,7 +519,8 @@ struct ChatTextView: NSViewRepresentable {
         guard let view = nsView.documentView as? NSTextView,
               let width = proposal.width, width > 0, width.isFinite else { return nil }
         // Measured aside: SwiftUI also asks for widths it does not use, and the view's own text must not wrap at those.
-        let storage = NSTextStorage(string: view.string, attributes: [.font: NSFont.systemFont(ofSize: Self.fontSize)])
+        // With its styles: bold takes more room.
+        let storage = NSTextStorage(attributedString: view.textStorage ?? NSAttributedString())
         let layout = NSLayoutManager()
         let container = NSTextContainer(size: NSSize(width: width, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
@@ -534,7 +635,11 @@ final class InputTextView: NSTextView {
         case .image(let image):
             onPasteImage(image)
         case .text:
-            if pasteboard === NSPasteboard.general {
+            if let input = delegate as? ChatTextView.Coordinator, !hasMarkedText(),
+               let string = pasteboard.string(forType: .string),
+               let change = FormatCommands.pastedLink(string, text: self.string, selection: selectedRange(), mentions: input.mentions) {
+                input.apply(change, in: self)
+            } else if pasteboard === NSPasteboard.general {
                 super.pasteAsPlainText(nil)
             } else if let text = pasteboard.string(forType: .string) {
                 insertText(text, replacementRange: selectedRange())

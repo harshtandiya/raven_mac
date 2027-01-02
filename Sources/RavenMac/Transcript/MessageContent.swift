@@ -312,6 +312,7 @@ private struct InlineStyle {
         }
         if inline.isStruck { run.strikethroughStyle = .single }
         if inline.isUnderlined { run.underlineStyle = .single }
+        if inline.isHighlighted { run.backgroundColor = Theme.highlight }
         switch inline.target {
         case nil: break
         case .link(let url):
@@ -329,7 +330,7 @@ private struct InlineStyle {
             run.characters = AttributedString(model.channelNames[id].map { "#" + $0 } ?? inline.text).characters
             run.foregroundColor = .primary
             font = font.weight(.medium)
-            run.backgroundColor = Theme.fill
+            if !inline.isHighlighted { run.backgroundColor = Theme.fill }
             run.link = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
                 .flatMap { URL(string: "\(Self.channelScheme):\($0)") }
         }

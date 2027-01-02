@@ -23,6 +23,7 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) { FileMenuItems(model: model) }
         CommandGroup(after: .textEditing) { FindMenuItems(model: model) }
         CommandGroup(after: .sidebar) { ViewMenuItems(model: model) }
+        CommandMenu("Format") { FormatMenuItems(model: model) }
         CommandMenu("Conversation") { ConversationMenuItems(model: model) }
         CommandMenu("Go") { GoMenuItems(model: model) }
         CommandGroup(replacing: .help) { HelpMenuItems() }
@@ -89,6 +90,30 @@ struct ViewMenuItems: View {
             model.session?.notificationUnreadOnly = $0
         })
         .disabled(model.session?.area != .notifications)
+    }
+}
+
+/// The marks of the composer used last.
+struct FormatMenuItems: View {
+    let model: AppModel
+    @AppStorage(LocalSettings.formatBarKey, store: LocalSettings.store) private var showsFormatBar = false
+
+    var body: some View {
+        commands([.bold, .italic, .underline, .strikethrough, .highlight, .spoiler, .code])
+        Divider()
+        commands([.bulletList, .numberedList, .quote])
+        Divider()
+        ComposerCommand(model: model, title: "Link…") { $0.editLink(in: $1) }
+            .keyboardShortcut("u", modifiers: [.command, .shift])
+        Divider()
+        Button(showsFormatBar ? "Hide Formatting Bar" : "Show Formatting Bar") { showsFormatBar.toggle() }
+    }
+
+    private func commands(_ commands: [FormatCommand]) -> some View {
+        ForEach(commands, id: \.self) { command in
+            ComposerCommand(model: model, title: command.title) { $0.format(command, in: $1) }
+                .keyboardShortcut(command.shortcut)
+        }
     }
 }
 
