@@ -69,6 +69,14 @@ The hover toolbar has the four quick reactions, then "Add Reaction", which opens
 - Editing and deleting my messages: own sent messages in channels/threads I am a member of show Edit in the hover toolbar (when lossless) and Edit / Edit on the Web… and Delete… in the menu. ↑ in an empty composer edits my last message only if it is editable. Editing uses the composer with an "Editing message" bar, Save in place of Send, and a marked row; the previous draft (reply, mentions, future staged files) is saved per conversation and restored on save or cancel. Saving empty plain text asks to delete via a system alert where Delete is destructive and not the default. While editing, files cannot be added (paperclip and drop are off, paste says why), and Reply is kept for the draft that comes back. Clicking a reply quote scrolls to it without hanging when the original was deleted.
 - No animation on things done from the keyboard. Respect Reduce Motion, Increase Contrast and both appearances.
 
+## Settings
+
+A window of its own (`⌘,`), laid out as System Settings: 860 × 640, at least 700 × 460, resizable, no full screen.
+
+- **Sidebar**, 200 pt, not foldable: a search field, then Profile, General, Appearance, Channels, Notifications and Account, each with a white symbol on a colored square.
+- **Search** finds a pane by its title or by the name of a setting in it (and a few other words, such as "sound"), and lists those names under the pane. Choosing either opens the pane, Return opens the first, Esc clears, `⌘F` puts the keyboard in the field. Logged out, it lists no setting that is not shown then.
+- **Pane**: Back and Forward (`⌘[`, `⌘]`, also Go in the menu bar) through the panes seen in this window, the title in the middle of the strip, and under it a grouped form, no wider than reads well. In front, Settings has `⌘[` and `⌘F`; Close Thread and Find in the main window do not.
+
 ## Contract
 
 Names and types below are fixed. Extra members are fine.

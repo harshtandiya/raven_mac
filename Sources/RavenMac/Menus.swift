@@ -16,6 +16,10 @@ struct AppCommands: Commands {
                 Task { await model.updates.check(isAsked: true) }
             }
         }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…", systemImage: "gearshape") { openWindow(id: SettingsView.windowID) }
+                .keyboardShortcut(",")
+        }
         CommandGroup(replacing: .newItem) { FileMenuItems(model: model) }
         CommandGroup(after: .textEditing) { FindMenuItems(model: model) }
         CommandGroup(after: .sidebar) { ViewMenuItems(model: model) }
@@ -49,8 +53,16 @@ struct FindMenuItems: View {
     let model: AppModel
 
     var body: some View {
-        SessionCommand(model: model, title: "Find…") { $0.focusSearchField() }
-            .keyboardShortcut("f")
+        Button("Find…") {
+            if model.settingsNavigation.isInFront {
+                model.settingsNavigation.findRequests += 1
+            } else {
+                model.openMainWindow()
+                model.session?.focusSearchField()
+            }
+        }
+        .keyboardShortcut("f")
+        .disabled(!model.settingsNavigation.isInFront && model.session == nil)
         SessionCommand(model: model, title: "Find in Conversation…") { $0.searchInCurrentConversation() }
             .keyboardShortcut("f", modifiers: [.command, .shift])
     }
@@ -143,9 +155,18 @@ struct GoMenuItems: View {
         SessionCommand(model: model, title: "Jump to Latest Message", isEnabled: \.canJumpToLatest) {
             if let id = $0.activeComposerID { $0.jumpToLatest(in: id) }
         }
+        // ⌘[ is Back while Settings is in front. One item has it at a time.
+        let settings = model.settingsNavigation
         Button("Close Thread") { model.session?.closeThread() }
-            .keyboardShortcut("[")
+            .keyboardShortcut(settings.isInFront ? nil : KeyboardShortcut("["))
             .disabled(model.session?.thread == nil || model.session?.selectedID == nil)
+        Divider()
+        Button("Back", action: settings.goBack)
+            .keyboardShortcut(settings.isInFront ? KeyboardShortcut("[") : nil)
+            .disabled(!settings.isInFront || settings.back.isEmpty)
+        Button("Forward", action: settings.goForward)
+            .keyboardShortcut(settings.isInFront ? KeyboardShortcut("]") : nil)
+            .disabled(!settings.isInFront || settings.forward.isEmpty)
     }
 
     private func area(_ area: Area, _ title: String, _ key: Character) -> some View {

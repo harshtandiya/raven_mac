@@ -13,37 +13,65 @@ extension SelfTest {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The Settings window as the app's scene makes it, off screen: for the scenes and the checks.
+    /// `model` has a login unless `isLoggedOut`, and its account load never ends, so the values stay as made up here.
+    static func settingsWindow(
+        _ kind: SettingsPane.Kind, model: AppModel = AppModel(), isFailing: Bool = false, isLoggedOut: Bool = false,
+        loginItem: SMAppService.Status = .notRegistered, size: CGSize = CGSize(width: 860, height: 640),
+        appearance: NSAppearance.Name = .aqua
+    ) -> (NSWindow, NSHostingView<AnyView>)? {
+        clearLocalSettings()
+        LocalSettings.store.set(kind.rawValue, forKey: LocalSettings.paneKey)
+        if !isLoggedOut {
+            let session = settingsSession()
+            if isFailing {
+                session.account.profile.fullName = "Maximiliane प्रिया Featherstonehaugh-Cholmondeley of the Very Long Name"
+                session.account.profile.imagePath = "/files/none.png"
+                session.account.setErrorsForChecks([
+                    "full_name": "Your name can't be empty.",
+                    "availability_status": "Can't reach the site. Check the address and your connection.",
+                    AccountStore.photoKey: "File size exceeded the maximum allowed size of 10.0 MB",
+                ], loadError: "Couldn't get your settings from the site. Can't reach the site. Check the address and your connection.")
+            }
+            model.showForChecks(session)
+        }
+        model.loginItem.system.status = { loginItem }
+
+        let window = OffscreenWindow(
+            contentRect: NSRect(x: -30000, y: -30000, width: size.width, height: size.height),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.toolbarStyle = .unified
+        window.animationBehavior = .none
+        window.appearance = NSAppearance(named: appearance)
+        let host = NSHostingView(rootView: AnyView(SettingsView(model: model)))
+        host.sceneBridgingOptions = .all
+        window.contentView = host
+        window.setContentSize(size)
+        window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+        window.orderFrontRegardless()
+        guard window.screen == nil else {
+            window.orderOut(nil)
+            check("settings: the window stays off screen", false)
+            return nil
+        }
+        return (window, host)
+    }
+
     private static func settingsSession() -> Session {
-        let session = syntheticSession()
+        let client = FakeSite.client()
+        FakeSite.hold("get_current_raven_user")
+        let session = syntheticSession(client: client)
         session.account.profile = Profile(
             id: "u0", fullName: "Alice Tester", availability: .away, status: "In a review until 3",
             phone: "+91 98765 43210", is24Hour: false, onlyRecentChannels: true)
         return session
     }
 
-    /// One tab, for the scenes.
-    static func settingsPane(
-        _ kind: SettingsPane.Kind, isFailing: Bool = false, isLoggedOut: Bool = false,
-        loginItem: SMAppService.Status = .notRegistered
-    ) -> SettingsPane {
-        clearLocalSettings()
-        let session = settingsSession()
-        if isFailing {
-            session.account.profile.fullName = "Maximiliane प्रिया Featherstonehaugh-Cholmondeley of the Very Long Name"
-            session.account.profile.imagePath = "/files/none.png"
-            session.account.setErrorsForChecks([
-                "full_name": "Your name can't be empty.",
-                "availability_status": "Can't reach the site. Check the address and your connection.",
-                AccountStore.photoKey: "File size exceeded the maximum allowed size of 10.0 MB",
-            ], loadError: "Couldn't get your settings from the site. Can't reach the site. Check the address and your connection.")
-        }
-        let model = AppModel()
-        model.loginItem.system.status = { loginItem }
-        return SettingsPane(kind: kind, model: model, session: isLoggedOut ? nil : session)
-    }
-
     private static func clearLocalSettings() {
-        for key in [LocalSettings.appearanceKey, LocalSettings.returnKey, LocalSettings.reactionsKey] {
+        for key in [LocalSettings.appearanceKey, LocalSettings.returnKey, LocalSettings.reactionsKey, LocalSettings.paneKey] {
             LocalSettings.store.removeObject(forKey: key)
         }
     }
@@ -60,6 +88,160 @@ extension SelfTest {
         checkSettingsAppearance()
         checkSettingsChannels()
         checkSettingsListing()
+        checkSettingsSearch()
+        await checkSettingsNames()
+        await checkSettingsWindow()
+        await checkSettingsTextSaves()
+        LocalSettings.store.removeObject(forKey: LocalSettings.paneKey)
+    }
+
+    private static func checkSettingsSearch() {
+        typealias Kind = SettingsPane.Kind
+        check("settings: the panes and their order", Kind.allCases.map(\.title)
+            == ["Profile", "General", "Appearance", "Channels", "Notifications", "Account"])
+        func found(_ query: String, isLoggedIn: Bool = true) -> [String] {
+            Kind.found(query, isLoggedIn: isLoggedIn).map { ([$0.kind.title] + $0.settings).joined(separator: " / ") }
+        }
+        check("settings: nothing typed finds every pane, and no setting", found("  ") == Kind.allCases.map(\.title))
+        check("settings: a pane by its title", found("appear") == ["Appearance / Appearance"] && found("PROF") == ["Profile"])
+        check("settings: a pane by a setting in it", found("receipts") == ["General / Send read receipts"]
+            && found("login") == ["General / Open Raven at login"]
+            && found("sound") == ["Notifications / Notify me about direct messages, mentions and thread replies"])
+        check("settings: a search that finds nothing", found("printer").isEmpty)
+        check("settings: logged out, no setting that is not there then", found("receipts", isLoggedIn: false).isEmpty
+            && found("time format", isLoggedIn: false).isEmpty && found("phone", isLoggedIn: false).isEmpty
+            && found("channels", isLoggedIn: false) == ["Channels"]
+            && found("login", isLoggedIn: false) == ["General / Open Raven at login"])
+    }
+
+    /// All the words on screen, as VoiceOver finds them.
+    private static func words(_ view: NSView) -> [String] {
+        accessibilityElements(view).flatMap { element in
+            ["accessibilityTitle", "accessibilityLabel", "accessibilityValue"].compactMap { key in
+                guard element.responds(to: NSSelectorFromString(key)) else { return nil }
+                let value = element.value(forKey: key)
+                return (value as? NSAttributedString)?.string ?? value as? String
+            }
+        }
+    }
+
+    /// Search knows the names of the settings by itself, so each is looked for on its pane.
+    private static func checkSettingsNames() async {
+        askAsVoiceOver()
+        for kind in SettingsPane.Kind.allCases {
+            guard let (window, host) = settingsWindow(kind, size: CGSize(width: 860, height: 1000)) else { return }
+            func missing() -> [String] {
+                // Not the sidebar, whose rows would pass for a setting of the same name.
+                let shown = views(NSSplitView.self, in: host).first?.arrangedSubviews.last.map(words) ?? []
+                return kind.settings.map(\.name).filter { name in !shown.contains { $0.contains(name) } }
+            }
+            await wait(until: { missing().isEmpty })
+            check("settings: what search names is on the \(kind.title) pane", missing().isEmpty)
+            if !missing().isEmpty { print("      missing: \(missing())") }
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+    }
+
+    /// The sidebar, search, back and forward, in the real window.
+    private static func checkSettingsWindow() async {
+        let model = AppModel()
+        guard let (window, host) = settingsWindow(.profile, model: model) else { return }
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        let navigation = model.settingsNavigation
+        let stored = { LocalSettings.store.string(forKey: LocalSettings.paneKey) }
+        func list() -> NSTableView? { views(NSTableView.self, in: host).first }
+        func shows(_ title: String, back: [SettingsPane.Kind], forward: [SettingsPane.Kind]) -> Bool {
+            window.title == title && navigation.back == back && navigation.forward == forward
+        }
+        await wait("settings: opens on the last pane, with nowhere to go") {
+            shows("Profile", back: [], forward: []) && list()?.numberOfRows == 6 && list()?.selectedRow == 0
+        }
+
+        list()?.selectRowIndexes([3], byExtendingSelection: false)
+        await wait("settings: a row of the sidebar opens its pane") {
+            stored() == "channels" && shows("Channels", back: [.profile], forward: [])
+        }
+        // As the user menu does.
+        LocalSettings.store.set("account", forKey: LocalSettings.paneKey)
+        await wait("settings: a pane chosen from outside shows in the open window") {
+            shows("Account", back: [.profile, .channels], forward: []) && list()?.selectedRow == 5
+        }
+        navigation.goBack()
+        await wait("settings: Back") { stored() == "channels" && shows("Channels", back: [.profile], forward: [.account]) }
+        navigation.goBack()
+        await wait("settings: Back to the first") { shows("Profile", back: [], forward: [.channels, .account].reversed()) }
+        navigation.goForward()
+        await wait("settings: Forward") { shows("Channels", back: [.profile], forward: [.account]) }
+        LocalSettings.store.set("general", forKey: LocalSettings.paneKey)
+        await wait("settings: a new pane ends what was forward") { shows("General", back: [.profile, .channels], forward: []) }
+        navigation.goForward()
+        check("settings: Forward with nowhere to go does nothing", stored() == "general")
+        LocalSettings.store.set("sound", forKey: LocalSettings.paneKey)
+        await wait("settings: a pane that is not there opens Profile") { window.title == "Profile" }
+
+        // A window off screen is never the key one, so the view is told that it is, as SwiftUI tells the front window.
+        check("settings: behind, the menu bar is not told", !navigation.isInFront)
+        lookKey(window)
+        host.rootView = AnyView(SettingsView(model: model).environment(\.appearsActive, true))
+        await wait("settings: in front, the menu bar knows") { navigation.isInFront }
+        navigation.findRequests += 1
+        func editor() -> NSTextView? { searchFieldOfSettings(window)?.currentEditor() as? NSTextView }
+        await wait("settings: Find puts the keyboard into the search field") {
+            editor() != nil && window.firstResponder === editor()
+        }
+        check("settings: text goes into the search field", await typeInSettings("receipts", into: window))
+        await wait("settings: the pane and the setting it was found by") { list()?.numberOfRows == 2 }
+        editor()?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        await wait("settings: Return opens the first") { stored() == "general" && window.title == "General" }
+        _ = await typeInSettings("login", into: window)
+        await wait(until: { list()?.numberOfRows == 2 })
+        LocalSettings.store.set("account", forKey: LocalSettings.paneKey)
+        await wait(until: { window.title == "Account" })
+        list()?.selectRowIndexes([1], byExtendingSelection: false)
+        await wait("settings: the setting's row opens its pane too") { window.title == "General" }
+        _ = window.makeFirstResponder(searchFieldOfSettings(window))
+        editor()?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        await wait("settings: Esc clears the search") {
+            searchFieldOfSettings(window)?.stringValue.isEmpty == true && list()?.numberOfRows == 6
+        }
+    }
+
+    /// What was typed and not sent with Return is saved when the pane goes.
+    private static func checkSettingsTextSaves() async {
+        let model = AppModel()
+        guard let (window, host) = settingsWindow(.profile, model: model), let session = model.session else { return }
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+            session.stop()
+        }
+        func name() -> NSTextField? { views(NSTextField.self, in: host).first { $0.isEditable && $0.stringValue == "Alice Tester" } }
+        await wait(until: { name() != nil })
+        guard let field = name(), window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView
+        else { return check("settings: a name to type into", false) }
+        editor.insertText("Alice Liddell", replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        check("settings: typing saves nothing yet", session.account.profile.fullName == "Alice Tester")
+        LocalSettings.store.set("channels", forKey: LocalSettings.paneKey)
+        await wait("settings: leaving the pane saves what was typed") { session.account.profile.fullName == "Alice Liddell" }
+    }
+
+    /// The sidebar's search field, which `.searchable` makes. Off screen it may sit in the window's frame.
+    static func searchFieldOfSettings(_ window: NSWindow) -> NSSearchField? {
+        window.contentView?.superview.flatMap { views(NSSearchField.self, in: $0).first }
+    }
+
+    /// Typed as the keyboard would.
+    static func typeInSettings(_ text: String, into window: NSWindow) async -> Bool {
+        await wait(until: { searchFieldOfSettings(window) != nil })
+        guard let field = searchFieldOfSettings(window), window.makeFirstResponder(field),
+              let editor = field.currentEditor() as? NSTextView
+        else { return false }
+        editor.insertText(text, replacementRange: NSRange(location: 0, length: editor.string.utf16.count))
+        return true
     }
 
     private static func room(_ id: String, _ day: Int, kind: Channel.Kind = .public, isMember: Bool = true) -> Channel {

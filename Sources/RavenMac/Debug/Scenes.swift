@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import RavenKit
+import ServiceManagement
 import SwiftUI
 
 /// A named state of the app, drawn off screen with made-up data. `scripts/ui.sh` draws them by name,
@@ -373,23 +374,20 @@ struct UIScene {
             return StatusBar(session: session)
         },
 
-        view("settings-profile", "Settings, Profile", width: 500, height: 410) { SelfTest.settingsPane(.profile) },
-        view("settings-general", "Settings, General", width: 500, height: 590) { SelfTest.settingsPane(.general) },
-        view("settings-login-approval", "Open at login waits for approval, not logged in", width: 500, height: 390) {
-            SelfTest.settingsPane(.general, isLoggedOut: true, loginItem: .requiresApproval)
-        },
-        view("settings-channels", "Settings, Channels", width: 500, height: 270) { SelfTest.settingsPane(.channels) },
-        view("settings-notifications", "Settings, Notifications", width: 500, height: 90) { SelfTest.settingsPane(.notifications) },
-        view("settings-account", "Settings, Account", width: 500, height: 370) { SelfTest.settingsPane(.account) },
-        view("settings-failed", "saves that failed, and a very long name", width: 500, height: 520) {
-            SelfTest.settingsPane(.profile, isFailing: true)
-        },
-        view("settings-logged-out", "Settings, General, not logged in", width: 500, height: 350) {
-            SelfTest.settingsPane(.general, isLoggedOut: true)
-        },
-        view("settings-account-logged-out", "Settings, Account, not logged in", width: 500, height: 90) {
-            SelfTest.settingsPane(.account, isLoggedOut: true)
-        },
+        settings("settings-profile", "Settings, Profile", .profile),
+        settings("settings-general", "Settings, General", .general),
+        settings("settings-appearance", "Settings, Appearance", .appearance),
+        settings("settings-channels", "Settings, Channels", .channels),
+        settings("settings-notifications", "Settings, Notifications", .notifications),
+        settings("settings-account", "Settings, Account", .account),
+        settings("settings-search", "Settings, panes found by their settings", .appearance, search: "re"),
+        settings("settings-search-none", "Settings, a search that finds nothing", .general, search: "printer"),
+        settings("settings-failed", "saves that failed, and a very long name", .profile, isFailing: true),
+        settings("settings-logged-out", "Settings, General, not logged in", .general, isLoggedOut: true),
+        settings("settings-account-logged-out", "Settings, Account, not logged in", .account, isLoggedOut: true),
+        settings("settings-login-approval", "Open at login waits for approval, not logged in", .general, isLoggedOut: true,
+                 loginItem: .requiresApproval),
+        settings("settings-smallest", "Settings at its smallest", .general, size: CGSize(width: 700, height: 460)),
 
         view("poll-single", "unvoted single-choice poll", width: 440, height: 220) {
             SelfTest.pollSceneView(state: .loaded(SelfTest.samplePoll(totalVotes: 0, myVoteIDs: [], votesByOption: [:])))
@@ -579,6 +577,29 @@ struct UIScene {
                 window.orderOut(nil)
                 window.contentView = nil
                 session.stop()
+            }
+        }
+    }
+
+    /// The whole Settings window, as the front window, with `search` typed into its field.
+    private static func settings(
+        _ name: String, _ note: String, _ pane: SettingsPane.Kind, search: String = "", isFailing: Bool = false,
+        isLoggedOut: Bool = false, loginItem: SMAppService.Status = .notRegistered,
+        size: CGSize = CGSize(width: 860, height: 640)
+    ) -> UIScene {
+        UIScene(name: name, note: note, size: size) { size, appearance in
+            guard let (window, host) = SelfTest.settingsWindow(
+                pane, isFailing: isFailing, isLoggedOut: isLoggedOut, loginItem: loginItem, size: size, appearance: appearance)
+            else { return nil }
+            SelfTest.lookKey(window)
+            try? await Task.sleep(for: .milliseconds(200))
+            if !search.isEmpty {
+                guard await SelfTest.typeInSettings(search, into: window) else { return nil }
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            return Stage(window: window, host: host, session: nil) {
+                window.orderOut(nil)
+                window.contentView = nil
             }
         }
     }

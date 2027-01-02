@@ -25,6 +25,14 @@ enum Theme {
     /// The mark on a message that was just jumped to.
     static var reveal = color(0xFFF4D3, 0x292A29)
 
+    /// The squares behind the symbols in the Settings sidebar, muted, each a little darker in the dark.
+    static var tileBlue = color(0x4784B5, 0x3F77A6)
+    static var tileGray = color(0x86868B, 0x737378)
+    static var tileViolet = color(0x726CA8, 0x68639B)
+    static var tileGreen = color(0x35A57B, 0x2F916C)
+    static var tileRose = color(0xC8697A, 0xB65E6E)
+    static var tileOrange = color(0xCE6B45, 0xB9603E)
+
     static var cardRadius: CGFloat = 14
     /// Between a card's edge and the composer in it.
     static let composerInset: CGFloat = 6

@@ -35,6 +35,7 @@ final class AppModel {
     @ObservationIgnored private var passedOn: URL?
     /// Set by the Settings window, which logging out closes.
     @ObservationIgnored weak var settingsWindow: NSWindow?
+    let settingsNavigation = SettingsNavigation()
 
     // What leaves the app. A test run opens no browser and no other app.
     /// The default browser, in a normal tab. False when there is none to open.

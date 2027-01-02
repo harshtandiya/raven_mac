@@ -2,26 +2,65 @@ import RavenKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The Settings window (⌘,). What lives on the site is the same in Raven on the web.
+/// The Settings window (⌘,): the panes in a sidebar, as in System Settings. What lives on the site is the same in
+/// Raven on the web.
 struct SettingsView: View {
+    static let windowID = "settings"
+
     let model: AppModel
     @AppStorage(LocalSettings.paneKey, store: LocalSettings.store) private var pane = SettingsPane.Kind.profile
     @Environment(\.appearsActive) private var appearsActive
+    @ViewState private var query = ""
+    @FocusState private var isSearching: Bool
 
     var body: some View {
-        TabView(selection: $pane) {
-            ForEach(SettingsPane.Kind.allCases, id: \.self) { kind in
-                Tab(kind.title, systemImage: kind.symbol, value: kind) {
-                    SettingsPane(kind: kind, model: model, session: model.session)
+        let navigation = model.settingsNavigation
+        let found = SettingsPane.Kind.found(query, isLoggedIn: model.session != nil)
+        NavigationSplitView(columnVisibility: .constant(.all)) {
+            SettingsSidebar(pane: $pane, query: query, found: found)
+                .searchable(text: $query, placement: .sidebar, prompt: "Search")
+                .searchFocused($isSearching)
+                .toolbar(removing: .sidebarToggle)
+                .navigationSplitViewColumnWidth(200)
+        } detail: {
+            SettingsPane(kind: pane, model: model, session: model.session)
+                .background(NeverFolds())
+                .toolbar {
+                    ToolbarItem(placement: .navigation) {
+                        // Their keys are the menu bar's: Go, Back and Forward.
+                        ControlGroup {
+                            Button("Back", systemImage: "chevron.backward", action: navigation.goBack)
+                                .disabled(navigation.back.isEmpty)
+                                .help("Back")
+                            Button("Forward", systemImage: "chevron.forward", action: navigation.goForward)
+                                .disabled(navigation.forward.isEmpty)
+                                .help("Forward")
+                        }
+                        .controlGroupStyle(.navigation)
+                    }
+                    ToolbarItem(placement: .principal) { Text(pane.title).font(.headline) }
+                        .sharedBackgroundVisibility(.hidden)
                 }
-            }
         }
+        // Out here and not beside `searchable`: from there Return never arrives.
+        .onSubmit(of: .search) {
+            if !query.isEmpty, let first = found.first { pane = first.kind }
+        }
+        .onChange(of: navigation.findRequests) { isSearching = true }
+        .navigationTitle(pane.title)
+        .toolbar(removing: .title)
+        .frame(minWidth: 700, minHeight: 460)
+        .windowFullScreenBehavior(.disabled)
         .background(WindowReader { model.settingsWindow = $0 })
         // When the window opens or comes back: the web may have changed something meanwhile.
         .task(id: model.session.map(ObjectIdentifier.init)) { await model.session?.account.load() }
         .onChange(of: appearsActive) {
             if appearsActive { Task { await model.session?.account.load() } }
         }
+        .onChange(of: appearsActive, initial: true) { navigation.isInFront = appearsActive }
+        .onAppear { navigation.visit(pane) }
+        .onChange(of: pane) { navigation.visit(pane) }
+        .onDisappear { navigation.reset() }
     }
 }
 
@@ -45,26 +84,12 @@ private struct WindowReader: NSViewRepresentable {
     func updateNSView(_ view: Probe, context: Context) {}
 }
 
-/// The content of one tab.
+/// The content of one pane.
 struct SettingsPane: View {
-    enum Kind: String, CaseIterable {
-        case profile, general, channels, notifications, account
-
-        var title: String { rawValue.capitalized }
-        var symbol: String {
-            switch self {
-            case .profile: "person.crop.circle"
-            case .general: "gearshape"
-            case .channels: "number"
-            case .notifications: "bell.badge"
-            case .account: "key"
-            }
-        }
-    }
-
     let kind: Kind
     let model: AppModel
     let session: Session?
+    @ViewState private var width: CGFloat = 0
 
     var body: some View {
         Form {
@@ -81,6 +106,7 @@ struct SettingsPane: View {
             case .profile:
                 if let session { ProfileSettings(session: session) } else { loggedOut }
             case .general: GeneralSettings(account: session?.account, loginItem: model.loginItem)
+            case .appearance: AppearanceSettings(account: session?.account)
             case .channels:
                 if let account = session?.account { ChannelSettings(account: account) } else { loggedOut }
             case .notifications: NotificationSettings(notifier: model.notifier)
@@ -89,8 +115,11 @@ struct SettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 500)
-        .fixedSize(horizontal: false, vertical: true)
+        // Each pane starts at its top, and the text fields of the one before save as they go. The width stays.
+        .id(kind)
+        // In a wide window the sections stay at a width that reads well, and all of it still scrolls.
+        .contentMargins(.horizontal, max(0, (width - 680) / 2), for: .scrollContent)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 
     private var loggedOut: some View {
@@ -201,16 +230,11 @@ private struct CommitField: View {
     }
 }
 
-// MARK: - General
+// MARK: - Appearance
 
-private struct GeneralSettings: View {
-    /// Nil when logged out, and then only what stays on this Mac shows.
+private struct AppearanceSettings: View {
     let account: AccountStore?
-    let loginItem: LoginItem
-    @Environment(\.appearsActive) private var appearsActive
     @AppStorage(LocalSettings.appearanceKey, store: LocalSettings.store) private var appearance = Appearance.automatic
-    @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
-    @AppStorage(Updates.automaticKey, store: LocalSettings.store) private var checksForUpdates = true
 
     var body: some View {
         Section {
@@ -227,6 +251,20 @@ private struct GeneralSettings: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - General
+
+private struct GeneralSettings: View {
+    /// Nil when logged out, and then only what stays on this Mac shows.
+    let account: AccountStore?
+    let loginItem: LoginItem
+    @Environment(\.appearsActive) private var appearsActive
+    @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
+    @AppStorage(Updates.automaticKey, store: LocalSettings.store) private var checksForUpdates = true
+
+    var body: some View {
         Section("Messages") {
             Picker(selection: $returnAddsLine) {
                 Text("Sends the message").tag(false)
@@ -238,12 +276,12 @@ private struct GeneralSettings: View {
             account?.toggle(.readReceipts, "Send read receipts", "When off, you can't see other people's either.")
         }
         if let account {
-            Section {
+            Section("Conversations") {
                 account.toggle(.opensChannel, "Open the last channel automatically")
                 account.toggle(.opensDirectMessage, "Open the last direct message automatically")
             }
         }
-        Section {
+        Section("Startup and Updates") {
             Toggle(isOn: Binding { loginItem.isOn } set: { loginItem.set($0) }) {
                 settingLabel(
                     "Open Raven at login", "It starts in the background, so you get notifications without opening it.",
@@ -257,8 +295,6 @@ private struct GeneralSettings: View {
                     Button("Open System Settings") { loginItem.system.openSettings() }
                 }
             }
-        }
-        Section {
             Toggle(isOn: $checksForUpdates) {
                 settingLabel("Check for updates automatically", "Asks GitHub for the newest version once a day.")
             }

@@ -417,6 +417,8 @@ extension SelfTest {
         let body = posted().last
         check("gif send: text, then the GIF, in one message that quotes",
               body?["text"] as? String == MessageHTML.escape("this one") + gif.html && body?["linked_message"] as? String == quoted.id)
+        // A share still on its way would count as the next part's.
+        await wait("gif send: and its share") { shares() == ["share g1", "share g1"] }
         session.stop()
 
         // A failure, and Retry.
@@ -433,6 +435,7 @@ extension SelfTest {
         FakeSite.answer("send_message", sentReply("s2", in: "general"))
         if let item = failed() { session.retry(item) }
         await wait("gif send: Retry sends it again") { FakeSite.count("send_message") == 2 && session.outbox["general"]?.isEmpty == true }
+        await wait(until: { !shares().isEmpty })
         check("gif send: the same, and the share is told once",
               posted().map { $0["text"] as? String } == [gif.html, gif.html] && shares() == ["share g1"])
         session.stop()

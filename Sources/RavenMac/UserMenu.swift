@@ -7,7 +7,7 @@ struct UserMenu: View {
     let session: Session
     /// Only for logging out. Off screen there is none.
     @Environment(AppModel.self) private var model: AppModel?
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @ViewState private var isHovered = false
     @ViewState private var isConfirmingLogOut = false
 
@@ -16,7 +16,7 @@ struct UserMenu: View {
         let name = "\(session.me.fullName), \(isOnline ? "Online" : "Away")"
         Menu {
             UserMenuItems(
-                session: session, openSettings: { openSettings() }, openURL: { NSWorkspace.shared.open($0) },
+                session: session, openSettings: { openWindow(id: SettingsView.windowID) }, openURL: { NSWorkspace.shared.open($0) },
                 askLogOut: { isConfirmingLogOut = true })
         } label: {
             AvatarView(

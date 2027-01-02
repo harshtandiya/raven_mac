@@ -79,6 +79,33 @@ extension SelfTest {
         checkTabbing()
     }
 
+    /// With Settings in front, ⌘[ is its Back and not the main window's Close Thread, and ⌘F is its search.
+    private static func checkSettingsInFront(_ model: AppModel, _ bar: Bar) async {
+        let navigation = model.settingsNavigation
+        func keys(_ title: String) -> String { items(bar.go).first { $0.title == title }.map(shortcut) ?? "?" }
+        navigation.visit(.profile)
+        navigation.isInFront = true
+        await wait(until: { keys("Back") == "⌘[" && keys("Close Thread").isEmpty })
+        check("menus: Settings in front takes ⌘[ and ⌘]",
+              keys("Back") == "⌘[" && keys("Forward") == "⌘]" && keys("Close Thread").isEmpty)
+        check("menus: with nowhere to go, Back and Forward are dimmed",
+              !enabled(bar.go).contains("Back") && !enabled(bar.go).contains("Forward"))
+        navigation.visit(.general)
+        await choose("Back", in: bar.go)
+        check("menus: Back goes back", LocalSettings.store.string(forKey: LocalSettings.paneKey) == "profile")
+        await wait(until: { enabled(bar.go).contains("Forward") && !enabled(bar.go).contains("Back") })
+        await choose("Forward", in: bar.go)
+        check("menus: and Forward forward", LocalSettings.store.string(forKey: LocalSettings.paneKey) == "general")
+        let asked = navigation.findRequests
+        await choose("Find…", in: bar.find)
+        check("menus: Find is for the Settings search then", navigation.findRequests == asked + 1)
+        navigation.reset()
+        await wait(until: { keys("Close Thread") == "⌘[" })
+        check("menus: behind, ⌘[ closes the thread again and Back has no key",
+              keys("Close Thread") == "⌘[" && keys("Back").isEmpty && !enabled(bar.go).contains("Back"))
+        LocalSettings.store.removeObject(forKey: LocalSettings.paneKey)
+    }
+
     private static func checkLoggedOut(_ bar: Bar) async {
         check("menus: File", listed(bar.file) == ["New Message ⌘N", "New Channel…", "New Workspace…", "Join Workspace…", "Attach Files…", "Insert GIF…"])
         check("menus: Edit", listed(bar.find) == ["Find… ⌘F", "Find in Conversation… ⇧⌘F"])
@@ -91,6 +118,7 @@ extension SelfTest {
         check("menus: Go", listed(bar.go) == [
             "Search or Go To… ⌘K", "DMs ⌘1", "Threads ⌘2", "Notifications ⌘3", "Saved ⌘4", "Previous Conversation ⌃⇧⇥",
             "Next Conversation ⌃⇥", "Open in Browser ⇧⌘O", "Jump to Latest Message", "Close Thread ⌘[",
+            "Back", "Forward",
         ])
         check("menus: Help", listed(bar.help) == ["Raven Documentation"])
         for menu in [bar.file, bar.find, bar.view, bar.conversation, bar.go] {
@@ -188,6 +216,7 @@ extension SelfTest {
         await expect("menus: a thread I am in can be left", bar.conversation,
                      writing + ["Copy Link", "Open Thread in Browser", "Leave Thread"])
         check("menus: and closed", enabled(bar.go).contains("Close Thread"))
+        await checkSettingsInFront(model, bar)
         // Two composers: the menus follow the one used last.
         session.drafts[root.id, default: .init()].text = "in the thread"
         await expect("menus: the thread's text can be sent", bar.conversation,

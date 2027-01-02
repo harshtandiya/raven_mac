@@ -29,7 +29,16 @@ struct RavenMacApp: App {
         .defaultLaunchBehavior(.presented)
         .commands { AppCommands(model: delegate.model) }
 
-        Settings { SettingsView(model: delegate.model) }
+        // Not a `Settings` scene: its window is made for tabs.
+        Window("Settings", id: SettingsView.windowID) { SettingsView(model: delegate.model) }
+            .windowToolbarStyle(.unified)
+            .windowResizability(.contentMinSize)
+            .defaultSize(width: 860, height: 640)
+            // Only when asked for: not at launch, also not one at login, and not as it was at the last quit.
+            .defaultLaunchBehavior(.suppressed)
+            .restorationBehavior(.disabled)
+            // Its item is Settings… in the app menu, not one in the Window menu.
+            .commandsRemoved()
     }
 }
 
