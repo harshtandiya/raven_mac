@@ -15,6 +15,8 @@ struct ComposerView: View {
     @ViewState private var formats: Set<FormatCommand> = []
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.appearsActive) private var appearsActive
+    /// Too narrow for a voice note's row with the word on Send. `ViewThatFits` on the button alone gives it half the row.
+    @ViewState private var isNarrowForTake = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -35,6 +37,7 @@ struct ComposerView: View {
                 .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.composerRadius, style: .continuous))
             }
             ScheduledLine(session: session, channelID: channelID)
+            VoiceProblemLine(session: session, channelID: channelID)
             Group {
                 if session.mustJoin(channelID) {
                     joinBar
@@ -46,6 +49,7 @@ struct ComposerView: View {
             .overlay { RoundedRectangle(cornerRadius: Theme.composerRadius, style: .continuous).strokeBorder(focusedID == channelID ? Theme.focusBorder : Theme.border) }
         }
         .padding(Theme.composerInset)
+        .modifier(VoiceComposer(session: session, channelID: channelID))
         // In the empty strip under the last message, so nothing moves when somebody starts to type.
         .overlay(alignment: .topLeading) {
             TypingLine(session: session, channelID: channelID)
@@ -94,6 +98,45 @@ struct ComposerView: View {
             if let staged = session.drafts[channelID]?.gif, let klipy = session.gifs.klipy {
                 StagedGifPreview(gif: staged.gif, klipy: klipy) { session.removeStagedGif(in: channelID) }
             }
+            if session.showsVoiceRow(in: channelID) {
+                voiceRow
+            } else {
+                textAndTools(edit)
+            }
+        }
+    }
+
+    /// A take stands in the place of the text and its tools, exactly as high as a one-line draft with them.
+    private var voiceRow: some View {
+        ZStack {
+            VStack(spacing: 8) {
+                if showsFormatBar { FormatBar(session: session, channelID: channelID, active: []) }
+                Color.clear.frame(height: 22)
+                Color.clear.frame(height: 24)
+                    .onGeometryChange(for: Bool.self) { $0.size.width < 360 } action: { isNarrowForTake = $0 }
+            }
+            .hidden()
+            .accessibilityHidden(true)
+            HStack(spacing: 8) {
+                VoiceRow(session: session, channelID: channelID) { focused in
+                    if focused {
+                        session.lastComposerID = channelID
+                        focusedID = channelID
+                    } else if focusedID == channelID {
+                        focusedID = nil
+                    }
+                }
+                HStack(spacing: 4) {
+                    sendButton(isEnabled: session.canSendVoice(in: channelID), isArrowOnly: isNarrowForTake) { session.sendTake(in: channelID) }
+                    sendOptions
+                }
+            }
+            .id(channelID)
+        }
+    }
+
+    private func textAndTools(_ edit: Session.EditTarget?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             if showsFormatBar {
                 FormatBar(session: session, channelID: channelID, active: formats)
             }
@@ -173,6 +216,15 @@ struct ComposerView: View {
                     )) {
                         CreatePollView(session: session, channelID: channelID) { session.pollFormChannelID = nil }
                     }
+                Button("Record a voice note", systemImage: "mic") {
+                    mentionPopup.close()
+                    session.startVoice(in: channelID)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .frame(width: 24, height: 24)
+                .disabled(!VoiceControl.canRecord(session, channelID) || edit != nil)
+                .help("Record a voice note")
                 Spacer(minLength: 0)
                 if edit != nil {
                     Button {
@@ -187,22 +239,10 @@ struct ComposerView: View {
                     .disabled(!session.canSaveEdit(in: channelID))
                     .help(returnAddsLine ? "Save (⌘Return)" : "Save (Return)")
                 } else {
-                    Button {
+                    sendButton(isEnabled: session.canSend(in: channelID)) {
                         mentionPopup.close()
                         session.send(in: channelID)
-                    } label: {
-                        // Only the arrow where the pane is too narrow for the word.
-                        ViewThatFits(in: .horizontal) {
-                            Label("Send", systemImage: "arrow.up")
-                            Label("Send", systemImage: "arrow.up").labelStyle(.iconOnly)
-                        }
-                        .buttonInk(isEnabled: session.canSend(in: channelID))
                     }
-                    .buttonStyle(.borderedProminent)
-                    // Disabled, AppKit only dims the tint: dimmed black is a heavy block that looks pressed.
-                    .tint(session.canSend(in: channelID) ? Theme.button : Theme.fill)
-                    .disabled(!session.canSend(in: channelID))
-                    .help(returnAddsLine ? "Send (⌘Return)" : "Send (Return)")
                     sendOptions
                 }
             }
@@ -211,14 +251,33 @@ struct ComposerView: View {
         }
     }
 
+    private func sendButton(isEnabled: Bool, isArrowOnly: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            // Only the arrow where the pane is too narrow for the word.
+            ViewThatFits(in: .horizontal) {
+                if !isArrowOnly { Label("Send", systemImage: "arrow.up") }
+                Label("Send", systemImage: "arrow.up").labelStyle(.iconOnly)
+            }
+            .buttonInk(isEnabled: isEnabled)
+        }
+        .buttonStyle(.borderedProminent)
+        // Disabled, AppKit only dims the tint: dimmed black is a heavy block that looks pressed.
+        .tint(isEnabled ? Theme.button : Theme.fill)
+        .disabled(!isEnabled)
+        .help(returnAddsLine && !session.hasVoiceTake(in: channelID) ? "Send (⌘Return)" : "Send (Return)")
+    }
+
     /// The second part of Send: a chevron beside it.
     private var sendOptions: some View {
-        let isEnabled = session.canSend(in: channelID)
+        let isTake = session.showsVoiceRow(in: channelID)
+        let isEnabled = isTake ? session.canSendVoice(in: channelID) : session.canSend(in: channelID)
         return Menu {
-            Button("Send Without Notification") { session.send(in: channelID, silently: true) }
+            Button("Send Without Notification") {
+                if isTake { session.sendTake(in: channelID, silently: true) } else { session.send(in: channelID, silently: true) }
+            }
             Divider()
             Menu("Send Later") { SendLaterItems(session: session, channelID: channelID) }
-                .disabled(!session.canSchedule(in: channelID))
+                .disabled(isTake || !session.canSchedule(in: channelID))
         } label: {
             // Send's fill, drawn here: `.tint` does not reach a menu, which stayed a faint gray.
             // A plain button fades a disabled label itself, so a window behind must not dim it twice.

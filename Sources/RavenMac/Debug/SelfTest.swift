@@ -94,6 +94,7 @@ enum SelfTest {
         ("checkChannelDetails", checkChannelDetails),
         ("checkLater", checkLater),
         ("checkMedia", checkMedia),
+        ("checkVoiceComposer", checkVoiceComposer),
         ("checkFormatting", checkFormatting),
         ("checkRecorder", checkRecorder),
     ]}

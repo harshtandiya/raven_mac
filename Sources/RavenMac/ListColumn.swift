@@ -332,7 +332,9 @@ struct ChannelRow: View {
             ChannelIcon(session: session, channel: channel, size: 18)
             Text(session.title(of: channel)).fontWeight(isLoud ? .semibold : .regular).lineLimit(1)
             Spacer(minLength: 0)
-            if mentions > 0 {
+            if session.isRecording(channel.id) {
+                Image(systemName: "mic.fill").foregroundStyle(.red)
+            } else if mentions > 0 {
                 CountBadge(count: mentions)
             } else if hasDraft {
                 Image(systemName: "pencil").foregroundStyle(.secondary)
@@ -352,6 +354,7 @@ struct ChannelRow: View {
         if isLoud { parts.append("\(unread) unread") }
         if mentions > 0 { parts.append(mentions == 1 ? "1 mention" : "\(mentions) mentions") }
         if hasDraft { parts.append("draft") }
+        if session.isRecording(channel.id) { parts.append("recording a voice note") }
         if channel.isMuted { parts.append("muted") }
         return parts.joined(separator: ", ")
     }
@@ -411,7 +414,9 @@ struct DirectMessageRow: View {
                 HStack(spacing: 6) {
                     Text(preview.isEmpty ? " " : preview).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                     Spacer(minLength: 0)
-                    if unread > 0 {
+                    if session.isRecording(channel.id) {
+                        Image(systemName: "mic.fill").font(.caption).foregroundStyle(.red)
+                    } else if unread > 0 {
                         CountBadge(count: unread)
                     } else if channel.isMuted {
                         Image(systemName: "bell.slash.fill").font(.caption).foregroundStyle(.tertiary)
@@ -424,7 +429,8 @@ struct DirectMessageRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            [session.title(of: channel), isOnline ? "online" : nil, unread > 0 ? "\(unread) unread" : nil, preview, time]
+            [session.title(of: channel), isOnline ? "online" : nil, unread > 0 ? "\(unread) unread" : nil,
+             session.isRecording(channel.id) ? "recording a voice note" : nil, preview, time]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }

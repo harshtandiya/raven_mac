@@ -209,6 +209,7 @@ struct VoiceClip: Equatable {
 
     #if DEBUG
     static var microphoneForChecks: (() -> any Microphone)?
+    func setForChecks(_ phase: Phase, in channelID: String?, problem: Problem? = nil, elapsed: Double = 0, levels: [Double] = [], hitLimit: Bool = false) { (self.phase, self.channelID, self.problem, self.elapsed, self.levels, self.hitLimit) = (phase, channelID, problem, elapsed, levels, hitLimit) }
     #endif
 
     private static func makeMicrophone() -> any Microphone {

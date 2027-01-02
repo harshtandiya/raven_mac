@@ -329,7 +329,8 @@ struct UIScene {
             session.unread["general"] = 2
         },
         view("composer-empty", "an empty composer", width: 560, height: 70) {
-            ComposerView(session: SelfTest.syntheticSession(), channelID: "general")
+            VoiceControl.canRecord = { _, _ in true }
+            return ComposerView(session: SelfTest.syntheticSession(), channelID: "general")
         },
         view("composer-reply", "a composer with a reply and two lines", width: 560, height: 160) {
             let session = SelfTest.syntheticSession()
@@ -339,6 +340,27 @@ struct UIScene {
             return ComposerView(session: session, channelID: "general")
         },
         composerKey(),
+        view("composer-voice-recording", "the composer while a voice note is recorded", width: 560, height: 100) {
+            SelfTest.voiceComposerScene(.recording)
+        },
+        view("composer-voice-requesting", "waiting for the microphone", width: 560, height: 100) {
+            SelfTest.voiceComposerScene(.requesting)
+        },
+        view("composer-voice-review", "a recorded voice note before it is sent", width: 560, height: 100) {
+            SelfTest.voiceComposerScene(.review)
+        },
+        view("composer-voice-played", "the recorded voice note, half played", width: 560, height: 100) {
+            SelfTest.voiceComposerScene(.played)
+        },
+        view("composer-voice-blocked", "no permission for the microphone", width: 560, height: 130) {
+            SelfTest.voiceComposerScene(.blocked)
+        },
+        app("composer-voice-thread", "a voice note in a narrow thread beside a channel", size: CGSize(width: MainView.minimumWidth, height: 600)) { session, root, _ in
+            session.go(to: "general")
+            session.openThread(root)
+            VoiceControl.canRecord = { _, _ in true }
+            SelfTest.record(session, in: root.id)
+        },
         view("files-uploading", "composer with a file uploading", width: 560, height: 160) { SelfTest.filesComposerScene(.uploading) },
         view("files-done", "composer with uploaded image and PDF", width: 560, height: 160) { SelfTest.filesComposerScene(.done) },
         view("files-failed", "composer with a failed upload and Try Again", width: 560, height: 170) { SelfTest.filesComposerScene(.failed) },
@@ -854,6 +876,8 @@ struct UIScene {
             let session = SelfTest.syntheticSession()
             session.seed([], in: "general")
             session.drafts["general"] = .init(text: "Ready to send")
+            VoiceControl.canRecord = { _, _ in true }
+            SelfTest.record(session, in: "design")
             let window = SelfTest.AccentWindow(
                 contentRect: NSRect(origin: CGPoint(x: -30000, y: -30000), size: size), styleMask: .borderless,
                 backing: .buffered, defer: false)

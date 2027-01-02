@@ -38,7 +38,7 @@ final class VoicePlayer {
     private(set) var speed: Double
 
     /// The note that loads, plays or is paused.
-    @ObservationIgnored private var current: (id: String, store: AttachmentStore)?
+    @ObservationIgnored private var current: (id: String, store: AttachmentStore?)?
     @ObservationIgnored private var sound: (any VoiceSound)?
     /// A later start or stop makes an older download or sound say nothing.
     @ObservationIgnored private var generation = 0
@@ -57,6 +57,15 @@ final class VoicePlayer {
 
     /// Play, pause, or load and play.
     func toggle(_ id: String, file: Attachment, store: AttachmentStore) {
+        toggle(id, name: file.name, store: store) { try await store.url(for: file) }
+    }
+
+    /// A recording of ours that is not sent yet. It stays, whatever the player makes of it.
+    func toggle(_ id: String, url: URL) {
+        toggle(id, name: url.lastPathComponent, store: nil) { url }
+    }
+
+    private func toggle(_ id: String, name: String, store: AttachmentStore?, load: @escaping () async throws -> URL) {
         switch note(id).phase {
         case .playing:
             sound?.pause()
@@ -67,7 +76,7 @@ final class VoicePlayer {
         case .loading:
             release()
         default:
-            start(id, file: file, store: store)
+            start(id, name: name, store: store, load: load)
         }
     }
 
@@ -114,17 +123,17 @@ final class VoicePlayer {
         current = nil
     }
 
-    private func start(_ id: String, file: Attachment, store: AttachmentStore) {
+    private func start(_ id: String, name: String, store: AttachmentStore?, load: @escaping () async throws -> URL) {
         release()
-        guard Self.canPlay(file.name) else { return notes[id, default: Note()].phase = .unplayable }
+        guard Self.canPlay(name) else { return notes[id, default: Note()].phase = .unplayable }
         current = (id, store)
         notes[id, default: Note()].phase = .loading
         let turn = generation
         Task {
             do {
-                let url = try await store.url(for: file)
+                let url = try await load()
                 guard turn == generation else { return }
-                sound = makeSound(url, events(id, turn: turn, url: url))
+                sound = makeSound(url, events(id, turn: turn, copy: store == nil ? nil : url))
                 if note(id).position > 0 { sound?.seek(to: note(id).position) }
                 notes[id]?.phase = .playing
                 sound?.play(at: speed)
@@ -136,7 +145,7 @@ final class VoicePlayer {
         }
     }
 
-    private func events(_ id: String, turn: Int, url: URL) -> VoiceEvents {
+    private func events(_ id: String, turn: Int, copy: URL?) -> VoiceEvents {
         VoiceEvents(
             time: { [weak self] seconds in
                 guard let self, turn == generation, notes[id]?.phase == .playing, seconds.isFinite else { return }
@@ -151,7 +160,7 @@ final class VoicePlayer {
                 guard let self, turn == generation else { return }
                 release()
                 // It may be a damaged copy, so it does not stay. The card offers the browser.
-                try? FileManager.default.removeItem(at: url)
+                if let copy { try? FileManager.default.removeItem(at: copy) }
                 notes[id]?.phase = .unplayable
             })
     }

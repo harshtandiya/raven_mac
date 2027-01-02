@@ -125,15 +125,21 @@ struct ConversationMenuItems: View {
         let isEditing = model.session.flatMap { session in session.menuComposerID.map { session.edits[$0] != nil } } == true
         ComposerCommand(
             model: model, title: isEditing ? "Save Edit" : "Send Message",
-            isEnabled: { $0.edits[$1] != nil ? $0.canSaveEdit(in: $1) : $0.canSend(in: $1) }
-        ) { $0.sendFromMenu(in: $1) }
-        ComposerCommand(model: model, title: "Send Without Notification", isEnabled: { $0.canSend(in: $1) }) {
-            $0.send(in: $1, silently: true)
+            isEnabled: {
+                if $0.edits[$1] != nil { return $0.canSaveEdit(in: $1) }
+                return $0.hasVoiceTake(in: $1) ? $0.canSendVoice(in: $1) : $0.canSend(in: $1)
+            }, worksOnTake: true
+        ) { if $0.edits[$1] == nil, $0.hasVoiceTake(in: $1) { $0.sendTake(in: $1) } else { $0.sendFromMenu(in: $1) } }
+        ComposerCommand(
+            model: model, title: "Send Without Notification",
+            isEnabled: { $0.hasVoiceTake(in: $1) ? $0.canSendVoice(in: $1) : $0.canSend(in: $1) }, worksOnTake: true
+        ) {
+            if $0.hasVoiceTake(in: $1) { $0.sendTake(in: $1, silently: true) } else { $0.send(in: $1, silently: true) }
         }
         .keyboardShortcut(.return, modifiers: [.command, .shift])
         let composer = model.session.flatMap { session in session.menuComposerID.map { (session, $0) } }
         // AppKit never dims the title of a submenu: where there is nothing to schedule it is a dimmed item.
-        if let (session, id) = composer, session.canSchedule(in: id) {
+        if let (session, id) = composer, session.canSchedule(in: id), !session.hasVoiceTake(in: id) {
             Menu("Send Later") { SendLaterItems(session: session, channelID: id) }
         } else {
             Button("Send Later") {}.disabled(true)
@@ -144,6 +150,9 @@ struct ConversationMenuItems: View {
         }
         ComposerCommand(model: model, title: "Mention Someone") { $0.mentionSomeone(in: $1) }
         ComposerCommand(model: model, title: "Create Poll…") { $0.pollFormChannelID = $1 }
+        ComposerCommand(
+            model: model, title: "Record Voice Note", isEnabled: { VoiceControl.canRecord($0, $1) && $0.edits[$1] == nil }
+        ) { $0.startVoice(in: $1) }
         Divider()
         ChannelCommand(model: model, title: "Mark as Read", isEnabled: { $0.canMarkAsRead($1.id) }) { $0.markAsRead($1.id) }
         let isFavourite = model.session.flatMap { session in session.selectedID.map(session.pinnedIDs.contains) } == true
@@ -271,11 +280,13 @@ private struct ComposerCommand: View {
     let model: AppModel
     let title: String
     var isEnabled: (Session, String) -> Bool = { _, _ in true }
+    /// The others are dimmed while a voice note takes the input's place.
+    var worksOnTake = false
     let run: (Session, String) -> Void
 
     var body: some View {
         SessionCommand(model: model, title: title, isEnabled: { session in
-            session.menuComposerID.map { isEnabled(session, $0) } == true
+            session.menuComposerID.map { (worksOnTake || !session.showsVoiceRow(in: $0)) && isEnabled(session, $0) } == true
         }) { session in
             if let id = session.menuComposerID { run(session, id) }
         }

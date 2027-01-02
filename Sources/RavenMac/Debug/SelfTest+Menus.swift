@@ -72,6 +72,9 @@ extension SelfTest {
     }
 
     static func checkMenus() async {
+        let realCanRecord = VoiceControl.canRecord
+        VoiceControl.canRecord = { _, _ in true }
+        defer { VoiceControl.canRecord = realCanRecord }
         let model = AppModel()
         let bar = Bar(model)
         await checkLoggedOut(bar)
@@ -112,7 +115,8 @@ extension SelfTest {
         check("menus: Edit", listed(bar.find) == ["Find… ⌘F", "Find in Conversation… ⇧⌘F"])
         check("menus: View", listed(bar.view) == ["Show Only Unread Threads", "Show Only Unread Notifications"])
         check("menus: Conversation", listed(bar.conversation) == [
-            "Send Message", "Send Without Notification ⇧⌘↩", "Send Later", "Edit Last Message", "Mention Someone", "Create Poll…", "Mark as Read", "Add to Favourites",
+            "Send Message", "Send Without Notification ⇧⌘↩", "Send Later", "Edit Last Message", "Mention Someone", "Create Poll…", "Record Voice Note", "Mark as Read",
+            "Add to Favourites",
             "Mute Channel", "Channel Details…", "Pinned Messages…", "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
             "Mark All Notifications as Read",
         ])
@@ -143,7 +147,7 @@ extension SelfTest {
 
         session.seed([reply(1, in: "general")], in: "general")
         session.go(to: "general")
-        let writing = ["Mention Someone", "Create Poll…"]
+        let writing = ["Mention Someone", "Create Poll…", "Record Voice Note"]
         let channel = ["Add to Favourites", "Mute Channel", "Channel Details…", "Copy Link", "Leave Channel…"]
         await expect("menus: in my channel, what can be written and done", bar.conversation, writing + channel)
         await expect("menus: a workspace has New Channel and can be left, and files can be added", bar.file,
@@ -167,7 +171,7 @@ extension SelfTest {
         await expect("menus: my last message can be edited", bar.conversation, ["Edit Last Message"] + writing + channel)
         await choose("Edit Last Message", in: bar.conversation)
         check("menus: and the item edits it", session.edits["general"]?.messageID == mine.id)
-        await expect("menus: an edit is saved, not sent", bar.conversation, ["Save Edit"] + writing + channel)
+        await expect("menus: an edit is saved, not sent", bar.conversation, ["Save Edit", "Mention Someone", "Create Poll…"] + channel)
         await expect("menus: and takes no files", bar.file, ["New Message", "New Channel…", "Leave Workspace…"])
         session.cancelEdit(in: "general")
 

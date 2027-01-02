@@ -17,7 +17,7 @@ struct VoiceCard: View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         let shown = state.position > 0 || state.phase == .playing ? note.duration - state.position : note.duration
         HStack(spacing: 10) {
-            button(state.phase, canPlay: canPlay)
+            VoicePlayButton(phase: state.phase, canPlay: canPlay, action: canPlay ? toggle : source.openInBrowser)
             Waveform(bars: note.waveform, progress: state.position / note.duration) { fraction in
                 player.seek(message.id, to: fraction * note.duration, duration: note.duration)
             }
@@ -51,14 +51,34 @@ struct VoiceCard: View {
         .hasOwnClick()
     }
 
-    @ViewBuilder private func button(_ phase: VoicePlayer.Phase, canPlay: Bool) -> some View {
+    private func toggle() {
+        guard let store = source.files, let file = Attachment(message) else { return }
+        player.toggle(message.id, file: file, store: store)
+    }
+
+    private func step(_ seconds: Double) { player.seek(message.id, by: seconds, duration: note.duration) }
+
+    static func time(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+/// Play and pause, also for a recording that is not sent yet.
+struct VoicePlayButton: View {
+    let phase: VoicePlayer.Phase
+    var canPlay = true
+    /// With `canPlay` false it is "Open in Browser".
+    let action: () -> Void
+
+    var body: some View {
         let (symbol, label): (String, String) =
             if !canPlay { ("safari", "This Mac can't play this format. Open in Browser") }
             else if case .failed(let reason) = phase { ("arrow.clockwise", "\(reason) Click to try again.") }
             else if phase == .playing { ("pause.fill", "Pause") }
             else { ("play.fill", "Play") }
         let isFailed = if case .failed = phase { true } else { false }
-        Button(action: canPlay ? toggle : source.openInBrowser) {
+        Button(action: action) {
             ZStack {
                 Circle().fill(phase == .playing ? Theme.button : Theme.fill)
                 if phase == .loading {
@@ -76,22 +96,10 @@ struct VoiceCard: View {
         .help(label)
         .accessibilityLabel(phase == .loading ? "Loading, cancel" : label)
     }
-
-    private func toggle() {
-        guard let store = source.files, let file = Attachment(message) else { return }
-        player.toggle(message.id, file: file, store: store)
-    }
-
-    private func step(_ seconds: Double) { player.seek(message.id, by: seconds, duration: note.duration) }
-
-    static func time(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
 }
 
 /// Apple has no control for a waveform. A click or a drag seeks.
-private struct Waveform: View {
+struct Waveform: View {
     let bars: [Double]
     let progress: Double
     let seek: (Double) -> Void
@@ -101,14 +109,7 @@ private struct Waveform: View {
             Canvas { context, size in
                 let heights = bars.isEmpty ? [Double](repeating: 0, count: 48) : bars
                 let step = size.width / CGFloat(heights.count)
-                let width = max(1, min(3, step * 0.6))
-                var path = Path()
-                for (index, value) in heights.enumerated() {
-                    let height = max(3, size.height * value / 100)
-                    path.addRoundedRect(
-                        in: CGRect(x: CGFloat(index) * step, y: (size.height - height) / 2, width: width, height: height),
-                        cornerSize: CGSize(width: width / 2, height: width / 2))
-                }
+                let path = Self.path(heights.map { $0 / 100 }, in: size, from: 0, step: step, width: max(1, min(3, step * 0.6)))
                 context.fill(path, with: .color(.secondary.opacity(0.35)))
                 context.clip(to: Path(CGRect(x: 0, y: 0, width: size.width * min(max(progress, 0), 1), height: size.height)))
                 context.fill(path, with: .color(Theme.ownInk))
@@ -121,5 +122,17 @@ private struct Waveform: View {
         }
         // Sound runs from left to right in every language.
         .environment(\.layoutDirection, .leftToRight)
+    }
+
+    /// The bars of every waveform, also the one that is being recorded. Heights are 0…1.
+    static func path(_ heights: [Double], in size: CGSize, from start: CGFloat, step: CGFloat, width: CGFloat) -> Path {
+        var path = Path()
+        for (index, value) in heights.enumerated() {
+            let height = max(3, size.height * min(max(value, 0), 1))
+            path.addRoundedRect(
+                in: CGRect(x: start + CGFloat(index) * step, y: (size.height - height) / 2, width: width, height: height),
+                cornerSize: CGSize(width: width / 2, height: width / 2))
+        }
+        return path
     }
 }
