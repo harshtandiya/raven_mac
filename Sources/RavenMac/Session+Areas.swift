@@ -379,6 +379,16 @@ extension Session {
         }
     }
 
+    /// Not optimistic, as on the web: the row changes once the server has it.
+    func setMuted(_ id: String, _ muted: Bool) {
+        change(id, muted ? "Couldn't mute." : "Couldn't unmute.") {
+            try await self.client.setMuted(muted, channelID: id)
+        } then: {
+            self.muteRevision += 1
+            self.channels[id]?.isMuted = muted
+        }
+    }
+
     /// One change on the server at a time for each id, with a notice when it fails.
     /// Adds the channel to Favourites or takes it out. Shown at once, and put back when the server says no.
     func toggleFavourite(_ id: String) {

@@ -120,6 +120,11 @@ extension RavenClient {
         return channel
     }
 
+    /// For me only. The server refuses a channel I am not in.
+    public func setMuted(_ muted: Bool, channelID: String) async throws {
+        try await http.post("raven.api.raven_channel_member.set_channel_muted", ["channel_id": channelID, "muted": muted])
+    }
+
     public func leave(_ channelID: String) async throws {
         try await http.post("raven.api.raven_channel.leave_channel", ["channel_id": channelID])
     }

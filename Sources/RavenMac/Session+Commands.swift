@@ -56,6 +56,10 @@ extension Session {
         !channel.isDirectMessage && (channel.isMember || channel.kind == .open)
     }
 
+    static func muteTitle(_ channel: Channel?) -> String {
+        "\(channel?.isMuted == true ? "Unmute" : "Mute") \(channel?.isDirectMessage == true ? "Conversation" : "Channel")"
+    }
+
     func canLeave(_ channel: Channel) -> Bool { channel.isMember && !channel.isDirectMessage && channel.kind != .open }
 
     static func leaveWarning(_ channel: Channel) -> String {

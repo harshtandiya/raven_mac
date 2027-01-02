@@ -37,9 +37,19 @@ final class Session {
             if names != channelNames { channelNames = names }
             cachedMentionIndex = nil
             updateBadge()
+            // Muted here or on another device: its banners go.
+            for (id, channel) in channels where channel.isMuted && oldValue[id]?.isMuted == false {
+                notifier.clear(channelID: id)
+                #if DEBUG
+                mutedClearsForChecks.append(id)
+                #endif
+            }
         }
     }
     @ObservationIgnored var cachedMentionIndex: MentionIndex?
+    #if DEBUG
+    @ObservationIgnored var mutedClearsForChecks: [String] = []
+    #endif
     private(set) var channelNames: [String: String] = [:]
     var unread: [String: Int] { didSet { updateBadge(); holdUnread() } }
     /// Unread mentions by channel or thread id.
@@ -241,6 +251,8 @@ final class Session {
     @ObservationIgnored var visibleWhileInactive: [String: Message] = [:]
     /// Goes up with every local change of `pinnedIDs`, so a refresh fetched before the change is thrown away.
     @ObservationIgnored var pinnedRevision = 0
+    /// Goes up with every confirmed mute or unmute, so a channel list fetched before it is thrown away.
+    @ObservationIgnored var muteRevision = 0
     /// Goes up with every local workspace join, so a list fetched before the join is thrown away.
     @ObservationIgnored var workspaceRevision = 0
     /// Goes up with every local change of `unread`, so a count fetched before the change is thrown away.

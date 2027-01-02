@@ -112,7 +112,7 @@ extension SelfTest {
         check("menus: View", listed(bar.view) == ["Show Only Unread Threads"])
         check("menus: Conversation", listed(bar.conversation) == [
             "Send Message", "Edit Last Message", "Mention Someone", "Create Poll…", "Mark as Read", "Add to Favourites",
-            "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
+            "Mute Channel", "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
             "Mark All Notifications as Read",
         ])
         check("menus: Go", listed(bar.go) == [
@@ -142,7 +142,7 @@ extension SelfTest {
         session.seed([reply(1, in: "general")], in: "general")
         session.go(to: "general")
         let writing = ["Mention Someone", "Create Poll…"]
-        let channel = ["Add to Favourites", "Copy Link", "Leave Channel…"]
+        let channel = ["Add to Favourites", "Mute Channel", "Copy Link", "Leave Channel…"]
         await expect("menus: in my channel, what can be written and done", bar.conversation, writing + channel)
         await expect("menus: a workspace has New Channel, and files can be added", bar.file, ["New Message", "New Channel…", "Attach Files…"])
         await expect("menus: and the latest message can be jumped to", bar.go, goAlways + ["Jump to Latest Message"])
@@ -211,16 +211,16 @@ extension SelfTest {
         session.openThread(root)
         session.threadSummaries[root.id] = ThreadSummary(memberIDs: [], replyCount: 0)
         await expect("menus: a thread I am not in asks to join, and is not written to", bar.conversation,
-                     ["Copy Link", "Join Conversation", "Open Thread in Browser"])
+                     ["Mute Conversation", "Copy Link", "Join Conversation", "Open Thread in Browser"])
         session.threadSummaries[root.id]?.memberIDs = [session.me.id]
         await expect("menus: a thread I am in can be left", bar.conversation,
-                     writing + ["Copy Link", "Open Thread in Browser", "Leave Thread"])
+                     writing + ["Mute Conversation", "Copy Link", "Open Thread in Browser", "Leave Thread"])
         check("menus: and closed", enabled(bar.go).contains("Close Thread"))
         await checkSettingsInFront(model, bar)
         // Two composers: the menus follow the one used last.
         session.drafts[root.id, default: .init()].text = "in the thread"
         await expect("menus: the thread's text can be sent", bar.conversation,
-                     ["Send Message"] + writing + ["Copy Link", "Open Thread in Browser", "Leave Thread"])
+                     ["Send Message"] + writing + ["Mute Conversation", "Copy Link", "Open Thread in Browser", "Leave Thread"])
         session.lastComposerID = "dm1"
         await wait(until: { !enabled(bar.conversation).contains("Send Message") })
         check("menus: not once the channel's composer is used", !enabled(bar.conversation).contains("Send Message"))

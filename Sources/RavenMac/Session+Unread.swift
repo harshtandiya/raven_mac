@@ -37,8 +37,12 @@ extension Session {
     }
 
     func refreshChannels() async {
-        guard let list = try? await client.channels(), !isStopped else { return }
-        setChannels(list)
+        while true {
+            let revision = muteRevision
+            guard let list = try? await client.channels(), !isStopped else { return }
+            // A list asked for before my mute was confirmed may not know it, so ask again.
+            if revision == muteRevision { return setChannels(list) }
+        }
     }
 
     func refetchUnread(after delay: Duration = .milliseconds(500)) {

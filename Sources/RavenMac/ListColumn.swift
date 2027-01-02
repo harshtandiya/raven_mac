@@ -454,6 +454,9 @@ struct ChannelActions: View {
                 session.toggleFavourite(channel.id)
             }
         }
+        if channel.isMember {
+            Button(Session.muteTitle(channel)) { session.setMuted(channel.id, !channel.isMuted) }
+        }
         Button("Copy Link") { session.copyLink(to: channel) }
         Button("Open in Browser") { session.openInBrowser(channel: channel) }
         if session.canLeave(channel) {
