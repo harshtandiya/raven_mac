@@ -57,7 +57,7 @@ struct ChannelFiles: View {
             ForEach(list.items) { result in row(result).tag(result.id) }
             MoreRow(list: list)
         }
-        .listStyle(.bordered)
+        .borderedList()
         .overlay { ListStatus(list: list, title: "No Files", icon: "doc", hint: "Files sent here show up here.") }
         // The mouse has its click on the row. These are the keys.
         .onKeyPress(keys: [.return, .space]) { _ in
@@ -126,7 +126,7 @@ struct ChannelLinks: View {
             }
             MoreRow(list: list)
         }
-        .listStyle(.bordered)
+        .borderedList()
         .overlay { ListStatus(list: list, title: "No Links", icon: "link", hint: "Links sent here show up here.") }
         .onKeyPress(.return) {
             guard let result = list.items.first(where: { $0.id == selection }) else { return .ignored }
@@ -206,7 +206,7 @@ struct ChannelThreads: View {
             }
             MoreRow(list: list)
         }
-        .listStyle(.bordered)
+        .borderedList()
         .overlay { ListStatus(list: list, title: "No Threads", icon: "text.bubble", hint: "Threads started here show up here.") }
         .onKeyPress(.return) {
             guard let item = list.items.first(where: { $0.id == selection }) else { return .ignored }

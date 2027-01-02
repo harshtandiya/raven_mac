@@ -338,6 +338,7 @@ struct UIScene {
                 replyTo: SelfTest.message(1, by: "u1", "Which database should we use for the search index?"))
             return ComposerView(session: session, channelID: "general")
         },
+        composerKey(),
         view("files-uploading", "composer with a file uploading", width: 560, height: 160) { SelfTest.filesComposerScene(.uploading) },
         view("files-done", "composer with uploaded image and PDF", width: 560, height: 160) { SelfTest.filesComposerScene(.done) },
         view("files-failed", "composer with a failed upload and Try Again", width: 560, height: 170) { SelfTest.filesComposerScene(.failed) },
@@ -837,6 +838,34 @@ struct UIScene {
                 window.orderOut(nil)
                 return nil
             }
+            SelfTest.lookKey(window)
+            try? await Task.sleep(for: .milliseconds(400))
+            return Stage(window: window, host: host, session: nil) {
+                window.orderOut(nil)
+                window.contentView = nil
+            }
+        }
+    }
+
+    /// Send and its options as the front window draws them: with words to send, and with nothing.
+    private static func composerKey() -> UIScene {
+        UIScene(name: "composer-key", note: "Send ready and disabled, in an active window", size: CGSize(width: 560, height: 170)) {
+            size, appearance in
+            let session = SelfTest.syntheticSession()
+            session.seed([], in: "general")
+            session.drafts["general"] = .init(text: "Ready to send")
+            let window = SelfTest.AccentWindow(
+                contentRect: NSRect(origin: CGPoint(x: -30000, y: -30000), size: size), styleMask: .borderless,
+                backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: appearance)
+            let host = NSHostingView(rootView: VStack {
+                ComposerView(session: session, channelID: "general")
+                ComposerView(session: session, channelID: "design")
+            }.frame(width: size.width, height: size.height).background(Theme.card))
+            window.contentView = host
+            window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+            window.orderFrontRegardless()
             SelfTest.lookKey(window)
             try? await Task.sleep(for: .milliseconds(400))
             return Stage(window: window, host: host, session: nil) {

@@ -14,6 +14,7 @@ struct ComposerView: View {
     /// What the caret is in.
     @ViewState private var formats: Set<FormatCommand> = []
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -219,18 +220,27 @@ struct ComposerView: View {
             Menu("Send Later") { SendLaterItems(session: session, channelID: channelID) }
                 .disabled(!session.canSchedule(in: channelID))
         } label: {
-            Image(nsImage: sendChevron).buttonInk(isEnabled: isEnabled)
+            // Send's fill, drawn here: `.tint` does not reach a menu, which stayed a faint gray.
+            // A plain button fades a disabled label itself, so a window behind must not dim it twice.
+            Image(nsImage: sendChevron).buttonInk(isEnabled: isEnabled || !appearsActive)
+                .frame(width: 34, height: 24)
+                .background(sendFill(isEnabled), in: .rect(cornerRadius: 6))
+                .contentShape(.rect)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(.borderedProminent)
-        .tint(isEnabled ? Theme.button : Theme.fill)
+        .buttonStyle(.plain)
         .fixedSize()
         // Close to Send: one control in two parts.
         .padding(.leading, -2)
         .disabled(!isEnabled)
         .help("Send options")
         .accessibilityLabel("Send options")
+    }
+
+    /// As AppKit fills Send: in a window behind it is pale whatever the tint says.
+    private func sendFill(_ isEnabled: Bool) -> Color {
+        appearsActive ? (isEnabled ? Theme.button : Theme.fill) : .primary.opacity(0.09)
     }
 
     /// Opens the system file picker (multiple files allowed).

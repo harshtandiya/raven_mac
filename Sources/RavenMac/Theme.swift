@@ -113,6 +113,15 @@ private struct ButtonInk: ViewModifier {
 extension View {
     func buttonInk(isEnabled: Bool = true) -> some View { modifier(ButtonInk(isEnabled: isEnabled)) }
 
+    /// A list in a box with round corners. `.bordered` alone is square: its corners are cut off, and this outline
+    /// lies over its own.
+    func borderedList() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return listStyle(.bordered)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Theme.border).allowsHitTesting(false) }
+    }
+
     /// A raised surface: rounded, outlined, with a faint shadow.
     func card() -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)

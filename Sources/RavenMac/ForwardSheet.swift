@@ -116,6 +116,6 @@ struct PickList<Item: Identifiable, Row: View>: View {
             .toggleStyle(.checkbox)
             .listRowSeparator(.hidden)
         }
-        .listStyle(.bordered)
+        .borderedList()
     }
 }

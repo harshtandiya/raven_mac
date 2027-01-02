@@ -142,7 +142,7 @@ struct ChannelMembersTab: View {
     private var list: some View {
         let shown = shown
         return List(shown) { member in row(member) }
-            .listStyle(.bordered)
+            .borderedList()
             .overlay {
                 if let error = form.membersError, form.members == nil {
                     ContentUnavailableView {
