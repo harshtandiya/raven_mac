@@ -18,9 +18,10 @@ extension SelfTest {
     static func settingsWindow(
         _ kind: SettingsPane.Kind, model: AppModel = AppModel(), isFailing: Bool = false, isLoggedOut: Bool = false,
         loginItem: SMAppService.Status = .notRegistered, size: CGSize = CGSize(width: 860, height: 640),
-        appearance: NSAppearance.Name = .aqua
+        appearance: NSAppearance.Name = .aqua, notificationsOff: Bool = false
     ) -> (NSWindow, NSHostingView<AnyView>)? {
         clearLocalSettings()
+        if notificationsOff { LocalSettings.store.set(false, forKey: Notifier.enabledKey) }
         LocalSettings.store.set(kind.rawValue, forKey: LocalSettings.paneKey)
         if !isLoggedOut {
             let session = settingsSession()
@@ -71,7 +72,7 @@ extension SelfTest {
     }
 
     private static func clearLocalSettings() {
-        for key in [LocalSettings.appearanceKey, LocalSettings.returnKey, LocalSettings.reactionsKey, LocalSettings.paneKey] {
+        for key in [LocalSettings.appearanceKey, LocalSettings.returnKey, LocalSettings.reactionsKey, LocalSettings.paneKey] + notificationKeys {
             LocalSettings.store.removeObject(forKey: key)
         }
     }
@@ -106,7 +107,8 @@ extension SelfTest {
         check("settings: a pane by its title", found("appear") == ["Appearance / Appearance"] && found("PROF") == ["Profile"])
         check("settings: a pane by a setting in it", found("receipts") == ["General / Send read receipts"]
             && found("login") == ["General / Open Raven at login"]
-            && found("sound") == ["Notifications / Notify me about direct messages, mentions and thread replies"])
+            && found("sound") == ["Notifications / Play a sound"]
+            && found("reactions") == ["General / Quick reactions", "Notifications / Reactions to my messages"])
         check("settings: a search that finds nothing", found("printer").isEmpty)
         check("settings: logged out, no setting that is not there then", found("receipts", isLoggedIn: false).isEmpty
             && found("time format", isLoggedIn: false).isEmpty && found("phone", isLoggedIn: false).isEmpty

@@ -5,6 +5,13 @@ import UserNotifications
 /// Posts notifications and reports clicks on them. In test mode it only writes to the log.
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let enabledKey = "notificationsEnabled"
+    static let soundKey = "notificationSound"
+
+    /// What the switches in Settings tell apart. The raw value is the defaults key.
+    enum Kind: String, CaseIterable {
+        case directMessage = "notifyDirectMessages", mention = "notifyMentions"
+        case threadReply = "notifyThreadReplies", reaction = "notifyReactions"
+    }
 
     var onOpenChannel: (String) -> Void = { _ in }
 
@@ -19,12 +26,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         // The appearance from Settings, before the first window. This is the first thing of ours that runs at launch.
         Appearance.apply()
         center?.delegate = self
-        UserDefaults.standard.register(defaults: [Self.enabledKey: true])
+        var defaults = [Self.enabledKey: true, Self.soundKey: true]
+        for kind in Kind.allCases { defaults[kind.rawValue] = kind != .reaction }
+        LocalSettings.store.register(defaults: defaults)
     }
 
     #if DEBUG
     var isDeniedForChecks = false
+    var lastContentForChecks: UNNotificationContent?
     #endif
+
+    /// Whether Settings lets a notification of this kind through.
+    func wants(_ kind: Kind) -> Bool {
+        LocalSettings.store.bool(forKey: Self.enabledKey) && LocalSettings.store.bool(forKey: kind.rawValue)
+    }
 
     func requestPermission() {
         guard let center else { return log.notice("Test mode: would ask for permission") }
@@ -40,18 +55,23 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         return await center.notificationSettings().authorizationStatus != .denied
     }
 
-    func post(id: String, channelID: String, title: String, body: String) {
-        guard UserDefaults.standard.bool(forKey: Self.enabledKey), postedIDs.insert(id).inserted else { return }
-        guard let center else {
-            return log.notice("Test mode: would post \(id, privacy: .public): \(title, privacy: .public): \(body, privacy: .public)")
-        }
+    func post(_ kind: Kind, id: String, channelID: String, title: String, body: String) {
+        // The kind first: a message that is both a mention and a reply still posts when one of the two is off.
+        guard wants(kind), postedIDs.insert(id).inserted else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         // One of the sounds that come with macOS.
-        content.sound = UNNotificationSound(named: UNNotificationSoundName("Morse"))
+        content.sound = LocalSettings.store.bool(forKey: Self.soundKey)
+            ? UNNotificationSound(named: UNNotificationSoundName("Morse")) : nil
         content.threadIdentifier = channelID
         content.userInfo = ["channelID": channelID]
+        #if DEBUG
+        lastContentForChecks = content
+        #endif
+        guard let center else {
+            return log.notice("Test mode: would post \(id, privacy: .public): \(title, privacy: .public): \(body, privacy: .public)")
+        }
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
@@ -86,7 +106,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .list, .sound])
+        completionHandler(Self.presentation(of: notification.request.content))
+    }
+
+    nonisolated static func presentation(of content: UNNotificationContent) -> UNNotificationPresentationOptions {
+        content.sound == nil ? [.banner, .list] : [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(

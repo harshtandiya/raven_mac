@@ -75,6 +75,7 @@ A window of its own (`⌘,`), laid out as System Settings: 860 × 640, at least 
 
 - **Sidebar**, 200 pt, not foldable: a search field, then Profile, General, Appearance, Channels, Notifications and Account, each with a white symbol on a colored square.
 - **Search** finds a pane by its title or by the name of a setting in it (and a few other words, such as "sound"), and lists those names under the pane. Choosing either opens the pane, Return opens the first, Esc clears, `⌘F` puts the keyboard in the field. Logged out, it lists no setting that is not shown then.
+- **Notifications pane**, for this Mac only: a switch for all of them; under "Notify me about", Direct messages, Mentions, Thread replies and Reactions to my messages (the only one off at first); and Play a sound. The others are dimmed while the first is off.
 - **Pane**: Back and Forward (`⌘[`, `⌘]`, also Go in the menu bar) through the panes seen in this window, the title in the middle of the strip, and under it a grouped form, no wider than reads well. In front, Settings has `⌘[` and `⌘F`; Close Thread and Find in the main window do not.
 
 ## Contract

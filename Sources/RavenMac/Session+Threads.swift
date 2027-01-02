@@ -114,7 +114,7 @@ extension Session {
         if let at { Task { await notifyOfReply(in: id, at: at) } }
     }
 
-    private func notifyOfReply(in id: String, at: String) async {
+    func notifyOfReply(in id: String, at: String) async {
         if isInFront(id) { try? await Task.sleep(for: Self.timeToSee) }
         func isUnread() -> Bool { !isStopped && at > (readUpTo[id] ?? "") }
         guard isUnread() else { return }
@@ -125,7 +125,7 @@ extension Session {
         guard isUnread(), let message, message.kind != .system, summary?.quietIDs.contains(me.id) != true else { return }
         // The id of the message, as for a mention: a reply that mentions me notifies once.
         notifier.post(
-            id: message.id, channelID: id, title: "\(name(of: message.authorID)) in a thread",
+            .threadReply, id: message.id, channelID: id, title: "\(name(of: message.authorID)) in a thread",
             body: message.plainText.isEmpty ? "New message" : message.plainText
         )
     }

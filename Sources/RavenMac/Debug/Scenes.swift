@@ -379,6 +379,7 @@ struct UIScene {
         settings("settings-appearance", "Settings, Appearance", .appearance),
         settings("settings-channels", "Settings, Channels", .channels),
         settings("settings-notifications", "Settings, Notifications", .notifications),
+        settings("settings-notifications-off", "Settings, Notifications turned off", .notifications, isOff: true),
         settings("settings-account", "Settings, Account", .account),
         settings("settings-search", "Settings, panes found by their settings", .appearance, search: "re"),
         settings("settings-search-none", "Settings, a search that finds nothing", .general, search: "printer"),
@@ -585,11 +586,12 @@ struct UIScene {
     private static func settings(
         _ name: String, _ note: String, _ pane: SettingsPane.Kind, search: String = "", isFailing: Bool = false,
         isLoggedOut: Bool = false, loginItem: SMAppService.Status = .notRegistered,
-        size: CGSize = CGSize(width: 860, height: 640)
+        size: CGSize = CGSize(width: 860, height: 640), isOff: Bool = false
     ) -> UIScene {
         UIScene(name: name, note: note, size: size) { size, appearance in
             guard let (window, host) = SelfTest.settingsWindow(
-                pane, isFailing: isFailing, isLoggedOut: isLoggedOut, loginItem: loginItem, size: size, appearance: appearance)
+                pane, isFailing: isFailing, isLoggedOut: isLoggedOut, loginItem: loginItem, size: size, appearance: appearance,
+                notificationsOff: isOff)
             else { return nil }
             SelfTest.lookKey(window)
             try? await Task.sleep(for: .milliseconds(200))

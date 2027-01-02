@@ -95,6 +95,11 @@ extension RealtimeEvent {
             self = .typersChanged(channelID: channelID, userIDs: userIDs)
             return
         }
+        if name == "raven_reaction_notification" {
+            guard let messageID = payload?.string("message_id") else { return nil }
+            self = .reactionNotification(messageID: messageID, removed: payload?.flag("removed") == true)
+            return
+        }
         guard let payload, let channelID = payload.string("channel_id") else { return nil }
         if name == "thread_reply" {
             // Here `channel_id` is the thread. The server does not name the parent.

@@ -11,6 +11,8 @@ public enum RealtimeEvent: Sendable {
     case messageDeleted(channelID: String, messageID: String)
     case reactionsChanged(channelID: String, messageID: String, reactions: [Reaction])
     case channelActivity(ChannelActivity)
+    /// Somebody else reacted to a message of the user's, or took a reaction back. Older servers do not send it.
+    case reactionNotification(messageID: String, removed: Bool)
     case mentioned(channelID: String, messageID: String)
     /// A message that mentioned the user was deleted. The server does not say in which channel.
     case mentionRemoved(messageID: String)

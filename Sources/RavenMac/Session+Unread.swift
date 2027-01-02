@@ -189,7 +189,7 @@ extension Session {
         }
         if ChatLogic.notifies(activity, channel: channel, me: me.id, readUpTo: readUpTo[id]) {
             notifier.post(
-                id: "\(id) \(activity.at ?? UUID().uuidString)", channelID: id,
+                .directMessage, id: "\(id) \(activity.at ?? UUID().uuidString)", channelID: id,
                 title: title(of: channel), body: activity.preview ?? "New message"
             )
         }
@@ -217,10 +217,31 @@ extension Session {
         if isMissing, page != nil, message == nil { return forgetMention(messageID) }
         let place = channelNames[channelID].map { "#\($0)" } ?? "a thread"
         notifier.post(
-            id: messageID, channelID: channelID,
+            .mention, id: messageID, channelID: channelID,
             title: message.map { "\(name(of: $0.authorID)) in \(place)" } ?? "Mention in \(place)",
             body: message.map(\.plainText).flatMap { $0.isEmpty ? nil : $0 } ?? "You were mentioned."
         )
+    }
+
+    /// Somebody reacted to a message of mine. The event names only the message, so the notification list says the rest.
+    func notifyOfReaction(to messageID: String) async {
+        guard notifier.wants(.reaction),
+              let items = try? await client.notifications(offset: 0, limit: 20) else { return }
+        for item in items where item.messageID == messageID {
+            guard case .reaction(let emoji) = item.kind else { continue }
+            let id = item.channelID
+            guard channels[item.parentChannelID ?? id]?.isMuted != true else { return }
+            // A thread has a mute of its own.
+            if channels[id] == nil, (try? await client.threadSummary(id))?.quietIDs.contains(me.id) == true { return }
+            guard !isStopped, !isInFront(id) else { return }
+            // The time of the newest reaction: another one notifies again, the same one told twice does not.
+            return notifier.post(
+                .reaction, id: "reaction-\(messageID)-\(item.createdAt)", channelID: id,
+                // A custom emoji has no text.
+                title: "\(name(of: item.senderID)) reacted \(emoji)".trimmingCharacters(in: .whitespaces),
+                body: item.preview
+            )
+        }
     }
 
     func forgetMention(_ messageID: String) {

@@ -46,6 +46,7 @@ enum SelfTest {
         ("checkWindow", checkWindow),
         ("checkSends", checkSends),
         ("checkUnreadAndNotifications", checkUnreadAndNotifications),
+        ("checkNotifications", checkNotifications),
         ("checkOrdering", checkOrdering),
         ("checkThreads", checkThreads),
         ("checkThreadViews", checkThreadViews),
@@ -796,6 +797,7 @@ enum SelfTest {
         await run([
             ("checkSessionsLive", { await checkSessions(alice, bob, dm: dm, room: room) }),
             ("checkThreadsLive", { await checkThreadsLive(aliceLogin, bobLogin, room: room) }),
+            ("checkNotificationsLive", { await checkNotificationsLive(aliceLogin, bobLogin, dm: dm) }),
             ("checkFirstMessageLive", { await checkFirstMessage(alice, bob, dm: dm) }),
             ("checkLoginLive", { await checkLogin(aliceLogin) }),
             ("checkNewChannelLive", { await checkNewChannelLive(aliceLogin, bobLogin) }),

@@ -48,7 +48,8 @@ extension SettingsPane {
                 .init("Only channels with recent activity"), .init("Only channels I have joined"), .init("Sort channels by"),
             ]
             case .notifications: [
-                .init("Notify me about direct messages, mentions and thread replies", also: "sound banner alert"),
+                .init("Notifications", also: "banner alert"), .init("Direct messages", also: "DM"), .init("Mentions"),
+                .init("Thread replies"), .init("Reactions to my messages", also: "emoji"), .init("Play a sound", also: "mute silent"),
             ]
             case .account: [
                 .init("Site"), .init("Raven version"), .init("Password"), .init("Other devices"), .init("Log Out"),

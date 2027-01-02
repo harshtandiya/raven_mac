@@ -82,12 +82,15 @@ extension Session {
             handleRemoteEdit(edit)
         case .reactionsChanged(let channelID, let messageID, _):
             windows[channelID]?.apply(event)
-            // The server has no event for the reaction notification this may have made.
+            // Older servers do not send `raven_reaction_notification`, so this refreshes the list for them.
             if windows[channelID]?.items.contains(where: { $0.message.id == messageID && $0.message.authorID == me.id }) == true {
                 refreshNotifications()
             }
         case .messageDeleted(let channelID, let messageID):
             handleRemoteDelete(channelID: channelID, messageID: messageID)
+        case .reactionNotification(let messageID, let removed):
+            refreshNotifications()
+            if !removed { Task { await notifyOfReaction(to: messageID) } }
         case .mentionRemoved(let messageID):
             forgetMention(messageID)
         case .channelActivity(let activity):

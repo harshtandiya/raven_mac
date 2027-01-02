@@ -376,12 +376,17 @@ private struct ChannelSettings: View {
 
 private struct NotificationSettings: View {
     let notifier: Notifier
-    @AppStorage(Notifier.enabledKey) private var isEnabled = true
+    @AppStorage(Notifier.enabledKey, store: LocalSettings.store) private var isEnabled = true
+    @AppStorage(Notifier.Kind.directMessage.rawValue, store: LocalSettings.store) private var directMessages = true
+    @AppStorage(Notifier.Kind.mention.rawValue, store: LocalSettings.store) private var mentions = true
+    @AppStorage(Notifier.Kind.threadReply.rawValue, store: LocalSettings.store) private var threadReplies = true
+    @AppStorage(Notifier.Kind.reaction.rawValue, store: LocalSettings.store) private var reactions = false
+    @AppStorage(Notifier.soundKey, store: LocalSettings.store) private var playsSound = true
     @ViewState private var isAllowedBySystem = true
 
     var body: some View {
         Section {
-            Toggle("Notify me about direct messages, mentions and thread replies", isOn: $isEnabled)
+            Toggle("Notifications", isOn: $isEnabled)
             if isEnabled, !isAllowedBySystem {
                 LabeledContent("Notifications are off for Raven in System Settings.") {
                     Button("Open System Settings") {
@@ -392,6 +397,17 @@ private struct NotificationSettings: View {
         }
         .task { isAllowedBySystem = await notifier.isAllowedBySystem() }
         .onChange(of: isEnabled) { if isEnabled { notifier.requestPermission() } }
+        Section("Notify me about") {
+            Toggle("Direct messages", isOn: $directMessages)
+            Toggle("Mentions", isOn: $mentions)
+            Toggle("Thread replies", isOn: $threadReplies)
+            Toggle("Reactions to my messages", isOn: $reactions)
+        }
+        .disabled(!isEnabled)
+        Section {
+            Toggle("Play a sound", isOn: $playsSound)
+        }
+        .disabled(!isEnabled)
     }
 }
 

@@ -227,6 +227,11 @@ struct WireSocketTests {
         else { Issue.record("no mention"); return }
         guard case .mentionRemoved("m") = event(#"42/chat.example.com,["raven_mention",{"message_id":"m","removed":true}]"#)
         else { Issue.record("no removed mention"); return }
+        guard case .reactionNotification("m", false) = event(#"42/chat.example.com,["raven_reaction_notification",{"message_id":"m"}]"#)
+        else { Issue.record("no reaction notice"); return }
+        guard case .reactionNotification("m", true) = event(#"42/chat.example.com,["raven_reaction_notification",{"message_id":"m","removed":true}]"#)
+        else { Issue.record("no removed reaction notice"); return }
+        #expect(event(#"42/chat.example.com,["raven_reaction_notification",{"removed":true}]"#) == nil)
         guard case .channelListChanged = event(#"42/chat.example.com,["channel_list_updated"]"#) else { Issue.record("no list change"); return }
         #expect(event(#"42/chat.example.com,["typing",{"channel_id":"c","message_id":"m"}]"#) == nil)
     }
