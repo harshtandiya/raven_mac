@@ -218,7 +218,7 @@ extension SearchResult {
             isHighlighted: highlighted,
             fileName: kind == .files ? fileName : nil,
             fileType: kind == .files ? fileType?.uppercased() : nil,
-            fileSize: kind == .files ? row.count("file_size") : nil,
+            fileSize: kind == .files ? row.bytes("file_size") : nil,
             filePath: kind == .files ? filePath : nil
         )
     }
@@ -244,7 +244,7 @@ extension SearchResult {
             isHighlighted: false,
             fileName: name,
             fileType: ext,
-            fileSize: row.count("file_size"),
+            fileSize: row.bytes("file_size"),
             filePath: path
         )
     }

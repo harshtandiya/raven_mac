@@ -37,7 +37,8 @@ extension Channel {
             lastMessageAt: row.string("last_message_timestamp"),
             lastMessagePreview: row.object("last_message_details").flatMap(Message.preview),
             lastMessageSenderID: row.object("last_message_details").flatMap(Message.author),
-            pinnedMessageIDs: Self.pinnedMessageIDs(row.string("pinned_messages_string"))
+            pinnedMessageIDs: Self.pinnedMessageIDs(row.string("pinned_messages_string")),
+            isAdmin: row.flag("is_admin") ?? false, createdBy: row.string("owner")
         )
     }
 
@@ -76,7 +77,7 @@ extension Message {
         self.init(
             id: id, channelID: channelID, authorID: authorID, kind: Self.kind(row),
             html: content.html, plainText: content.plain, createdAt: createdAt,
-            filePath: row.string("file"), fileSize: row.count("file_size").flatMap { $0 > 0 ? $0 : nil },
+            filePath: row.string("file"), fileSize: row.bytes("file_size").flatMap { $0 > 0 ? $0 : nil },
             batchID: row.string("message_batch_id"), thumbnailPath: row.string("file_thumbnail"),
             // REST pages leave out the image size. The thumbnail has the same shape.
             imageWidth: row.number("image_width") ?? row.number("thumbnail_width"),

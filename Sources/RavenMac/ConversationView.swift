@@ -54,10 +54,14 @@ struct ChannelHeader: View {
             }
             Spacer(minLength: 0)
             if let members = session.memberIDs[channel.id], !members.isEmpty {
-                AvatarStack(users: members.map(session.face), size: 24, load: session.client.data(at:))
-                    .help(members.count == 1 ? "1 member" : "\(members.count) members")
-                    .accessibilityElement()
-                    .accessibilityLabel(members.count == 1 ? "1 member" : "\(members.count) members")
+                Button {
+                    session.showDetails(of: channel.id, tab: .members)
+                } label: {
+                    AvatarStack(users: members.map(session.face), size: 24, load: session.client.data(at:))
+                }
+                .buttonStyle(PressStyle())
+                .help(members.count == 1 ? "1 member" : "\(members.count) members")
+                .accessibilityLabel(members.count == 1 ? "1 member" : "\(members.count) members")
             }
             PinnedButton(session: session, channel: channel).id(channel.id)
             Button {

@@ -32,6 +32,8 @@ struct AttachmentTarget {
     let group: () -> [Attachment]
     /// Still the conversation the user is looking at.
     let isShown: () -> Bool
+    /// A last command of the place that shows the file.
+    var more: (title: String, symbol: String, run: () -> Void)?
 
     var canQuickLook: Bool { AttachmentRules.canQuickLook(file.name) }
     var canOpen: Bool { AttachmentRules.canOpen(file.name) }
@@ -107,6 +109,7 @@ struct AttachmentTarget {
         if canQuickLook {
             menu.addItem(MenuChoice.item("Share…", "square.and.arrow.up") { [weak view] in if let view { share(from: view) } })
         }
+        if let more { menu.addItem(MenuChoice.item(more.title, more.symbol, run: more.run)) }
         return menu
     }
 }

@@ -53,6 +53,9 @@ struct MainView: View {
         } message: { workspace in
             Text(Session.leaveWarning(workspace))
         }
+        .sheet(item: Binding { session.channelDetails } set: { session.channelDetails = $0 }) { form in
+            ChannelDetailsSheet(session: session, form: form)
+        }
     }
 
     /// In full screen the strip has a window of its own, which is white when it has no background. Clear over the rail, whose

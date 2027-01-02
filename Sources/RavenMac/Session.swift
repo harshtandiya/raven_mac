@@ -112,6 +112,8 @@ final class Session {
     var channelToLeave: Channel?
     /// The message being forwarded, and its sheet. See `Session+Forward.swift`.
     var forwardForm: ForwardForm?
+    /// The Channel Details sheet. See `Session+ChannelDetails.swift`.
+    var channelDetails: ChannelDetailsForm?
     /// Pins and unpins on their way, by message id. See `Session+Pins.swift`.
     @ObservationIgnored var pendingPins: [String: PendingPin] = [:]
     /// Goes up with every confirmed pin or unpin, like `muteRevision`.

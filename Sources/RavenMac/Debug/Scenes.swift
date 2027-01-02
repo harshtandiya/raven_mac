@@ -272,6 +272,14 @@ struct UIScene {
         view("forward-failed", "the site refused the forward", width: 440, height: 610) { SelfTest.forwardScene(failed: true) },
         view("pinned", "a channel's pinned messages", width: 340, height: 360) { SelfTest.pinnedScene(empty: false) },
         view("pinned-empty", "all were unpinned meanwhile", width: 340, height: 90) { SelfTest.pinnedScene(empty: true) },
+        sheet("channel-about", "Channel Details, About, for an admin", width: 560, height: 560) { SelfTest.channelDetailsScene(.about) },
+        sheet("channel-about-member", "About without rights", width: 560, height: 560) { SelfTest.channelDetailsScene(.about, admin: false) },
+        sheet("channel-members", "Channel Details, Members", width: 560, height: 560) { SelfTest.channelDetailsScene(.members) },
+        sheet("channel-add-people", "Add People with some chosen", width: 400, height: 460) { SelfTest.addPeopleScene() },
+        sheet("channel-files", "Channel Details, Files", width: 560, height: 560) { SelfTest.channelDetailsScene(.files) },
+        sheet("channel-links", "Channel Details, Links", width: 560, height: 560) { SelfTest.channelDetailsScene(.links) },
+        sheet("channel-threads", "Channel Details, Threads", width: 560, height: 560) { SelfTest.channelDetailsScene(.threads) },
+        sheet("channel-details-empty", "a tab with nothing in it", width: 560, height: 560) { SelfTest.channelDetailsScene(.links, empty: true) },
         app("channel-pinned", "a channel with pinned messages: the pin button in its header") { session, _, _ in
             session.channels["general"]?.pinnedMessageIDs = ["general-1", "general-4"]
             session.go(to: "general")
@@ -711,6 +719,35 @@ struct UIScene {
             try? await Task.sleep(for: .milliseconds(150))
             guard let host = window.contentView else { return nil }
             return UIScene.Stage(window: window, host: host, session: nil) { @MainActor in window.contentView = nil }
+        }
+    }
+
+    /// A sheet's content in a window of its own, ordered in off screen: glass only shows when the window server draws it.
+    private static func sheet<Content: View>(
+        _ name: String, _ note: String, width: CGFloat, height: CGFloat, _ content: @escaping @MainActor () -> Content
+    ) -> UIScene {
+        UIScene(name: name, note: note, size: CGSize(width: width, height: height)) { size, appearance in
+            let window = SelfTest.OffscreenWindow(
+                contentRect: NSRect(x: -30000, y: -30000, width: size.width, height: size.height),
+                styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.animationBehavior = .none
+            window.appearance = NSAppearance(named: appearance)
+            let host = NSHostingView(rootView: content().frame(width: size.width, height: size.height).ignoresSafeArea())
+            window.contentView = host
+            window.setContentSize(size)
+            window.setFrameOrigin(NSPoint(x: -30000, y: -30000))
+            window.orderFrontRegardless()
+            guard window.screen == nil else {
+                window.orderOut(nil)
+                return nil
+            }
+            SelfTest.lookKey(window)
+            try? await Task.sleep(for: .milliseconds(400))
+            return Stage(window: window, host: host, session: nil) {
+                window.orderOut(nil)
+                window.contentView = nil
+            }
         }
     }
 

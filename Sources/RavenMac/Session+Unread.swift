@@ -30,6 +30,7 @@ extension Session {
             thread = nil
         }
         gone.forEach(evict)
+        followDetails()
         if !gone.isEmpty { threadList.items.removeAll { gone.contains($0.root.channelID) } }
     }
 

@@ -70,6 +70,15 @@ The right-click menu, More in the hover toolbar and VoiceOver's actions offer th
 - **Forward…:** a sheet on the window with a quoted line of the message, a search field and checkboxes: my channels and open ones, DMs, and people without one. Not for polls (a copy would have no poll, as on the web). The server is not atomic: after a refusal the sheet stays and says why, and nothing sends again by itself.
 - **Pin / Unpin:** members, in channels and DMs, not in threads. At once, and back if the site refuses. The channel's `pinnedMessageIDs` has the order. A pin button with the count in the header, there only with pins, opens the list, latest pin first; "Pinned Messages…" in the header's menu and the Conversation menu opens the same.
 
+## Channel Details
+
+A sheet on the window for a channel (not a DM or a thread): "Channel Details…" in the header's menu, the row's right-click menu and the Conversation menu, or a click on the faces in the header. A switch: About, Members, Files, Links, Threads. Done or Esc closes. A tab loads when it is first shown.
+
+- **About:** name, description, type, creator, Leave, Archive, Delete. Who may not manage sees text and no dead controls. Name and description save on Return and on focus loss, at once, and go back if the site refuses. A change of type, Leave, Archive and Delete ask first.
+- **Members:** filter, presence, "You", "Admin". A click starts a DM. Make Admin and Remove as Admin for who may manage, Remove from Channel… for a channel admin, never for myself, and no removing or adding in an open channel. "Add People…" for any member.
+- **Files, Links, Threads:** newest first, page by page. Files have the sent file's click, drag and menu; files and links have "Show in Conversation". A thread opens beside its channel.
+- The sheet follows the channel list: a new name or type shows, and an archived or deleted channel closes it.
+
 ## Look
 
 - Surfaces come from `Theme`. Text uses system styles (`.primary`, `.secondary`, `.tertiary`) and the system font.

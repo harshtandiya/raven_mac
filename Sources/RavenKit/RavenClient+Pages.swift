@@ -122,6 +122,7 @@ extension RavenClient {
         var channel = try decoded(reply, Channel.init)
         // The document does not say it, and the server has just made me a member.
         channel.isMember = true
+        channel.isAdmin = true
         return channel
     }
 

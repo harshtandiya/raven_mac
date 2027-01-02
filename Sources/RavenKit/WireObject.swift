@@ -47,6 +47,11 @@ struct WireObject {
         number(key).map { Int(min(max($0, 0), 1_000_000)) }
     }
 
+    /// A file's size. Far beyond a count, and still safe to convert.
+    func bytes(_ key: String) -> Int? {
+        number(key).map { Int(min(max($0, 0), 1e15)) }
+    }
+
     func object(_ key: String) -> WireObject? { WireObject(fields[key]) }
 
     /// A JSON list of texts, as a list or as text that holds one. Empty for anything else.

@@ -208,12 +208,14 @@ private struct ProfileSettings: View {
 }
 
 /// A text field that saves on Return, and when it or its window loses the keyboard.
-private struct CommitField: View {
+struct CommitField: View {
     let title: String
     let prompt: String
     let value: String
     let error: String?
     let save: (String) -> Void
+    /// What of the typed text the server's field can hold.
+    var limit: @MainActor @Sendable (String) -> String = AccountStore.limited
 
     /// Nil while nothing was typed, so a value that comes from the site shows.
     @ViewState private var draft: String?
@@ -221,7 +223,7 @@ private struct CommitField: View {
     @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
-        TextField(text: Binding { draft ?? value } set: { draft = AccountStore.limited($0) }, prompt: Text(prompt)) {
+        TextField(text: Binding { draft ?? value } set: { draft = limit($0) }, prompt: Text(prompt)) {
             settingLabel(title, error: error)
         }
         .focused($isFocused)

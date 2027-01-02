@@ -31,7 +31,7 @@ extension UploadedFile {
         self.init(
             name: name, fileURL: fileURL,
             fileName: row.string("file_name") ?? name,
-            fileSize: row.count("file_size") ?? 0
+            fileSize: row.bytes("file_size") ?? 0
         )
     }
 }

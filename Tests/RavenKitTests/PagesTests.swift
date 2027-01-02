@@ -88,7 +88,7 @@ struct PagesTests {
             """#)
         let channel = try await client.createChannel(" Design Review", kind: .private, about: "Crit & <notes>", in: "Acme")
         #expect(channel == Channel(
-            id: "Acme-design-review", name: "design-review", kind: .private, workspace: "Acme", about: "Crit & <notes>"))
+            id: "Acme-design-review", name: "design-review", kind: .private, workspace: "Acme", about: "Crit & <notes>", isAdmin: true))
         let call = try #require(calls("create.test").first)
         #expect(call.method == "frappe.client.insert" && call.body == ["doc": [
             "doctype": "Raven Channel", "channel_name": "design-review", "type": "Private", "workspace": "Acme",

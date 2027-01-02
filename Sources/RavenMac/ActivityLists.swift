@@ -28,7 +28,7 @@ struct ListStatus<Item: Identifiable>: View where Item.ID == String {
 }
 
 /// The last row: asks for the next page when it comes on screen.
-private struct MoreRow<Item: Identifiable>: View where Item.ID == String {
+struct MoreRow<Item: Identifiable>: View where Item.ID == String {
     let list: PagedList<Item>
 
     var body: some View {
@@ -114,7 +114,7 @@ func previewText(_ message: Message) -> String {
     return text.isEmpty ? "Attachment" : text
 }
 
-private extension View {
+extension View {
     /// The switch between the parts of a list, as tall and as wide as the filter field above it.
     func columnSwitch() -> some View {
         glassSwitch().labelsHidden().controlSize(.large).buttonSizing(.flexible)

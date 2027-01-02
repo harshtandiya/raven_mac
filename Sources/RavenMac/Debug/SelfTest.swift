@@ -91,6 +91,7 @@ enum SelfTest {
         ("checkMessageActions", checkMessageActions),
         ("checkForwardPin", checkForwardPin),
         ("checkSmallFixes", checkSmallFixes),
+        ("checkChannelDetails", checkChannelDetails),
     ]}
 
     /// `RAVEN_ONLY=settings,unread` leaves only the groups whose name has one of those words in it.
@@ -820,6 +821,7 @@ enum SelfTest {
             ("checkMessageActionsLive", { await checkMessageActionsLive(aliceLogin, bobLogin, room: room) }),
             ("checkForwardPinLive", { await checkForwardPinLive(aliceLogin, bobLogin, dm: dm, room: room) }),
             ("checkSmallFixesLive", { await checkSmallFixesLive(aliceLogin) }),
+            ("checkChannelDetailsLive", { await checkChannelDetailsLive(aliceLogin, bobLogin) }),
         ])
         for channel in [dm, room] {
             await deleteTestMessages(of: alice, in: channel)

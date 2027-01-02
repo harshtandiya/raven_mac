@@ -113,7 +113,7 @@ extension SelfTest {
         check("menus: View", listed(bar.view) == ["Show Only Unread Threads", "Show Only Unread Notifications"])
         check("menus: Conversation", listed(bar.conversation) == [
             "Send Message", "Edit Last Message", "Mention Someone", "Create Poll…", "Mark as Read", "Add to Favourites",
-            "Mute Channel", "Pinned Messages…", "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
+            "Mute Channel", "Channel Details…", "Pinned Messages…", "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
             "Mark All Notifications as Read",
         ])
         check("menus: Go", listed(bar.go) == [
@@ -144,7 +144,7 @@ extension SelfTest {
         session.seed([reply(1, in: "general")], in: "general")
         session.go(to: "general")
         let writing = ["Mention Someone", "Create Poll…"]
-        let channel = ["Add to Favourites", "Mute Channel", "Copy Link", "Leave Channel…"]
+        let channel = ["Add to Favourites", "Mute Channel", "Channel Details…", "Copy Link", "Leave Channel…"]
         await expect("menus: in my channel, what can be written and done", bar.conversation, writing + channel)
         await expect("menus: a workspace has New Channel and can be left, and files can be added", bar.file,
                      ["New Message", "New Channel…", "Leave Workspace…", "Attach Files…"])
@@ -210,7 +210,7 @@ extension SelfTest {
         session.openForm = nil
 
         session.select("news")
-        await expect("menus: where I may not write, nothing of the composer", bar.conversation, ["Copy Link", "Join Conversation"])
+        await expect("menus: where I may not write, nothing of the composer", bar.conversation, ["Channel Details…", "Copy Link", "Join Conversation"])
         check("menus: and no files", !enabled(bar.file).contains("Attach Files…"))
 
         session.go(to: "dm1")

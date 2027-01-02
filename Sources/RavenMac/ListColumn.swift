@@ -467,6 +467,9 @@ struct ChannelActions: View {
         if channel.isMember {
             Button(Session.muteTitle(channel)) { session.setMuted(channel.id, !channel.isMuted) }
         }
+        if !channel.isDirectMessage {
+            Button("Channel Details…") { session.showDetails(of: channel.id) }
+        }
         Button("Pinned Messages…") { session.showPinned(in: channel.id) }
             .disabled(channel.pinnedMessageIDs.isEmpty)
         Button("Copy Link") { session.copyLink(to: channel) }

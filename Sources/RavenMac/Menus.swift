@@ -118,6 +118,7 @@ struct ConversationMenuItems: View {
         ChannelCommand(
             model: model, title: Session.muteTitle(model.session?.selectedChannel), isEnabled: { $1.isMember }
         ) { $0.setMuted($1.id, !$1.isMuted) }
+        ChannelCommand(model: model, title: "Channel Details…", isEnabled: { !$1.isDirectMessage }) { $0.showDetails(of: $1.id) }
         ChannelCommand(model: model, title: "Pinned Messages…", isEnabled: { !$1.pinnedMessageIDs.isEmpty }) {
             $0.showPinned(in: $1.id)
         }
