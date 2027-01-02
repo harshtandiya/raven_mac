@@ -39,7 +39,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// One window, so no tabs: AppKit's Show Next Tab would also be ⌃Tab.
     func applicationWillFinishLaunching(_ notification: Notification) { NSWindow.allowsAutomaticWindowTabbing = false }
 
-    func applicationDidFinishLaunching(_ notification: Notification) { model.start() }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Opened by macOS at login: it connects and notifies, with no window until the Dock icon or a notification is clicked.
+        if NSAppleEventManager.shared().currentAppleEvent?.isLoginItemLaunch == true { NSApp.hide(nil) }
+        model.start()
+    }
 
     func application(_ application: NSApplication, open urls: [URL]) { urls.forEach(model.openURL) }
 
@@ -74,6 +78,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+}
+
+extension NSAppleEventDescriptor {
+    /// The launch event of an app that macOS started because it is a login item.
+    var isLoginItemLaunch: Bool {
+        eventID == kAEOpenApplication && paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 }
 

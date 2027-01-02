@@ -73,6 +73,7 @@ enum SelfTest {
         ("checkNewWorkspace", checkNewWorkspace),
         ("checkSettings", checkSettings),
         ("checkBrowserLogin", checkBrowserLogin),
+        ("checkOpenAtLogin", checkOpenAtLogin),
         ("checkUpdates", checkUpdates),
         ("checkTyping", checkTyping),
         ("checkThreadReplies", checkThreadReplies),

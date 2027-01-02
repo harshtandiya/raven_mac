@@ -80,7 +80,7 @@ struct SettingsPane: View {
             switch kind {
             case .profile:
                 if let session { ProfileSettings(session: session) } else { loggedOut }
-            case .general: GeneralSettings(account: session?.account)
+            case .general: GeneralSettings(account: session?.account, loginItem: model.loginItem)
             case .channels:
                 if let account = session?.account { ChannelSettings(account: account) } else { loggedOut }
             case .notifications: NotificationSettings(notifier: model.notifier)
@@ -206,6 +206,8 @@ private struct CommitField: View {
 private struct GeneralSettings: View {
     /// Nil when logged out, and then only what stays on this Mac shows.
     let account: AccountStore?
+    let loginItem: LoginItem
+    @Environment(\.appearsActive) private var appearsActive
     @AppStorage(LocalSettings.appearanceKey, store: LocalSettings.store) private var appearance = Appearance.automatic
     @AppStorage(LocalSettings.returnKey, store: LocalSettings.store) private var returnAddsLine = false
     @AppStorage(Updates.automaticKey, store: LocalSettings.store) private var checksForUpdates = true
@@ -239,6 +241,21 @@ private struct GeneralSettings: View {
             Section {
                 account.toggle(.opensChannel, "Open the last channel automatically")
                 account.toggle(.opensDirectMessage, "Open the last direct message automatically")
+            }
+        }
+        Section {
+            Toggle(isOn: Binding { loginItem.isOn } set: { loginItem.set($0) }) {
+                settingLabel(
+                    "Open Raven at login", "It starts in the background, so you get notifications without opening it.",
+                    error: loginItem.error)
+            }
+            // On the toggle, not the section: a row that appears later must not read again and drop the error.
+            .onAppear { loginItem.read() }
+            .onChange(of: appearsActive) { if appearsActive { loginItem.read() } }
+            if loginItem.status == .requiresApproval {
+                LabeledContent("macOS needs your approval in Login Items.") {
+                    Button("Open System Settings") { loginItem.system.openSettings() }
+                }
             }
         }
         Section {

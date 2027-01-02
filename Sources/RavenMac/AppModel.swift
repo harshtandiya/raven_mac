@@ -44,10 +44,15 @@ final class AppModel {
         NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    /// Set by the main window. Opens it again after the user closed it.
+    @ObservationIgnored var openSession: (Credentials, Notifier) async throws -> Session = { try await Session.open($0, notifier: $1) }
+    /// Between two quiet tries while the site cannot be reached.
+    @ObservationIgnored var retryPause = Duration.seconds(60)
+
+    /// Set by the menu bar and the main window. Opens that window again after the user closed it.
     @ObservationIgnored var openMainWindow: () -> Void = {}
     @ObservationIgnored let notifier = Notifier()
     @ObservationIgnored let updates = Updates()
+    @ObservationIgnored let loginItem = LoginItem()
     /// A clicked notification can start the app, before there is a session to show it in.
     @ObservationIgnored private var channelToOpen: String?
     /// For the session that is still opening.
@@ -85,15 +90,38 @@ final class AppModel {
         phase = .connecting
         watch(credentials)
         do {
-            let session = try await Session.open(credentials, notifier: notifier)
+            let session = try await openSession(credentials, notifier)
             if started == generation { begin(session) }
         } catch {
             guard started == generation else { return }
-            if error as? RavenError == .notAuthorized { rejectedLogin = credentials }
-            let what = credentials.oauth == nil ? "key" : "login"
-            phase = error as? RavenError == .notAuthorized
-                ? .loggedOut(message: "The site no longer accepts your \(what). Please log in again.")
-                : .failed(message: error.userText, credentials)
+            if error as? RavenError == .notAuthorized { return refused(credentials) }
+            phase = .failed(message: error.userText, credentials)
+            retryQuietly(credentials, since: started)
+        }
+    }
+
+    private func refused(_ credentials: Credentials) {
+        rejectedLogin = credentials
+        let what = credentials.oauth == nil ? "key" : "login"
+        phase = .loggedOut(message: "The site no longer accepts your \(what). Please log in again.")
+    }
+
+    /// A site that was only down must not leave a hidden app silent. The screen stays as it is until a try succeeds,
+    /// and a login, a logout or Try Again ends this.
+    private func retryQuietly(_ credentials: Credentials, since started: Int) {
+        Task {
+            while started == generation {
+                try? await Task.sleep(for: retryPause)
+                guard started == generation else { return }
+                do {
+                    let session = try await openSession(credentials, notifier)
+                    if started == generation { begin(session) }
+                    return
+                } catch RavenError.notAuthorized {
+                    if started == generation { refused(credentials) }
+                    return
+                } catch {}
+            }
         }
     }
 
@@ -101,7 +129,7 @@ final class AppModel {
     func logIn(_ credentials: Credentials) async throws {
         let started = nextGeneration()
         watch(credentials)
-        let session = try await Session.open(credentials, notifier: notifier)
+        let session = try await openSession(credentials, notifier)
         guard started == generation else { return }
         begin(session)
         guard !isTestRun else { return }
@@ -291,6 +319,8 @@ final class AppModel {
 
     private func showChannel(_ id: String) {
         openMainWindow()
+        // Hidden since a launch at login.
+        NSApplication.shared.unhide(nil)
         NSApplication.shared.activate()
         if let session { session.open(id) } else { channelToOpen = id }
     }

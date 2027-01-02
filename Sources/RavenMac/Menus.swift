@@ -5,8 +5,11 @@ import SwiftUI
 /// their own, so that a check can build the real menu from it.
 struct AppCommands: Commands {
     let model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        // Also here, not only by the window: a launch at login may make none, and a clicked notification needs one.
+        let _ = model.openMainWindow = { openWindow(id: "main") }
         CommandGroup(after: .appInfo) {
             Button("Check for Updates…") {
                 model.openMainWindow()

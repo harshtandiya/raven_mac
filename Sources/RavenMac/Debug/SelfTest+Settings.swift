@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 @testable import RavenKit
+import ServiceManagement
 import SwiftUI
 
 /// Settings: what is saved, what goes back, and what each setting changes.
@@ -21,7 +22,10 @@ extension SelfTest {
     }
 
     /// One tab, for the scenes.
-    static func settingsPane(_ kind: SettingsPane.Kind, isFailing: Bool = false, isLoggedOut: Bool = false) -> SettingsPane {
+    static func settingsPane(
+        _ kind: SettingsPane.Kind, isFailing: Bool = false, isLoggedOut: Bool = false,
+        loginItem: SMAppService.Status = .notRegistered
+    ) -> SettingsPane {
         clearLocalSettings()
         let session = settingsSession()
         if isFailing {
@@ -33,7 +37,9 @@ extension SelfTest {
                 AccountStore.photoKey: "File size exceeded the maximum allowed size of 10.0 MB",
             ], loadError: "Couldn't get your settings from the site. Can't reach the site. Check the address and your connection.")
         }
-        return SettingsPane(kind: kind, model: AppModel(), session: isLoggedOut ? nil : session)
+        let model = AppModel()
+        model.loginItem.system.status = { loginItem }
+        return SettingsPane(kind: kind, model: model, session: isLoggedOut ? nil : session)
     }
 
     private static func clearLocalSettings() {

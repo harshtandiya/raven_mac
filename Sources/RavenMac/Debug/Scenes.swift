@@ -374,14 +374,17 @@ struct UIScene {
         },
 
         view("settings-profile", "Settings, Profile", width: 500, height: 410) { SelfTest.settingsPane(.profile) },
-        view("settings-general", "Settings, General", width: 500, height: 520) { SelfTest.settingsPane(.general) },
+        view("settings-general", "Settings, General", width: 500, height: 590) { SelfTest.settingsPane(.general) },
+        view("settings-login-approval", "Open at login waits for approval, not logged in", width: 500, height: 390) {
+            SelfTest.settingsPane(.general, isLoggedOut: true, loginItem: .requiresApproval)
+        },
         view("settings-channels", "Settings, Channels", width: 500, height: 270) { SelfTest.settingsPane(.channels) },
         view("settings-notifications", "Settings, Notifications", width: 500, height: 90) { SelfTest.settingsPane(.notifications) },
         view("settings-account", "Settings, Account", width: 500, height: 370) { SelfTest.settingsPane(.account) },
         view("settings-failed", "saves that failed, and a very long name", width: 500, height: 520) {
             SelfTest.settingsPane(.profile, isFailing: true)
         },
-        view("settings-logged-out", "Settings, General, not logged in", width: 500, height: 280) {
+        view("settings-logged-out", "Settings, General, not logged in", width: 500, height: 350) {
             SelfTest.settingsPane(.general, isLoggedOut: true)
         },
         view("settings-account-logged-out", "Settings, Account, not logged in", width: 500, height: 90) {
