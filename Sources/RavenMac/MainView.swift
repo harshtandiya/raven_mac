@@ -26,7 +26,8 @@ struct MainView: View {
             }
         }
         .toolbar(removing: .title)
-        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        .toolbarBackground(stripBackground, for: .windowToolbar)
+        .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .modifier(RoomForTitleBar())
         // No background of its own behind the split view: the sidebar shows the system's material.
         .containerBackground(Theme.canvas, for: .window)
@@ -40,6 +41,14 @@ struct MainView: View {
         } message: { channel in
             Text(Session.leaveWarning(channel))
         }
+    }
+
+    /// In full screen the strip has a window of its own, which is white when it has no background. Clear over the rail, whose
+    /// material shows through.
+    private var stripBackground: LinearGradient {
+        let edge = AreaList.width / (AreaList.width + paneWidth)
+        return LinearGradient(
+            stops: [.init(color: .clear, location: edge), .init(color: Theme.canvas, location: edge)], startPoint: .leading, endPoint: .trailing)
     }
 
     /// Not columns of the split view, and no `.inspector`: SwiftUI draws a line beside those and has no switch for it.
