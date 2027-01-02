@@ -368,7 +368,7 @@ extension SelfTest {
         FilesFakeSite.handle("send_message_with_attachments") { _ in
             .init(status: 0, json: nil, error: .networkConnectionLost)
         }
-        session.send(in: "general")
+        session.send(in: "general", silently: true)
         let localIDs = session.outbox["general"]?.map(\.item.id) ?? []
         check("files: outbox has local file + text rows", localIDs.count == 2 && session.unsentCount == 2)
         await wait("files: lost answer marks batch failed") {
@@ -389,6 +389,8 @@ extension SelfTest {
             session.outbox["general"]?.isEmpty != false && session.windows["general"]?.items.map(\.id) == localIDs
         }
         let sentBody2 = FilesFakeSite.calls(matching: "send_message_with_attachments").last?.body ?? ""
+        check("files: a silent batch stays silent on a retry",
+              [sentBody1, sentBody2].allSatisfy { $0.contains(#""send_silently":true"#) })
         check("files: retry reuses the exact same client_id", cid1 != nil && WireObject(sentBody2)?.string("client_id") == cid1)
 
         // Discard removes the whole batch

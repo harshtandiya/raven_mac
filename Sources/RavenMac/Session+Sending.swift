@@ -4,15 +4,15 @@ import RavenKit
 /// Sending, retrying and matching the server's echo.
 extension Session {
     func canSend(in id: String) -> Bool {
-        guard windows[id]?.isLoaded == true, !mustJoin(id), edits[id] == nil, let draft = drafts[id] else { return false }
+        guard windows[id]?.isLoaded == true, !mustJoin(id), edits[id] == nil, !laterState.busyConversations.contains(id), let draft = drafts[id] else { return false }
         return !draft.isEmpty && !draft.files.contains(where: \.isFailed)
     }
 
-    func send(in id: String) {
+    func send(in id: String, silently: Bool = false) {
         guard canSend(in: id), let draft = drafts[id], let window = windows[id] else { return }
         stopTyping()
         if !draft.files.isEmpty {
-            sendBatch(draft: draft, in: id, window: window)
+            sendBatch(draft: draft, in: id, window: window, silently: silently)
             registerShare(of: draft.gif)
             return
         }
@@ -27,7 +27,7 @@ extension Session {
         // Far back, the newest message here is old, and the same words of mine from since then would pass for this send.
         // ponytail: a floor by this Mac's clock; more than 10 min fast, and a lost answer from there sends twice.
         let floor = window.hasNewer ? ServerTime.string(from: .now - 600, in: site.timeZone) : ""
-        outbox[id, default: []].append(PendingSend(item: item, sentAfter: max(window.newestAt, floor)))
+        outbox[id, default: []].append(PendingSend(item: item, sentAfter: max(window.newestAt, floor), isSilent: silently))
         drafts[id] = nil
         sendNext(in: id)
         registerShare(of: draft.gif)
@@ -96,7 +96,7 @@ extension Session {
                 settleSends(in: id, with: page.messages)
                 guard outbox[id]?.contains(where: { $0.item.id == pending.item.id }) == true else { return }
             }
-            let sent = try await client.send(html: message.html, to: id, replyingTo: message.quote?.messageID)
+            let sent = try await client.send(html: message.html, to: id, replyingTo: message.quote?.messageID, silently: pending.isSilent)
             confirm(pending.item.id, as: sent, in: id)
         } catch {
             if !failUnmade(id, error.userText) { setState(.failed(error.userText), of: pending.item.id, in: id) }

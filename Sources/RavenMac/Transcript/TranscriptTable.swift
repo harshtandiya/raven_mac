@@ -945,7 +945,23 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             }
             for command in model.commands(for: message) {
                 let item = MenuAction.item(command.title, symbol: command.symbol) { [model] in model.run(command, on: message) }
-                if command == .copyLink { copy.append(item) } else { mark.append(item) }
+                if command == .remind {
+                    let presets = ReminderPreset.offered().map { preset in
+                        MenuAction.item(preset.title, symbol: nil) { actions.remind(message, preset) }
+                    }
+                    item.title = "Choose Date and Time…"
+                    item.image = nil
+                    let submenu = NSMenu()
+                    submenu.items = presets + [.separator(), item]
+                    let parent = NSMenuItem(title: "Remind Me", action: nil, keyEquivalent: "")
+                    parent.image = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
+                    parent.submenu = submenu
+                    mark.append(parent)
+                } else if command == .copyLink {
+                    copy.append(item)
+                } else {
+                    mark.append(item)
+                }
             }
             if message.authorID == model.currentUserID, message.firstPreviewableLink(siteURL: model.siteURL) != nil,
                let toggle = actions.setLinkPreviewHidden,
@@ -998,12 +1014,12 @@ private final class MenuAction: NSObject {
     init(run: @escaping () -> Void) { self.run = run }
     @objc func choose() { run() }
 
-    static func item(_ title: String, symbol: String, run: @escaping () -> Void) -> NSMenuItem {
+    static func item(_ title: String, symbol: String?, run: @escaping () -> Void) -> NSMenuItem {
         let action = MenuAction(run: run)
         let item = NSMenuItem(title: title, action: #selector(choose), keyEquivalent: "")
         item.target = action
         item.representedObject = action
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
         return item
     }
 }

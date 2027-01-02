@@ -550,11 +550,15 @@ final class InputTextView: NSTextView {
         }
     }
 
+    /// ⇧⌘Return, as on the web: sends without a notification.
+    @objc func sendSilently(_ sender: Any?) {}
+
     /// ⌘Return sends, whatever Return does.
     override func keyDown(with event: NSEvent) {
         guard event.modifierFlags.contains(.command), event.keyCode == 36 || event.keyCode == 76, !hasMarkedText(),
               let input = delegate as? ChatTextView.Coordinator else { return super.keyDown(with: event) }
-        _ = input.parent.onCommand(#selector(NSResponder.insertNewline(_:)))
+        _ = input.parent.onCommand(event.modifierFlags.contains(.shift)
+            ? #selector(InputTextView.sendSilently(_:)) : #selector(NSResponder.insertNewline(_:)))
     }
 
     // Only the input in use: two of them can appear at once.

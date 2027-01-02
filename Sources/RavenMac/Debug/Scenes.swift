@@ -88,7 +88,7 @@ struct UIScene {
             session.notificationUnreadOnly = true
             session.filteredNotificationList.seed([])
         },
-        app("saved", "saved messages") { session, root, threads in
+        app("later-saved", "Later: saved messages") { session, root, threads in
             session.go(to: "general")
             session.show(.saved)
             session.savedList.seed([SavedItem(message: root), SavedItem(message: threads[1].root)])
@@ -283,6 +283,41 @@ struct UIScene {
         app("channel-pinned", "a channel with pinned messages: the pin button in its header") { session, _, _ in
             session.channels["general"]?.pinnedMessageIDs = ["general-1", "general-4"]
             session.go(to: "general")
+        },
+        app("reminders", "Later: one fired, upcoming with and without a note, completed open") { session, _, _ in
+            session.go(to: "general")
+            session.laterState.reminders = SelfTest.laterSession().laterState.reminders
+            session.laterState.remindersLoaded = true
+            session.laterState.isCompletedOpen = true
+            session.showLater(.reminders)
+        },
+        app("reminders-empty", "Later: no reminders") { session, _, _ in
+            session.go(to: "general")
+            session.laterState.remindersLoaded = true
+            session.showLater(.reminders)
+        },
+        view("time-sheet", "Remind Me, choosing a time", width: 380, height: 260) {
+            let session = SelfTest.syntheticSession()
+            let form = TimeForm(.remind(SelfTest.message(1, by: "u1")))
+            form.note = "Check the numbers before the call"
+            return TimeSheet(session: session, form: form)
+        },
+        app("scheduled", "Later: scheduled messages, one failed") { session, _, _ in
+            session.go(to: "general")
+            session.laterState.scheduled = SelfTest.laterSession().laterState.scheduled
+            session.laterState.scheduledLoaded = true
+            session.showLater(.scheduled)
+        },
+        app("composer-scheduled", "the line over the composer, and Send with words to send") { session, _, _ in
+            session.laterState.scheduled = SelfTest.laterSession().laterState.scheduled
+            session.go(to: "general")
+            session.drafts["general"] = .init(text: "One more thing before I go")
+        },
+        view("time-sheet-send", "Send Later, choosing a time", width: 380, height: 220) {
+            let session = SelfTest.syntheticSession()
+            let form = TimeForm(.schedule(channelID: "general"))
+            form.isSilent = true
+            return TimeSheet(session: session, form: form)
         },
         view("message-menu", "right-click menus: another's message with a link, mine, in a DM", width: 620, height: 300) {
             SelfTest.messageMenuScene()

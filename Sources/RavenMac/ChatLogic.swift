@@ -216,6 +216,8 @@ struct PendingSend {
     /// A server value, so a wrong clock on this Mac does not matter.
     var sentAfter: String
     var wasAttempted = false
+    /// Without a notification to anyone. A retry keeps it.
+    var isSilent = false
     /// Non-nil for attachment sends, which use `client_id` idempotency instead of matching by text.
     var batchID: String?
 

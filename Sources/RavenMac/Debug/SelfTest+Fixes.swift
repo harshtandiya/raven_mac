@@ -565,7 +565,7 @@ extension SelfTest {
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })
         session.show(.notifications)
         session.notificationList.seed((10..<98).map { notification("n\($0)", "m\($0)", in: "general") })
-        let needed = ["DMs", "Threads", "Notifications", "Saved", "More"].map {
+        let needed = ["DMs", "Threads", "Notifications", "Later", "More"].map {
             NSHostingView(rootView: AreaRow<Image>.label($0).fixedSize()).fittingSize.width
         }.max()!
         /// The row's content reaches past its cell, into the list's inset.

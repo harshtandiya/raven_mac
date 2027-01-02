@@ -108,7 +108,7 @@ extension Session {
             sections(of: id, held: unreadHolds).filter { $0.kind != .notJoined }.flatMap(\.channels).map(\.id)
         case .threads: threadList.items.map(\.id)
         case .notifications: shownNotificationList.items.map(\.id)
-        case .saved: savedList.items.map(\.id)
+        case .saved: laterRowIDs
         case .search: searchLoader.items.map(\.id)
         }
     }
@@ -162,7 +162,7 @@ extension Session {
             unreadHolds.merge(passed) { max($0, $1) }
         case .threads: threadList.items.first { $0.id == id }.map { openFromList($0) }
         case .notifications: shownNotificationList.items.first { $0.id == id }.map { open($0) }
-        case .saved: savedList.items.first { $0.id == id }.map { open($0) }
+        case .saved: openLaterRow(id)
         case .search: searchLoader.items.first { $0.id == id }.map { open($0) }
         }
     }
@@ -180,7 +180,9 @@ extension Session {
             threadList.reload()
         // Column 3 stays until a row is picked.
         case .notifications: reloadNotifications()
-        case .saved: savedList.reload()
+        case .saved:
+            savedList.reload()
+            loadLater()
         case .search:
             if focus { searchFocusCount += 1 }
             if !searchLoader.isLoaded && !searchLoader.isLoading && !currentSearchQuery.isEmpty {
@@ -305,6 +307,7 @@ extension Session {
         Task { await loadRecap() }
         refetchUnreadThreads(after: .zero)
         refreshPresence()
+        loadLater()
         reloadNotifications()
         if threadList.isLoaded || area == .threads { threadList.reload() }
         if savedList.isLoaded || area == .saved { savedList.reload() }

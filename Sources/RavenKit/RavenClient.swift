@@ -101,8 +101,9 @@ public struct RavenClient: Sendable {
     }
 
     /// `html` must already be escaped (see `MessageHTML.escape`).
-    public func send(html: String, to channelID: String, replyingTo messageID: String? = nil) async throws -> Message {
+    public func send(html: String, to channelID: String, replyingTo messageID: String? = nil, silently: Bool = false) async throws -> Message {
         var body: [String: Any] = ["channel_id": channelID, "text": html]
+        if silently { body["send_silently"] = true }
         if let messageID {
             body["is_reply"] = true
             body["linked_message"] = messageID

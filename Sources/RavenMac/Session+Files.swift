@@ -48,6 +48,7 @@ struct PendingBatch {
     var files: [StagedFile]
     let html: String
     let replyToID: String?
+    let isSilent: Bool
     /// Server echoes that arrived before the REST response.
     var echoes: [Message] = []
     /// True once `send_message_with_attachments` has been called, so Discard must not delete server File docs.
@@ -288,11 +289,11 @@ extension Session {
         QuickLook.shared.close()
     }
 
-    private func releaseScopedFile(_ fileID: UUID) {
+    func releaseScopedFile(_ fileID: UUID) {
         transfers.scopedFiles.removeValue(forKey: fileID)?.stopAccessingSecurityScopedResource()
     }
 
-    private func removeTempFile(_ fileID: UUID) {
+    func removeTempFile(_ fileID: UUID) {
         if let url = transfers.tempFiles.removeValue(forKey: fileID) {
             try? FileManager.default.removeItem(at: url)
         }
@@ -338,7 +339,7 @@ extension Session {
 
     // MARK: Batch send
 
-    func sendBatch(draft: Draft, in id: String, window: ChannelWindow) {
+    func sendBatch(draft: Draft, in id: String, window: ChannelWindow, silently: Bool) {
         let (text, mentions) = Mention.trimming(draft.text, mentions: draft.mentions)
         // A GIF goes with the caption, as on the web.
         let html = Self.messageHTML(text, mentions: mentions, gif: draft.gif)
@@ -376,7 +377,7 @@ extension Session {
         }
 
         transfers.pendingBatches[clientID] = PendingBatch(
-            clientID: clientID, itemIDs: items.map(\.id), files: draft.files, html: html, replyToID: draft.replyTo?.id
+            clientID: clientID, itemIDs: items.map(\.id), files: draft.files, html: html, replyToID: draft.replyTo?.id, isSilent: silently
         )
         for item in items {
             outbox[id, default: []].append(PendingSend(item: item, sentAfter: window.newestAt, batchID: clientID))
@@ -412,7 +413,7 @@ extension Session {
             try await makeThread(id)
             transfers.pendingBatches[batchID]?.wasAttempted = true
             let sent = try await client.sendAttachments(
-                html: batch.html, files: inputs, to: id, clientID: batchID, replyingTo: batch.replyToID
+                html: batch.html, files: inputs, to: id, clientID: batchID, replyingTo: batch.replyToID, silently: batch.isSilent
             )
             confirmBatch(batchID, with: sent, in: id, preserveOrder: true)
         } catch {

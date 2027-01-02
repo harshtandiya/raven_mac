@@ -176,6 +176,8 @@ final class EventLog: Sendable {
         case .reactionNotification(let id, let removed): "reaction notice \(id)\(removed ? " removed" : "")"
         case .mentionRemoved(let id): "mention removed \(id)"
         case .channelListChanged: "channels"
+        case .remindersUpdated: "reminders"
+        case .scheduledUpdated: "scheduled"
         case .threadReply(let id, _, let count, let at): "thread reply \(id): \(count ?? -1)\(at == nil ? " after delete" : "")"
         case .unreadThread(let id, _, _): "unread thread \(id)"
         case .presenceChanged(let id, let isActive): "presence \(id): \(isActive)"

@@ -155,6 +155,7 @@ struct ConversationBody: View {
                     loadPreviewImage: session.client.previewImageData(at:),
                     setLinkPreviewHidden: { session.setLinkPreviewHidden($0, on: $1) },
                     perform: { session.perform($0, on: $1) },
+                    remind: { session.remind($0, $1) },
                     readers: { try await session.client.readers(of: $0.id) },
                     files: session.attachments
                 )

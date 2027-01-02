@@ -44,6 +44,20 @@ struct MainView: View {
         .sheet(item: Binding { session.forwardForm } set: { session.forwardForm = $0 }) { form in
             ForwardSheet(session: session, form: form)
         }
+        .sheet(item: Binding { session.laterState.timeForm } set: { session.laterState.timeForm = $0 }) { form in
+            TimeSheet(session: session, form: form)
+        }
+        .confirmationDialog(
+            "Delete this scheduled message?",
+            isPresented: Binding { session.laterState.scheduledToDelete != nil } set: {
+                if !$0 { session.laterState.scheduledToDelete = nil }
+            },
+            presenting: session.laterState.scheduledToDelete
+        ) { item in
+            Button("Delete", role: .destructive) { session.deleteScheduled(item) }
+        } message: { item in
+            Text(verbatim: item.preview)
+        }
         .confirmationDialog(
             "Leave “\(session.workspaceToLeave?.name ?? "")”?",
             isPresented: Binding { session.workspaceToLeave != nil } set: { if !$0 { session.workspaceToLeave = nil } },

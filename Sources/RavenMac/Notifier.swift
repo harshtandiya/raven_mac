@@ -14,6 +14,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     var onOpenChannel: (String) -> Void = { _ in }
+    var onOpenReminder: (_ channelID: String, _ messageID: String) -> Void = { _, _ in }
 
     private let log = Logger(subsystem: "github.harshtandiya.frappe-raven", category: "notifications")
     /// The notification center crashes in a process without a bundle.
@@ -58,14 +59,26 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func post(_ kind: Kind, id: String, channelID: String, title: String, body: String) {
         // The kind first: a message that is both a mention and a reply still posts when one of the two is off.
         guard wants(kind), postedIDs.insert(id).inserted else { return }
+        deliver(id: id, thread: channelID, info: ["channelID": channelID], title: title, body: body)
+    }
+
+    /// A reminder fired. No kind of its own: on with notifications. Its own group, so that reading the channel leaves it.
+    func postReminder(id: String, channelID: String, messageID: String, body: String) {
+        guard LocalSettings.store.bool(forKey: Self.enabledKey), postedIDs.insert(id).inserted else { return }
+        deliver(
+            id: id, thread: "reminders", info: ["channelID": channelID, "reminderMessageID": messageID], title: "Reminder",
+            body: body)
+    }
+
+    private func deliver(id: String, thread: String, info: [String: String], title: String, body: String) {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         // One of the sounds that come with macOS.
         content.sound = LocalSettings.store.bool(forKey: Self.soundKey)
             ? UNNotificationSound(named: UNNotificationSoundName("Morse")) : nil
-        content.threadIdentifier = channelID
-        content.userInfo = ["channelID": channelID]
+        content.threadIdentifier = thread
+        content.userInfo = info
         #if DEBUG
         lastContentForChecks = content
         #endif
@@ -117,8 +130,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if let channelID = response.notification.request.content.userInfo["channelID"] as? String {
-            Task { @MainActor in onOpenChannel(channelID) }
+        let info = response.notification.request.content.userInfo
+        if let channelID = info["channelID"] as? String {
+            let reminderMessageID = info["reminderMessageID"] as? String
+            Task { @MainActor in
+                if let reminderMessageID { onOpenReminder(channelID, reminderMessageID) } else { onOpenChannel(channelID) }
+            }
         }
         completionHandler()
     }

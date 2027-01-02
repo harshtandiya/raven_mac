@@ -17,7 +17,7 @@ struct AreaList: View {
                 row(.directMessages, "DMs", "bubble.left.and.bubble.right", count: session.directMessageCount)
                 row(.threads, "Threads", "text.bubble", count: session.unreadThreadCount)
                 row(.notifications, "Notifications", "bell", count: session.unreadNotificationCount)
-                row(.saved, "Saved", "bookmark")
+                row(.saved, "Later", "bookmark", count: session.dueReminderCount)
                 // No header: "Workspaces" is wider than the rail. A line sets them apart, in a row of its own in place of a
                 // section's gap. The keys step over it. Out to the selection's width.
                 if !workspaces.isEmpty {

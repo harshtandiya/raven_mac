@@ -76,6 +76,7 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Picking and sending GIFs from KLIPY, when the site has them on. Your searches go from your Mac to KLIPY directly, as they do from Raven's website
 - Search in messages, files and links (from the field at the top, and ⇧⌘F in one conversation)
 - Unread messages, mentions, saved messages and presence
+- Reminders on messages, and messages sent later or without a notification
 - Who is typing
 - Notifications for direct messages, mentions and replies in your threads, with a sound
 - Go to a channel or person, or to a message, from the same field (⌘K or ⌘F)

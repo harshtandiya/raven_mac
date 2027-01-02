@@ -50,6 +50,8 @@ struct TranscriptActions {
     /// Sender-only toggle to hide or show a message's link preview for everyone.
     var setLinkPreviewHidden: ((Bool, Message) -> Void)? = nil
     var perform: (MessageCommand, Message) -> Void = { _, _ in }
+    /// A preset of "Remind Me".
+    var remind: (Message, ReminderPreset) -> Void = { _, _ in }
     var readers: (Message) async throws -> [String] = { _ in throw CancellationError() }
     /// Sent files on disk, for Quick Look, drag out and the menu.
     var files: AttachmentStore? = nil

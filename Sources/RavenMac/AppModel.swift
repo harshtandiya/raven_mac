@@ -70,6 +70,11 @@ final class AppModel {
         if FullScreenRun.isOn { return FullScreenRun.startForChecks(self) }
         #endif
         notifier.onOpenChannel = { [weak self] in self?.showChannel($0) }
+        notifier.onOpenReminder = { [weak self] channelID, messageID in
+            // Before a login is back, as far as the conversation.
+            self?.showChannel(channelID)
+            self?.session?.openReminder(channelID: channelID, messageID: messageID)
+        }
         watchSystem()
         let started = nextGeneration()
         Task {

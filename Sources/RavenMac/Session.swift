@@ -119,6 +119,8 @@ final class Session {
     /// Goes up with every confirmed pin or unpin, like `muteRevision`.
     @ObservationIgnored var pinRevision = 0
     var workspaceToLeave: Workspace?
+    /// Reminders and scheduled messages. See `Session+Reminders.swift`.
+    let laterState = LaterState()
     /// Poll state by message id, shared by transcript and thread head.
     var polls: [String: PollState] = [:]
     /// Last refusal reason from voting, retracting or closing, shown on the poll card.

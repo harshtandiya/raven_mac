@@ -493,7 +493,17 @@ struct HoverToolbar: View {
 
     private func buttons(_ commands: [MessageCommand], _ message: Message) -> some View {
         ForEach(commands, id: \.self) { command in
-            Button(command.title, systemImage: command.symbol) { model.run(command, on: message) }
+            if command == .remind {
+                Menu("Remind Me", systemImage: command.symbol) {
+                    ForEach(ReminderPreset.offered(), id: \.self) { preset in
+                        Button(preset.title) { model.actions?.remind(message, preset) }
+                    }
+                    Divider()
+                    Button("Choose Date and Time…") { model.run(command, on: message) }
+                }
+            } else {
+                Button(command.title, systemImage: command.symbol) { model.run(command, on: message) }
+            }
         }
     }
 }

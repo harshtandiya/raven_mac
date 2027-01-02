@@ -4,7 +4,7 @@ import RavenKit
 /// What a sent message's menus offer besides replying and editing. The three places that list them (right click,
 /// More, VoiceOver) all ask `TranscriptModel.commands(for:)`.
 enum MessageCommand: CaseIterable {
-    case copyLink, forward, pin, unpin, save, unsave, markUnread, readers
+    case copyLink, forward, pin, unpin, save, unsave, remind, markUnread, readers
 
     var title: String {
         switch self {
@@ -14,6 +14,8 @@ enum MessageCommand: CaseIterable {
         case .unpin: "Unpin"
         case .save: "Save"
         case .unsave: "Unsave"
+        // Where there is a submenu, this is its last item's sheet.
+        case .remind: "Remind Me…"
         case .markUnread: "Mark as Unread"
         case .readers: "Read By…"
         }
@@ -27,6 +29,7 @@ enum MessageCommand: CaseIterable {
         case .unpin: "pin.slash"
         case .save: "bookmark"
         case .unsave: "bookmark.slash"
+        case .remind: "alarm"
         case .markUnread: "message.badge"
         case .readers: "eye"
         }
@@ -51,6 +54,7 @@ extension TranscriptModel {
         if message.kind != .poll { commands.append(.forward) }
         if rules.canPin { commands.append(rules.pinnedMessageIDs.contains(message.id) ? .unpin : .pin) }
         commands.append(message.isSaved(by: currentUserID) ? .unsave : .save)
+        commands.append(.remind)
         // The server never counts my own as unread.
         if rules.canMarkUnread, message.authorID != currentUserID { commands.append(.markUnread) }
         // Readers and votes together would name voters. Until the poll is there, it may be an anonymous one.
@@ -89,6 +93,7 @@ extension Session {
         case .unpin: setPinned(false, message)
         case .save: setSaved(true, message)
         case .unsave: setSaved(false, message)
+        case .remind: laterState.timeForm = TimeForm(.remind(message))
         case .markUnread: markUnread(from: message)
         // The transcript shows them, over the row.
         case .readers: break

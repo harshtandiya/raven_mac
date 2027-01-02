@@ -30,6 +30,7 @@ struct ComposerView: View {
                 .padding(.vertical, 6)
                 .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.composerRadius, style: .continuous))
             }
+            ScheduledLine(session: session, channelID: channelID)
             Group {
                 if session.mustJoin(channelID) {
                     joinBar
@@ -178,11 +179,35 @@ struct ComposerView: View {
                     .tint(session.canSend(in: channelID) ? Theme.button : Theme.fill)
                     .disabled(!session.canSend(in: channelID))
                     .help(returnAddsLine ? "Send (⌘Return)" : "Send (Return)")
+                    sendOptions
                 }
             }
             // The first icon, not the empty part of its button, lines up with the text.
             .padding(.leading, -5)
         }
+    }
+
+    /// The second part of Send: a chevron beside it.
+    private var sendOptions: some View {
+        let isEnabled = session.canSend(in: channelID)
+        return Menu {
+            Button("Send Without Notification") { session.send(in: channelID, silently: true) }
+            Divider()
+            Menu("Send Later") { SendLaterItems(session: session, channelID: channelID) }
+                .disabled(!session.canSchedule(in: channelID))
+        } label: {
+            Image(nsImage: sendChevron).buttonInk(isEnabled: isEnabled)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.borderedProminent)
+        .tint(isEnabled ? Theme.button : Theme.fill)
+        .fixedSize()
+        // Close to Send: one control in two parts.
+        .padding(.leading, -8)
+        .disabled(!isEnabled)
+        .help("Send options")
+        .accessibilityLabel("Send options")
     }
 
     /// Opens the system file picker (multiple files allowed).
@@ -264,6 +289,13 @@ struct ComposerView: View {
                 session.saveEdit(in: channelID)
             } else {
                 session.send(in: channelID)
+            }
+        case #selector(InputTextView.sendSilently(_:)):
+            // While editing there is nothing to send: it saves, as ⌘Return does.
+            if session.edits[channelID] != nil {
+                session.saveEdit(in: channelID)
+            } else {
+                session.send(in: channelID, silently: true)
             }
         case #selector(NSResponder.moveUp(_:)):
             return session.editLastMessage(in: channelID)
@@ -350,6 +382,20 @@ struct ComposerView: View {
         }
     }
 }
+
+/// A menu's button is AppKit's, as high as its image and no higher. In a box as high as Send's label both come out level.
+private let sendChevron: NSImage = {
+    let image = NSImage(size: NSSize(width: 10, height: 16), flipped: false) { box in
+        guard let symbol = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 10, weight: .semibold))
+        else { return false }
+        let size = symbol.size
+        symbol.draw(in: NSRect(x: (box.width - size.width) / 2, y: (box.height - size.height) / 2, width: size.width, height: size.height))
+        return true
+    }
+    image.isTemplate = true
+    return image
+}()
 
 extension ColorScheme {
     /// SF Symbols turns a face inside out in dark mode: "face.smiling" is a solid disc there, and the outline is the

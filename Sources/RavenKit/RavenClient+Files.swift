@@ -195,7 +195,7 @@ extension RavenClient {
     /// Sends one or more already-uploaded files with optional HTML caption. Uses `clientID` for idempotency.
     public func sendAttachments(
         html: String, files: [AttachmentInput], to channelID: String,
-        clientID: String, replyingTo messageID: String? = nil
+        clientID: String, replyingTo messageID: String? = nil, silently: Bool = false
     ) async throws -> [Message] {
         var body: [String: Any] = [
             "channel_id": channelID,
@@ -203,6 +203,7 @@ extension RavenClient {
             "files": files.map { ["file_url": $0.fileURL, "file_size": $0.fileSize] },
             "client_id": clientID,
         ]
+        if silently { body["send_silently"] = true }
         if let messageID {
             body["is_reply"] = true
             body["linked_message"] = messageID

@@ -116,8 +116,8 @@ func previewText(_ message: Message) -> String {
 
 extension View {
     /// The switch between the parts of a list, as tall and as wide as the filter field above it.
-    func columnSwitch() -> some View {
-        glassSwitch().labelsHidden().controlSize(.large).buttonSizing(.flexible)
+    func columnSwitch(_ size: ControlSize = .large) -> some View {
+        glassSwitch().labelsHidden().controlSize(size).buttonSizing(.flexible)
             .padding(.horizontal, 10).padding(.vertical, 8)
     }
 
@@ -233,6 +233,11 @@ struct MessageSummaryRow: View {
     let text: String
     var isUnread = false
     var isSelected = false
+    /// A reminder's note, and why a scheduled message failed.
+    var note: String?
+    var failure: String?
+    /// A reminder that has fired: its time stands out.
+    var isDue = false
 
     /// "mentioned you in #general". A direct message is not named after itself.
     private var detail: Text {
@@ -245,7 +250,8 @@ struct MessageSummaryRow: View {
         let name = session.name(of: senderID)
         let place = self.place.isDirectMessage && !self.place.isThread && action != nil ? "a direct message" : self.place.spoken
         let what = action.map { "\(name) \($0) in \(place)" } ?? "\(name), \(place)"
-        return "\(isUnread ? "Unread. " : "")\(what), \(time). \(text)"
+        let more = [note.map { " Note: \($0)" }, failure.map { " Failed: \($0)" }].compactMap { $0 }.joined()
+        return "\(isUnread ? "Unread. " : "")\(isDue ? "Due. " : "")\(what), \(time). \(text)\(more)"
     }
 
     var body: some View {
@@ -258,7 +264,8 @@ struct MessageSummaryRow: View {
                     Text(session.name(of: senderID)).fontWeight(isUnread ? .semibold : .medium).lineLimit(1)
                         .help(session.name(of: senderID))
                     Spacer(minLength: 0)
-                    Text(time).font(.caption).foregroundStyle(.secondary).monospacedDigit().fixedSize()
+                    Text(time).font(.caption).foregroundStyle(isDue ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .monospacedDigit().fixedSize()
                 }
                 HStack(alignment: .top, spacing: 6) {
                     detail.font(action == nil ? .caption : .callout)
@@ -267,7 +274,12 @@ struct MessageSummaryRow: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if isUnread { UnreadDot() }
                 }
-                if !text.isEmpty { Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
+                if !text.isEmpty { Text(verbatim: text).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
+                if let note { Label { Text(verbatim: note).lineLimit(2) } icon: { Image(systemName: "note.text") }.font(.callout) }
+                if let failure {
+                    Label { Text(verbatim: failure).lineLimit(3) } icon: { Image(systemName: "exclamationmark.circle.fill") }
+                        .font(.caption).foregroundStyle(.red).help(failure)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

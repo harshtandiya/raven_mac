@@ -102,6 +102,17 @@ struct ConversationMenuItems: View {
             model: model, title: isEditing ? "Save Edit" : "Send Message",
             isEnabled: { $0.edits[$1] != nil ? $0.canSaveEdit(in: $1) : $0.canSend(in: $1) }
         ) { $0.sendFromMenu(in: $1) }
+        ComposerCommand(model: model, title: "Send Without Notification", isEnabled: { $0.canSend(in: $1) }) {
+            $0.send(in: $1, silently: true)
+        }
+        .keyboardShortcut(.return, modifiers: [.command, .shift])
+        let composer = model.session.flatMap { session in session.menuComposerID.map { (session, $0) } }
+        // AppKit never dims the title of a submenu: where there is nothing to schedule it is a dimmed item.
+        if let (session, id) = composer, session.canSchedule(in: id) {
+            Menu("Send Later") { SendLaterItems(session: session, channelID: id) }
+        } else {
+            Button("Send Later") {}.disabled(true)
+        }
         // As ↑ in an empty composer.
         ComposerCommand(model: model, title: "Edit Last Message", isEnabled: { $0.editLastMessage(in: $1, asking: true) }) {
             $0.editLastMessage(in: $1)
@@ -153,7 +164,7 @@ struct GoMenuItems: View {
             area(.directMessages, "DMs", "1")
             area(.threads, "Threads", "2")
             area(.notifications, "Notifications", "3")
-            area(.saved, "Saved", "4")
+            area(.saved, "Later", "4")
             let workspaces = model.session?.workspaceList ?? []
             ForEach(Array(workspaces.prefix(5).enumerated()), id: \.element.id) { index, workspace in
                 area(.workspace(workspace.id), workspace.name, Character("\(index + 5)"))

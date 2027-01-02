@@ -80,6 +80,14 @@ extension RealtimeEvent {
             self = .channelListChanged
             return
         }
+        if name == "raven_reminders_updated" {
+            self = .remindersUpdated
+            return
+        }
+        if name == "raven_scheduled_message_updated" {
+            self = .scheduledUpdated
+            return
+        }
         if name == "raven_mention", let payload, payload.flag("removed") == true {
             guard let messageID = payload.string("message_id") else { return nil }
             self = .mentionRemoved(messageID: messageID)

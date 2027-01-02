@@ -19,6 +19,7 @@ struct ListColumn: View {
         }
         .background(Theme.canvas, ignoresSafeAreaEdges: [])
         .onChange(of: session.area) { query = "" }
+        .onChange(of: session.laterState.part) { query = "" }
         // The server searches threads, so it waits for a pause in the typing.
         .task(id: query) {
             guard session.area == .threads else { return }
@@ -39,7 +40,7 @@ struct ListColumn: View {
         case .directMessages: "Direct Messages"
         case .threads: "Threads"
         case .notifications: "Notifications"
-        case .saved: "Saved"
+        case .saved: "Later"
         case .workspace: workspace?.name ?? "Channels"
         }
     }
@@ -50,7 +51,12 @@ struct ListColumn: View {
         case .directMessages: "Filter people"
         case .threads: "Filter threads"
         case .notifications: "Filter notifications"
-        case .saved: "Filter saved messages"
+        case .saved:
+            switch session.laterState.part {
+            case .saved: "Filter saved messages"
+            case .reminders: "Filter reminders"
+            case .scheduled: "Filter scheduled messages"
+            }
         case .workspace, .search: "Filter channels"
         }
     }
@@ -115,7 +121,7 @@ struct ListColumn: View {
         case .workspace(let id): ChannelList(session: session, workspace: id, query: query)
         case .threads: ThreadList(session: session)
         case .notifications: NotificationList(session: session, query: query)
-        case .saved: SavedList(session: session, query: query)
+        case .saved: LaterList(session: session, query: query)
         }
     }
 }

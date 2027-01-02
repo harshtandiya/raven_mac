@@ -32,7 +32,7 @@ extension SelfTest {
         guard !item.keyEquivalent.isEmpty else { return "" }
         let mask = item.keyEquivalentModifierMask
         let marks: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
-        let named = ["\t": "⇥", "\u{F700}": "↑", "\u{F701}": "↓"]
+        let named = ["\t": "⇥", "\r": "↩", "\u{F700}": "↑", "\u{F701}": "↓"]
         let key = named[item.keyEquivalent] ?? item.keyEquivalent.uppercased()
         return marks.filter { mask.contains($0.0) }.map(\.1).joined() + key
     }
@@ -112,12 +112,12 @@ extension SelfTest {
         check("menus: Edit", listed(bar.find) == ["Find… ⌘F", "Find in Conversation… ⇧⌘F"])
         check("menus: View", listed(bar.view) == ["Show Only Unread Threads", "Show Only Unread Notifications"])
         check("menus: Conversation", listed(bar.conversation) == [
-            "Send Message", "Edit Last Message", "Mention Someone", "Create Poll…", "Mark as Read", "Add to Favourites",
+            "Send Message", "Send Without Notification ⇧⌘↩", "Send Later", "Edit Last Message", "Mention Someone", "Create Poll…", "Mark as Read", "Add to Favourites",
             "Mute Channel", "Channel Details…", "Pinned Messages…", "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
             "Mark All Notifications as Read",
         ])
         check("menus: Go", listed(bar.go) == [
-            "Search or Go To… ⌘K", "DMs ⌘1", "Threads ⌘2", "Notifications ⌘3", "Saved ⌘4", "Previous Conversation ⌃⇧⇥",
+            "Search or Go To… ⌘K", "DMs ⌘1", "Threads ⌘2", "Notifications ⌘3", "Later ⌘4", "Previous Conversation ⌃⇧⇥",
             "Next Conversation ⌃⇥", "Previous Unread ⌥⇧⌘↑", "Next Unread ⌥⇧⌘↓", "Open in Browser ⇧⌘O", "Jump to Latest Message", "Close Thread ⌘[",
             "Back", "Forward",
         ])
@@ -133,7 +133,7 @@ extension SelfTest {
         model.showForChecks(session)
         session.workspaces = ["Acme", "Side Project"].map { Workspace(id: $0, name: $0) }
         let goAlways = [
-            "Search or Go To…", "DMs", "Threads", "Notifications", "Saved", "Acme", "Side Project", "Previous Conversation",
+            "Search or Go To…", "DMs", "Threads", "Notifications", "Later", "Acme", "Side Project", "Previous Conversation",
             "Next Conversation", "Previous Unread", "Next Unread", "Open in Browser",
         ]
         await expect("menus: no conversation, only New Message in File", bar.file, ["New Message"])
@@ -159,7 +159,7 @@ extension SelfTest {
         session.gifs.klipy = nil
 
         session.drafts["general", default: .init()].text = "hello"
-        await expect("menus: with text, it can be sent", bar.conversation, ["Send Message"] + writing + channel)
+        await expect("menus: with text, it can be sent", bar.conversation, ["Send Message", "Send Without Notification", "Send Later"] + writing + channel)
         session.drafts["general"] = nil
         var mine = reply(2, in: "general")
         mine.authorID = session.me.id
@@ -226,7 +226,7 @@ extension SelfTest {
         // Two composers: the menus follow the one used last.
         session.drafts[root.id, default: .init()].text = "in the thread"
         await expect("menus: the thread's text can be sent", bar.conversation,
-                     ["Send Message"] + writing + ["Mute Conversation", "Copy Link", "Open Thread in Browser", "Leave Thread"])
+                     ["Send Message", "Send Without Notification", "Send Later"] + writing + ["Mute Conversation", "Copy Link", "Open Thread in Browser", "Leave Thread"])
         session.lastComposerID = "dm1"
         await wait(until: { !enabled(bar.conversation).contains("Send Message") })
         check("menus: not once the channel's composer is used", !enabled(bar.conversation).contains("Send Message"))
@@ -246,8 +246,8 @@ extension SelfTest {
         let system = ["⌘,", "⌘H", "⌥⌘H", "⌘Q", "⌘W", "⌥⌘W", "⌘Z", "⇧⌘Z", "⌘X", "⌘C", "⌘V", "⌘A", "⌘M", "⌃⌘ ", "⌃⌘F", "⌘?"]
         func ours() -> [String] { bar.all.flatMap { items($0).map(shortcut) }.filter { !$0.isEmpty } }
         // With five workspaces, all of ⌘5 to ⌘9.
-        await wait(until: { ours().count == 19 })
-        check("menus: no shortcut is used twice", ours().count == 19 && Set(ours() + system).count == ours().count + system.count)
+        await wait(until: { ours().count == 20 })
+        check("menus: no shortcut is used twice", ours().count == 20 && Set(ours() + system).count == ours().count + system.count)
 
         session.select("dm3")
         let window = offscreenWindow(MainView(session: session), width: 1000, height: 600)
