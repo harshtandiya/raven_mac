@@ -26,6 +26,11 @@ extension RavenClient {
         try await http.post("raven.api.workspaces.join_workspace", ["workspace": id])
     }
 
+    /// Takes my channels in it with it. Refused for its last admin.
+    public func leaveWorkspace(_ id: String) async throws {
+        try await http.post("raven.api.workspaces.leave_workspace", ["workspace": id])
+    }
+
     /// Only Raven admins and system managers may.
     public func canCreateWorkspace() async throws -> Bool {
         // `docname` has to be there, also empty.
@@ -137,9 +142,13 @@ extension RavenClient {
     }
 
     /// Mentions and reactions, newest first. The server caps `limit` at 100.
-    public func notifications(offset: Int, limit: Int) async throws -> [NotificationItem] {
-        let rows = try rows(await http.get(
-            "raven.api.notifications.get_notifications", [("start", String(offset)), ("limit", String(limit))]))
+    public func notifications(
+        _ filter: NotificationFilter = .all, unreadOnly: Bool = false, offset: Int, limit: Int
+    ) async throws -> [NotificationItem] {
+        var parameters = [("start", String(offset)), ("limit", String(limit))]
+        if filter != .all { parameters.append(("notification_type", filter.rawValue)) }
+        if unreadOnly { parameters.append(("unread_only", "1")) }
+        let rows = try rows(await http.get("raven.api.notifications.get_notifications", parameters))
         var items = rows.compactMap(NotificationItem.init)
         // The list says which rows are in a thread, but not where the thread hangs.
         let parents = await channelIDs(ofMessages: Set(rows.filter { $0.flag("is_thread") == true }.compactMap { $0.string("channel_id") }))

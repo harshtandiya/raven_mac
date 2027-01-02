@@ -107,7 +107,7 @@ extension Session {
         case .workspace(let id):
             sections(of: id, held: unreadHolds).filter { $0.kind != .notJoined }.flatMap(\.channels).map(\.id)
         case .threads: threadList.items.map(\.id)
-        case .notifications: notificationList.items.map(\.id)
+        case .notifications: shownNotificationList.items.map(\.id)
         case .saved: savedList.items.map(\.id)
         case .search: searchLoader.items.map(\.id)
         }
@@ -116,20 +116,52 @@ extension Session {
     func selectNeighbor(_ step: Int) {
         let ids = steppableIDs
         guard !ids.isEmpty else { return }
-        let current: String? =
-            switch area {
-            case .directMessages, .workspace: selectedID
-            case .threads: thread?.id
-            case .notifications, .saved, .search: openedRow
+        let id = currentRowID.flatMap(ids.firstIndex).map { ids[min(max($0 + step, 0), ids.count - 1)] } ?? ids[0]
+        goToRow(id)
+    }
+
+    /// The next conversation with something unread in column 2's list, round the end. Nil when no other one is, and in
+    /// the areas whose rows are not conversations.
+    /// ponytail: of the threads only the loaded pages.
+    func unreadNeighbor(_ step: Int) -> String? {
+        let isUnread: (String) -> Bool
+        switch area {
+        case .directMessages, .workspace:
+            isUnread = { id in
+                self.channels[id].map { ChatLogic.isUnread($0, unread: self.unread, mentions: self.mentions) } == true
             }
-        let id = current.flatMap(ids.firstIndex).map { ids[min(max($0 + step, 0), ids.count - 1)] } ?? ids[0]
+        case .threads: isUnread = { self.unreadThreads[$0] != nil }
+        case .notifications, .saved, .search: return nil
+        }
+        let ids = steppableIDs, current = currentRowID
+        guard !ids.isEmpty else { return nil }
+        // With nothing of the list open, from before its top or after its end.
+        let start = current.flatMap(ids.firstIndex) ?? (step > 0 ? -1 : ids.count)
+        return (1...ids.count).lazy
+            .map { ids[((start + step * $0) % ids.count + ids.count) % ids.count] }
+            .first { $0 != current && isUnread($0) }
+    }
+
+    func selectUnreadNeighbor(_ step: Int) {
+        if let id = unreadNeighbor(step) { goToRow(id) }
+    }
+
+    private var currentRowID: String? {
+        switch area {
+        case .directMessages, .workspace: selectedID
+        case .threads: thread?.id
+        case .notifications, .saved, .search: openedRow
+        }
+    }
+
+    private func goToRow(_ id: String) {
         switch area {
         case .directMessages, .workspace:
             let passed = unreadHolds.filter { $0.value != .outside }
             select(id)
             unreadHolds.merge(passed) { max($0, $1) }
         case .threads: threadList.items.first { $0.id == id }.map { openFromList($0) }
-        case .notifications: notificationList.items.first { $0.id == id }.map { open($0) }
+        case .notifications: shownNotificationList.items.first { $0.id == id }.map { open($0) }
         case .saved: savedList.items.first { $0.id == id }.map { open($0) }
         case .search: searchLoader.items.first { $0.id == id }.map { open($0) }
         }
@@ -147,7 +179,7 @@ extension Session {
             closeConversation()
             threadList.reload()
         // Column 3 stays until a row is picked.
-        case .notifications: notificationList.reload()
+        case .notifications: reloadNotifications()
         case .saved: savedList.reload()
         case .search:
             if focus { searchFocusCount += 1 }
@@ -273,7 +305,7 @@ extension Session {
         Task { await loadRecap() }
         refetchUnreadThreads(after: .zero)
         refreshPresence()
-        notificationList.reload()
+        reloadNotifications()
         if threadList.isLoaded || area == .threads { threadList.reload() }
         if savedList.isLoaded || area == .saved { savedList.reload() }
         // Read again when a row or a header asks.

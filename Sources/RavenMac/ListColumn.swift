@@ -66,6 +66,17 @@ struct ListColumn: View {
         .frame(height: 46)
     }
 
+    private func filterMenu(_ help: String, isFiltering: Bool, @ViewBuilder content: () -> some View) -> some View {
+        Menu(
+            "Filter", systemImage: isFiltering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
+            content: content
+        )
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(help)
+    }
+
     @ViewBuilder private var accessory: some View {
         @Bindable var session = session
         switch session.area {
@@ -79,18 +90,17 @@ struct ListColumn: View {
         case .threads:
             // Filled while it hides something. "Other" has no unread threads to pick from.
             let isFiltering = session.threadUnreadOnly && session.threadScope == .mine
-            Menu("Filter", systemImage: isFiltering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
+            filterMenu("Filter threads", isFiltering: isFiltering) {
                 Toggle("Unread only", isOn: $session.threadUnreadOnly)
                     .disabled(session.threadScope == .other)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Filter threads")
         case .notifications:
             Button("Mark All as Read", systemImage: "checkmark.circle", action: session.markAllNotificationsRead)
                 .help("Mark all as read")
                 .disabled(session.unreadNotificationCount == 0)
+            filterMenu("Filter notifications", isFiltering: session.notificationUnreadOnly) {
+                Toggle("Unread only", isOn: $session.notificationUnreadOnly)
+            }
         case .workspace(let id):
             NewChannelButton(session: session, workspace: id).id(id)
         case .saved, .search:

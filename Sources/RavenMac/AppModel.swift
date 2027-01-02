@@ -270,6 +270,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: Session.lastChannelKey)
         UserDefaults.standard.removeObject(forKey: Session.lastAreaKey)
         LocalSettings.store.removeObject(forKey: QuickSearch.recentsKey)
+        LocalSettings.store.removeObject(forKey: Session.draftsKey)
         notifier.clearAll()
         URLCache.shared.removeAllCachedResponses()
         AvatarCache.clear()

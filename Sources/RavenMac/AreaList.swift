@@ -29,6 +29,12 @@ struct AreaList: View {
                     }
                     .tag(Area.workspace(workspace.id))
                     .help(workspace.name)
+                    // Only one I am in can be left.
+                    .contextMenu {
+                        if session.workspaces.contains(where: { $0.id == workspace.id }) {
+                            Button("Leave Workspace…") { session.workspaceToLeave = workspace }
+                        }
+                    }
                 }
                 if !session.joinableWorkspaces.isEmpty { more }
             }

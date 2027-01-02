@@ -1,8 +1,8 @@
 import Foundation
 
 /// A picked `@user` or `#channel` mention inside plain composer text.
-public struct Mention: Sendable, Hashable {
-    public enum Kind: Sendable, Hashable {
+public struct Mention: Sendable, Hashable, Codable {
+    public enum Kind: Sendable, Hashable, Codable {
         case user
         case channel
     }

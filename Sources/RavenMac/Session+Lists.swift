@@ -3,7 +3,31 @@ import RavenKit
 /// Notifications, saved messages, and going to one message.
 extension Session {
     func refreshNotifications() {
-        later("notifications", after: .seconds(1)) { self.notificationList.reload() }
+        later("notifications", after: .seconds(1)) { self.reloadNotifications() }
+    }
+
+    var isFilteringNotifications: Bool { notificationFilter != .all || notificationUnreadOnly }
+
+    /// What the Notifications area lists.
+    var shownNotificationList: PagedList<NotificationItem> {
+        isFilteringNotifications ? filteredNotificationList : notificationList
+    }
+
+    func reloadNotifications() {
+        notificationList.reload()
+        if isFilteringNotifications { filteredNotificationList.reload() }
+    }
+
+    func restartFilteredNotifications() {
+        if isFilteringNotifications { filteredNotificationList.restart() }
+    }
+
+    func makeFilteredNotificationList() -> PagedList<NotificationItem> {
+        PagedList { [weak self] offset, limit in
+            guard let self else { throw CancellationError() }
+            return try await client.notifications(
+                notificationFilter, unreadOnly: notificationUnreadOnly, offset: offset, limit: limit)
+        }
     }
 
     func open(_ item: NotificationItem, focus: Bool = true) {
@@ -24,9 +48,9 @@ extension Session {
             do {
                 try await client.markAllNotificationsRead()
                 guard !isStopped else { return }
-                markListedRead(Set(notificationList.items.map(\.messageID)))
+                markListedRead(Set((notificationList.items + filteredNotificationList.items).map(\.messageID)))
                 mentions = [:]
-                notificationList.reload()
+                reloadNotifications()
             } catch {
                 show(notice: "Couldn't mark them as read. \(error.userText)")
             }
@@ -34,14 +58,17 @@ extension Session {
     }
 
     func markListedRead(_ messageIDs: Set<String>) {
-        for index in notificationList.items.indices where messageIDs.contains(notificationList.items[index].messageID) {
-            notificationList.items[index].isRead = true
+        for list in [notificationList, filteredNotificationList] {
+            for index in list.items.indices where messageIDs.contains(list.items[index].messageID) {
+                list.items[index].isRead = true
+            }
         }
     }
 
     /// A deleted message leaves the lists too.
     func forgetListed(_ messageID: String) {
         notificationList.items.removeAll { $0.messageID == messageID }
+        filteredNotificationList.items.removeAll { $0.messageID == messageID }
         savedList.items.removeAll { $0.id == messageID }
     }
 

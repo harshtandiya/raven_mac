@@ -32,7 +32,8 @@ extension SelfTest {
         guard !item.keyEquivalent.isEmpty else { return "" }
         let mask = item.keyEquivalentModifierMask
         let marks: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
-        let key = item.keyEquivalent == "\t" ? "⇥" : item.keyEquivalent.uppercased()
+        let named = ["\t": "⇥", "\u{F700}": "↑", "\u{F701}": "↓"]
+        let key = named[item.keyEquivalent] ?? item.keyEquivalent.uppercased()
         return marks.filter { mask.contains($0.0) }.map(\.1).joined() + key
     }
 
@@ -107,9 +108,9 @@ extension SelfTest {
     }
 
     private static func checkLoggedOut(_ bar: Bar) async {
-        check("menus: File", listed(bar.file) == ["New Message ⌘N", "New Channel…", "New Workspace…", "Join Workspace…", "Attach Files…", "Insert GIF…"])
+        check("menus: File", listed(bar.file) == ["New Message ⌘N", "New Channel…", "New Workspace…", "Join Workspace…", "Leave Workspace…", "Attach Files…", "Insert GIF…"])
         check("menus: Edit", listed(bar.find) == ["Find… ⌘F", "Find in Conversation… ⇧⌘F"])
-        check("menus: View", listed(bar.view) == ["Show Only Unread Threads"])
+        check("menus: View", listed(bar.view) == ["Show Only Unread Threads", "Show Only Unread Notifications"])
         check("menus: Conversation", listed(bar.conversation) == [
             "Send Message", "Edit Last Message", "Mention Someone", "Create Poll…", "Mark as Read", "Add to Favourites",
             "Mute Channel", "Pinned Messages…", "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
@@ -117,7 +118,7 @@ extension SelfTest {
         ])
         check("menus: Go", listed(bar.go) == [
             "Search or Go To… ⌘K", "DMs ⌘1", "Threads ⌘2", "Notifications ⌘3", "Saved ⌘4", "Previous Conversation ⌃⇧⇥",
-            "Next Conversation ⌃⇥", "Open in Browser ⇧⌘O", "Jump to Latest Message", "Close Thread ⌘[",
+            "Next Conversation ⌃⇥", "Previous Unread ⌥⇧⌘↑", "Next Unread ⌥⇧⌘↓", "Open in Browser ⇧⌘O", "Jump to Latest Message", "Close Thread ⌘[",
             "Back", "Forward",
         ])
         check("menus: Help", listed(bar.help) == ["Raven Documentation"])
@@ -130,9 +131,10 @@ extension SelfTest {
     private static func checkMenuStates(_ model: AppModel, _ bar: Bar) async {
         let (session, root) = seededSession()
         model.showForChecks(session)
+        session.workspaces = ["Acme", "Side Project"].map { Workspace(id: $0, name: $0) }
         let goAlways = [
             "Search or Go To…", "DMs", "Threads", "Notifications", "Saved", "Acme", "Side Project", "Previous Conversation",
-            "Next Conversation", "Open in Browser",
+            "Next Conversation", "Previous Unread", "Next Unread", "Open in Browser",
         ]
         await expect("menus: no conversation, only New Message in File", bar.file, ["New Message"])
         await expect("menus: no conversation, nothing in Conversation", bar.conversation, [])
@@ -144,12 +146,13 @@ extension SelfTest {
         let writing = ["Mention Someone", "Create Poll…"]
         let channel = ["Add to Favourites", "Mute Channel", "Copy Link", "Leave Channel…"]
         await expect("menus: in my channel, what can be written and done", bar.conversation, writing + channel)
-        await expect("menus: a workspace has New Channel, and files can be added", bar.file, ["New Message", "New Channel…", "Attach Files…"])
+        await expect("menus: a workspace has New Channel and can be left, and files can be added", bar.file,
+                     ["New Message", "New Channel…", "Leave Workspace…", "Attach Files…"])
         await expect("menus: and the latest message can be jumped to", bar.go, goAlways + ["Jump to Latest Message"])
 
         session.gifs.klipy = FakeKlipy.client()
         await expect("menus: with a GIF key, a GIF can be added", bar.file,
-                     ["New Message", "New Channel…", "Attach Files…", "Insert GIF…"])
+                     ["New Message", "New Channel…", "Leave Workspace…", "Attach Files…", "Insert GIF…"])
         await choose("Insert GIF…", in: bar.file)
         check("menus: and the item opens the picker of that composer", session.gifs.pickerID == "general")
         session.gifs.pickerID = nil
@@ -165,13 +168,13 @@ extension SelfTest {
         await choose("Edit Last Message", in: bar.conversation)
         check("menus: and the item edits it", session.edits["general"]?.messageID == mine.id)
         await expect("menus: an edit is saved, not sent", bar.conversation, ["Save Edit"] + writing + channel)
-        await expect("menus: and takes no files", bar.file, ["New Message", "New Channel…"])
+        await expect("menus: and takes no files", bar.file, ["New Message", "New Channel…", "Leave Workspace…"])
         session.cancelEdit(in: "general")
 
         session.canCreateWorkspaces = true
         session.joinableWorkspaces = [Workspace(id: "Club", name: "Club")]
         await expect("menus: who may, can make and join a workspace", bar.file,
-                     ["New Message", "New Channel…", "New Workspace…", "Join Workspace…", "Attach Files…"])
+                     ["New Message", "New Channel…", "New Workspace…", "Join Workspace…", "Leave Workspace…", "Attach Files…"])
         for (title, form) in [("New Channel…", Session.PopoverForm.newChannel), ("New Workspace…", .newWorkspace),
                               ("Join Workspace…", .joinWorkspace)] {
             await choose(title, in: bar.file)
@@ -191,6 +194,9 @@ extension SelfTest {
         check("menus: Create Poll opens the form of that conversation", session.pollFormChannelID == "general")
         session.openForm = nil
         session.pollFormChannelID = nil
+        await choose("Leave Workspace…", in: bar.file)
+        check("menus: Leave Workspace asks first", session.workspaceToLeave?.id == "Acme" && session.workspaces.count == 2)
+        session.workspaceToLeave = nil
 
         session.unread["general"] = 1
         await expect("menus: unread can be marked as read", bar.conversation,
@@ -240,8 +246,8 @@ extension SelfTest {
         let system = ["⌘,", "⌘H", "⌥⌘H", "⌘Q", "⌘W", "⌥⌘W", "⌘Z", "⇧⌘Z", "⌘X", "⌘C", "⌘V", "⌘A", "⌘M", "⌃⌘ ", "⌃⌘F", "⌘?"]
         func ours() -> [String] { bar.all.flatMap { items($0).map(shortcut) }.filter { !$0.isEmpty } }
         // With five workspaces, all of ⌘5 to ⌘9.
-        await wait(until: { ours().count == 17 })
-        check("menus: no shortcut is used twice", ours().count == 17 && Set(ours() + system).count == ours().count + system.count)
+        await wait(until: { ours().count == 19 })
+        check("menus: no shortcut is used twice", ours().count == 19 && Set(ours() + system).count == ours().count + system.count)
 
         session.select("dm3")
         let window = offscreenWindow(MainView(session: session), width: 1000, height: 600)
@@ -271,8 +277,10 @@ extension SelfTest {
         check("menus: ⌥↑ and ⌥↓ move by paragraph in the composer", places == [8, 4, 7])
 
         // A view gets a key before the menu bar does.
-        check("menus: nothing in the window takes ⌃Tab, ⌃⇧Tab or ⌥↑", [
-            up, keystroke(48, .maskControl), keystroke(48, [.maskControl, .maskShift]),
+        let unreadKey: CGEventFlags = [.maskAlternate, .maskShift, .maskCommand, .maskSecondaryFn, .maskNumericPad]
+        check("menus: nothing in the window takes ⌃Tab, ⌃⇧Tab, ⌥↑ or ⌥⇧⌘↑ and ↓", [
+            up, keystroke(48, .maskControl), keystroke(48, [.maskControl, .maskShift]), keystroke(126, unreadKey),
+            keystroke(125, unreadKey),
         ].allSatisfy { !window.performKeyEquivalent(with: $0) })
         // dm3 is the second from the top.
         _ = items(bar.go)

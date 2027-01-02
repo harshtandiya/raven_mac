@@ -62,6 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
+    func applicationWillResignActive(_ notification: Notification) { model.session?.saveDrafts() }
+
+    /// Also when the quit was not asked about, as at a shutdown.
+    func applicationWillTerminate(_ notification: Notification) { model.session?.saveDrafts() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

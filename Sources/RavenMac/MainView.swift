@@ -44,6 +44,15 @@ struct MainView: View {
         .sheet(item: Binding { session.forwardForm } set: { session.forwardForm = $0 }) { form in
             ForwardSheet(session: session, form: form)
         }
+        .confirmationDialog(
+            "Leave “\(session.workspaceToLeave?.name ?? "")”?",
+            isPresented: Binding { session.workspaceToLeave != nil } set: { if !$0 { session.workspaceToLeave = nil } },
+            presenting: session.workspaceToLeave
+        ) { workspace in
+            Button("Leave Workspace", role: .destructive) { session.leave(workspace) }
+        } message: { workspace in
+            Text(Session.leaveWarning(workspace))
+        }
     }
 
     /// In full screen the strip has a window of its own, which is white when it has no background. Clear over the rail, whose

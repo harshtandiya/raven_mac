@@ -12,6 +12,8 @@ public struct Profile: Sendable, Equatable {
     public var imagePath: String?
     public var availability: Availability
     public var status: String
+    /// When the status goes away: the site's time, without a zone. nil keeps it.
+    public var statusExpiresAt: String?
     public var phone: String
     /// nil follows this Mac.
     public var is24Hour: Bool?
@@ -25,7 +27,7 @@ public struct Profile: Sendable, Equatable {
 
     public init(
         id: String, fullName: String, imagePath: String? = nil, availability: Availability = .available,
-        status: String = "", phone: String = "", is24Hour: Bool? = nil, sendsReadReceipts: Bool = true,
+        status: String = "", statusExpiresAt: String? = nil, phone: String = "", is24Hour: Bool? = nil, sendsReadReceipts: Bool = true,
         opensChannel: Bool = true, opensDirectMessage: Bool = true, onlyRecentChannels: Bool = false,
         onlyJoinedChannels: Bool = false, sortsByName: Bool = true
     ) {
@@ -34,6 +36,7 @@ public struct Profile: Sendable, Equatable {
         self.imagePath = imagePath
         self.availability = availability
         self.status = status
+        self.statusExpiresAt = statusExpiresAt
         self.phone = phone
         self.is24Hour = is24Hour
         self.sendsReadReceipts = sendsReadReceipts
@@ -49,7 +52,8 @@ public struct Profile: Sendable, Equatable {
         self.init(
             id: id, fullName: row.string("full_name") ?? id, imagePath: row.string("user_image"),
             availability: row.string("availability_status").flatMap(Availability.init) ?? .available,
-            status: row.string("custom_status") ?? "", phone: row.string("contact_number") ?? "",
+            status: row.string("custom_status") ?? "", statusExpiresAt: row.string("custom_status_expires_at"),
+            phone: row.string("contact_number") ?? "",
             is24Hour: row.string("time_format").map { $0 == "24-hour" },
             sendsReadReceipts: row.flag("hide_read_receipts") != true,
             opensChannel: row.flag("open_channel_automatically") ?? true,
@@ -59,6 +63,24 @@ public struct Profile: Sendable, Equatable {
             // Anything else, and nothing, is "Recent Activity" to the web app.
             sortsByName: row.string("sort_channels_by") == "Alphabetical Order"
         )
+    }
+}
+
+extension Profile {
+    /// The status and its end, which are saved together.
+    public struct Written: Sendable, Equatable {
+        public var text: String
+        public var expiresAt: String?
+
+        public init(_ text: String, expiresAt: String? = nil) {
+            self.text = text
+            self.expiresAt = expiresAt
+        }
+    }
+
+    public var written: Written {
+        get { Written(status, expiresAt: statusExpiresAt) }
+        set { (status, statusExpiresAt) = (newValue.text, newValue.expiresAt) }
     }
 }
 
@@ -72,9 +94,14 @@ public struct ProfileField<Value: Sendable & Equatable>: Sendable {
 extension ProfileField where Value == String {
     public static var fullName: Self { .init(name: "full_name", path: \.fullName) { ["full_name": $0] } }
     public static var phone: Self { .init(name: "contact_number", path: \.phone) { ["contact_number": $0] } }
-    /// A new status has no end, so that one set elsewhere "for an hour" does not take this one with it.
+}
+
+extension ProfileField where Value == Profile.Written {
+    /// The end always goes along, so that one set elsewhere "for an hour" does not take a new status with it.
     public static var status: Self {
-        .init(name: "custom_status", path: \.status) { ["custom_status": $0, "custom_status_expires_at": NSNull()] }
+        .init(name: "custom_status", path: \.written) {
+            ["custom_status": $0.text, "custom_status_expires_at": $0.expiresAt as (any Sendable)? ?? NSNull()]
+        }
     }
 }
 

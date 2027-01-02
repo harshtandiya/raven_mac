@@ -6,7 +6,7 @@ import Testing
 struct SettingsTests {
     private static let document = """
         {"name": "a@x.test", "full_name": "Alice", "user_image": "/files/a.png", "availability_status": "Do not disturb",
-         "custom_status": "At lunch", "contact_number": "123", "time_format": "24-hour", "hide_read_receipts": 1,
+         "custom_status": "At lunch", "custom_status_expires_at": "2027-01-02 15:30:00", "contact_number": "123", "time_format": "24-hour", "hide_read_receipts": 1,
          "open_channel_automatically": 0, "open_direct_message_automatically": 0, "filter_recent_activity": 1,
          "filter_joined_channels": 1, "sort_channels_by": "Alphabetical Order"}
         """
@@ -27,7 +27,7 @@ struct SettingsTests {
         let profile = try await client("read.settings.test").profile()
         #expect(profile == Profile(
             id: "a@x.test", fullName: "Alice", imagePath: "/files/a.png", availability: .doNotDisturb,
-            status: "At lunch", phone: "123", is24Hour: true, sendsReadReceipts: false, opensChannel: false,
+            status: "At lunch", statusExpiresAt: "2027-01-02 15:30:00", phone: "123", is24Hour: true, sendsReadReceipts: false, opensChannel: false,
             opensDirectMessage: false, onlyRecentChannels: true, onlyJoinedChannels: true, sortsByName: true))
     }
 
@@ -81,8 +81,10 @@ struct SettingsTests {
         }
         #expect(try await sent(.fullName, "A B", host: "w1.settings.test") == ["full_name": "A B"])
         #expect(try await sent(.phone, "", host: "w2.settings.test") == ["contact_number": ""])
-        #expect(try await sent(.status, "Out", host: "w3.settings.test")
+        #expect(try await sent(.status, .init("Out"), host: "w3.settings.test")
             == ["custom_status": "Out", "custom_status_expires_at": NSNull()])
+        #expect(try await sent(.status, .init("Out", expiresAt: "2027-01-02 15:30:00"), host: "w13.settings.test")
+            == ["custom_status": "Out", "custom_status_expires_at": "2027-01-02 15:30:00"])
         #expect(try await sent(.availability, .invisible, host: "w4.settings.test")
             == ["availability_status": "Invisible", "availability_expires_at": NSNull()])
         #expect(try await sent(.timeFormat, false, host: "w5.settings.test") == ["time_format": "12-hour"])

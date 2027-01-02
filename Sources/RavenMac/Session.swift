@@ -116,6 +116,7 @@ final class Session {
     @ObservationIgnored var pendingPins: [String: PendingPin] = [:]
     /// Goes up with every confirmed pin or unpin, like `muteRevision`.
     @ObservationIgnored var pinRevision = 0
+    var workspaceToLeave: Workspace?
     /// Poll state by message id, shared by transcript and thread head.
     var polls: [String: PollState] = [:]
     /// Last refusal reason from voting, retracting or closing, shown on the poll card.
@@ -128,6 +129,12 @@ final class Session {
     var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
     var threadUnreadOnly = false { didSet { if oldValue != threadUnreadOnly { threadList.restart() } } }
+    var notificationFilter = NotificationFilter.all {
+        didSet { if oldValue != notificationFilter { restartFilteredNotifications() } }
+    }
+    var notificationUnreadOnly = false {
+        didSet { if oldValue != notificationUnreadOnly { restartFilteredNotifications() } }
+    }
     var onlineIDs: Set<String> = []
     /// Who else is typing in the conversations on screen.
     var typerIDs: [String: [String]] = [:]
@@ -157,6 +164,8 @@ final class Session {
     @ObservationIgnored private(set) lazy var threadList = makeThreadList()
     @ObservationIgnored private(set) lazy var notificationList = makeNotificationList()
     @ObservationIgnored private(set) lazy var savedList = makeSavedList()
+    /// Apart from `notificationList`, which the badge counts and so stays unfiltered.
+    @ObservationIgnored private(set) lazy var filteredNotificationList = makeFilteredNotificationList()
     /// The conversation last shown in each area that has its own.
     @ObservationIgnored var lastSelected: [Area: String] = [:]
     @ObservationIgnored var requestedSummaries: Set<String> = []
@@ -178,6 +187,8 @@ final class Session {
     }
     /// Active inline edit per conversation/thread.
     var edits: [String: EditTarget] = [:]
+    /// Set once the stored drafts are back, and only then are drafts written. See `Session+Drafts.swift`.
+    @ObservationIgnored var keepsDrafts = false
     /// Incremented whenever an edit opens, closes, or is replaced so `ChatTextView` clears undo even on identical text.
     var editTokens: [String: Int] = [:]
     let editSync = EditSync()
@@ -338,6 +349,7 @@ final class Session {
         updateBadge()
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Receiving messages")
         connect()
+        restoreDrafts()
         restoreSelection()
         refreshExtras(includeAccount: false)
         Task { await fetchMaxFileSize() }
@@ -347,6 +359,7 @@ final class Session {
     func stop() {
         leavePresence()
         stopTyping()
+        saveDrafts()
         isStopped = true
         cleanUpFilesOnStop()
         eventsTask?.cancel()
@@ -421,7 +434,7 @@ final class Session {
     // MARK: Drafts
 
     /// What waits to be sent. While a message is edited, that is the draft from before the edit.
-    private var unsentDrafts: [String: Draft] {
+    var unsentDrafts: [String: Draft] {
         edits.reduce(into: drafts) { $0[$1.key] = $1.value.originalDraft }
     }
 
@@ -431,6 +444,7 @@ final class Session {
         })
         if nextIDs != draftIDs { draftIDs = nextIDs }
         syncInactiveDraftText()
+        saveDraftsSoon()
     }
 
     private func syncInactiveDraftText() {

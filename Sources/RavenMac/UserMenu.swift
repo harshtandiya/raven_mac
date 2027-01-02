@@ -69,7 +69,7 @@ struct UserMenuItems: View {
         } label: {
             Label("Status", systemImage: "circle.dotted")
             // A menu is as wide as its longest line.
-            let status = session.account.profile.status
+            let status = session.shownStatus
             if !status.isEmpty { Text(status.count > 40 ? status.prefix(39) + "…" : status) }
         }
         if let year = session.offeredRecapYear {

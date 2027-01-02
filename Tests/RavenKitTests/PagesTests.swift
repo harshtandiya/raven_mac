@@ -32,8 +32,8 @@ struct PagesTests {
              {"workspace_member_name": "m2"}, 7]
             """)
         let list = try await client.workspaces()
-        #expect(list.joined == [Workspace(id: "Acme", name: "Acme Inc", logoPath: "/files/a.png")])
-        #expect(list.joinable == [Workspace(id: "Open", name: "Open")])
+        #expect(list.joined == [Workspace(id: "Acme", name: "Acme Inc", logoPath: "/files/a.png", canRejoin: true)])
+        #expect(list.joinable == [Workspace(id: "Open", name: "Open", canRejoin: true)])
     }
 
     @Test func joiningAWorkspaceNamesIt() async throws {
@@ -197,6 +197,10 @@ struct PagesTests {
         let seen = calls("notes.test")
         #expect(seen[0].query == ["start": "5", "limit": "20"])
         #expect(seen.dropFirst().map(\.query) == [["message_id": "root"]])
+        _ = try await client.notifications(.reaction, unreadOnly: true, offset: 0, limit: 20)
+        #expect(calls("notes.test").contains {
+            $0.query == ["start": "0", "limit": "20", "notification_type": "reaction", "unread_only": "1"]
+        })
     }
 
     @Test func savedMessagesKnowTheirThread() async throws {

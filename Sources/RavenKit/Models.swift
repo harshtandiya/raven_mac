@@ -258,12 +258,20 @@ public struct Workspace: Identifiable, Sendable, Hashable {
     public var id: String
     public var name: String
     public var logoPath: String?
+    /// Public and not by invite only, so that who leaves can join again.
+    public var canRejoin: Bool
 
-    public init(id: String, name: String, logoPath: String? = nil) {
+    public init(id: String, name: String, logoPath: String? = nil, canRejoin: Bool = false) {
         self.id = id
         self.name = name
         self.logoPath = logoPath
+        self.canRejoin = canRejoin
     }
+}
+
+/// Which notifications to list. The raw value is the server's `notification_type`.
+public enum NotificationFilter: String, Sendable, CaseIterable {
+    case all, mention, reaction
 }
 
 /// Who is in a thread and how long it is, for the line under its first message.

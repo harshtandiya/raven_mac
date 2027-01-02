@@ -40,6 +40,9 @@ struct FileMenuItems: View {
         SessionCommand(model: model, title: "Join Workspace…", isEnabled: { !$0.joinableWorkspaces.isEmpty }) {
             $0.openForm = .joinWorkspace
         }
+        SessionCommand(model: model, title: "Leave Workspace…", isEnabled: { $0.shownWorkspace != nil }) {
+            $0.workspaceToLeave = $0.shownWorkspace
+        }
         Divider()
         ComposerCommand(model: model, title: "Attach Files…", isEnabled: { $0.takesFiles(in: $1) }) {
             ComposerView(session: $0, channelID: $1).pickFiles()
@@ -79,6 +82,13 @@ struct ViewMenuItems: View {
             model.session?.threadUnreadOnly = $0
         })
         .disabled(model.session.map { $0.area == .threads && $0.threadScope == .mine } != true)
+        Toggle("Show Only Unread Notifications", isOn: Binding {
+            model.session?.notificationUnreadOnly == true
+        } set: {
+            model.openMainWindow()
+            model.session?.notificationUnreadOnly = $0
+        })
+        .disabled(model.session?.area != .notifications)
     }
 }
 
@@ -153,6 +163,14 @@ struct GoMenuItems: View {
                 .keyboardShortcut(.tab, modifiers: [.control, .shift])
             Button("Next Conversation") { model.session?.selectNeighbor(1) }
                 .keyboardShortcut(.tab, modifiers: .control)
+            SessionCommand(model: model, title: "Previous Unread", isEnabled: { $0.unreadNeighbor(-1) != nil }) {
+                $0.selectUnreadNeighbor(-1)
+            }
+            .keyboardShortcut(.upArrow, modifiers: [.option, .shift, .command])
+            SessionCommand(model: model, title: "Next Unread", isEnabled: { $0.unreadNeighbor(1) != nil }) {
+                $0.selectUnreadNeighbor(1)
+            }
+            .keyboardShortcut(.downArrow, modifiers: [.option, .shift, .command])
             Divider()
             Button("Open in Browser") { model.session?.openInBrowser() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])

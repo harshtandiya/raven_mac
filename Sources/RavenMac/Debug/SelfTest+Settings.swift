@@ -18,7 +18,7 @@ extension SelfTest {
     static func settingsWindow(
         _ kind: SettingsPane.Kind, model: AppModel = AppModel(), isFailing: Bool = false, isLoggedOut: Bool = false,
         loginItem: SMAppService.Status = .notRegistered, size: CGSize = CGSize(width: 860, height: 640),
-        appearance: NSAppearance.Name = .aqua, notificationsOff: Bool = false
+        appearance: NSAppearance.Name = .aqua, notificationsOff: Bool = false, clearAfter: ClearAfter? = nil
     ) -> (NSWindow, NSHostingView<AnyView>)? {
         clearLocalSettings()
         if notificationsOff { LocalSettings.store.set(false, forKey: Notifier.enabledKey) }
@@ -33,6 +33,10 @@ extension SelfTest {
                     "availability_status": "Can't reach the site. Check the address and your connection.",
                     AccountStore.photoKey: "File size exceeded the maximum allowed size of 10.0 MB",
                 ], loadError: "Couldn't get your settings from the site. Can't reach the site. Check the address and your connection.")
+            }
+            if let end = clearAfter?.end(from: .now) {
+                session.account.clearAfter = clearAfter
+                session.account.profile.statusExpiresAt = ServerTime.string(from: end, in: session.site.timeZone)
             }
             model.showForChecks(session)
         }
@@ -362,7 +366,7 @@ extension SelfTest {
         check("settings: a new name shows everywhere", session.me.fullName == "Alice Liddell" && session.name(of: "u0") == "Alice Liddell")
         await writes(.phone, "+91 9999 999 999", in: account)
         await writes(.availability, .doNotDisturb, in: account)
-        await writes(.status, "At lunch", in: account)
+        await writes(.status, .init("At lunch"), in: account)
         await writes(.timeFormat, true, in: account)
         await writes(.readReceipts, false, in: account)
         await writes(.opensChannel, false, in: account)
@@ -387,7 +391,7 @@ extension SelfTest {
         let session = syntheticSession(client: FakeSite.client())
         let account = session.account
         FakeSite.hold("set_value")
-        var first = account.save(.status, "one"), second = account.save(.status, "two")
+        var first = account.save(.status, .init("one")), second = account.save(.status, .init("two"))
         check("settings: a change shows before the server answers", account.profile.status == "two")
         await wait("settings: one request at a time") { FakeSite.count("set_value") == 1 }
         FakeSite.release("set_value", nil)
@@ -397,8 +401,8 @@ extension SelfTest {
         FakeSite.release("set_value", document(["custom_status": "two"]))
         await second?.value
 
-        first = account.save(.status, "three")
-        second = account.save(.status, "four")
+        first = account.save(.status, .init("three"))
+        second = account.save(.status, .init("four"))
         await wait("settings: third save is out") { FakeSite.count("set_value") == 3 }
         FakeSite.release("set_value", document(["custom_status": "three"]))
         await first?.value
@@ -610,10 +614,10 @@ extension SelfTest {
         check("settings live: the site says its Raven version", session.site.ravenVersion?.isEmpty == false)
 
         let status = "Selftest \(UUID().uuidString.prefix(8))"
-        await account.save(.status, status)?.value
+        await account.save(.status, .init(status))?.value
         let stored = try? await client.profile()
         check("settings live: a value is written", account.errors.isEmpty && stored?.status == status)
-        await account.save(.status, before.status)?.value
+        await account.save(.status, before.written)?.value
         let restored = try? await client.profile()
         check("settings live: and put back", restored?.status == before.status)
 

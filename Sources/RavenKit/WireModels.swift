@@ -171,15 +171,18 @@ extension Workspace {
 
     /// One the user can join, by the web app's rule: public, not by invite only, and not joined yet.
     init?(joinable row: WireObject) {
-        guard row.string("workspace_member_name") == nil, row.string("type") == "Public",
-              row.flag("can_only_join_via_invite") != true
-        else { return nil }
+        guard row.string("workspace_member_name") == nil, Self.isOpenToAll(row) else { return nil }
         self.init(named: row)
+    }
+
+    private static func isOpenToAll(_ row: WireObject) -> Bool {
+        row.string("type") == "Public" && row.flag("can_only_join_via_invite") != true
     }
 
     init?(named row: WireObject) {
         guard let id = row.string("name") else { return nil }
-        self.init(id: id, name: row.string("workspace_name") ?? id, logoPath: row.string("logo"))
+        self.init(
+            id: id, name: row.string("workspace_name") ?? id, logoPath: row.string("logo"), canRejoin: Self.isOpenToAll(row))
     }
 }
 

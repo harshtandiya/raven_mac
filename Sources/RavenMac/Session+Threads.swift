@@ -53,7 +53,7 @@ extension Session {
         return unmadeThreads[id]?.channelID
             ?? windows.first { $0.value.items.contains { $0.message.id == id } }?.key
             ?? threadList.items.first { $0.id == id }?.root.channelID
-            ?? notificationList.items.first { $0.channelID == id }?.parentChannelID
+            ?? (notificationList.items + filteredNotificationList.items).first { $0.channelID == id }?.parentChannelID
             ?? savedList.items.first { $0.message.channelID == id }?.parentChannelID
     }
 

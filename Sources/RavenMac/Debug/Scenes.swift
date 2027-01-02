@@ -81,6 +81,13 @@ struct UIScene {
             session.show(.notifications)
             session.notificationList.seed(SelfTest.sampleNotifications())
         },
+        app("notifications-unread-none", "Notifications filtered to unread mentions, and there are none") { session, _, _ in
+            session.go(to: "general")
+            session.show(.notifications)
+            session.notificationFilter = .mention
+            session.notificationUnreadOnly = true
+            session.filteredNotificationList.seed([])
+        },
         app("saved", "saved messages") { session, root, threads in
             session.go(to: "general")
             session.show(.saved)
@@ -395,6 +402,7 @@ struct UIScene {
         },
 
         settings("settings-profile", "Settings, Profile", .profile),
+        settings("settings-profile-clear", "Settings, Profile, a status that clears in 4 hours", .profile, clearAfter: .fourHours),
         settings("settings-general", "Settings, General", .general),
         settings("settings-appearance", "Settings, Appearance", .appearance),
         settings("settings-channels", "Settings, Channels", .channels),
@@ -606,12 +614,12 @@ struct UIScene {
     private static func settings(
         _ name: String, _ note: String, _ pane: SettingsPane.Kind, search: String = "", isFailing: Bool = false,
         isLoggedOut: Bool = false, loginItem: SMAppService.Status = .notRegistered,
-        size: CGSize = CGSize(width: 860, height: 640), isOff: Bool = false
+        size: CGSize = CGSize(width: 860, height: 640), isOff: Bool = false, clearAfter: ClearAfter? = nil
     ) -> UIScene {
         UIScene(name: name, note: note, size: size) { size, appearance in
             guard let (window, host) = SelfTest.settingsWindow(
                 pane, isFailing: isFailing, isLoggedOut: isLoggedOut, loginItem: loginItem, size: size, appearance: appearance,
-                notificationsOff: isOff)
+                notificationsOff: isOff, clearAfter: clearAfter)
             else { return nil }
             SelfTest.lookKey(window)
             try? await Task.sleep(for: .milliseconds(200))

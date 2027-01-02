@@ -51,7 +51,7 @@ final class QuickSearch {
 
     init(_ session: Session) {
         self.session = session
-        recents = Self.stored[Self.account(session)] ?? []
+        recents = Self.stored[session.accountKey] ?? []
     }
 
     private func makeLoader() -> SearchLoader {
@@ -174,20 +174,21 @@ final class QuickSearch {
         LocalSettings.store.dictionary(forKey: recentsKey) as? [String: [String]] ?? [:]
     }
 
-    private static func account(_ session: Session) -> String { "\(session.credentials.siteURL.absoluteString) \(session.me.id)" }
-
     /// Only a search that was used, never one that was merely typed.
     private func record() {
         let query = query
         guard !query.isEmpty, !session.isStopped else { return }
         recents = Array(([query] + recents.filter { $0.caseInsensitiveCompare(query) != .orderedSame }).prefix(Self.shown))
         var all = Self.stored
-        all[Self.account(session)] = recents
+        all[session.accountKey] = recents
         LocalSettings.store.set(all, forKey: Self.recentsKey)
     }
 }
 
 extension Session {
+    /// What this Mac keeps by site and user: recent searches and drafts.
+    var accountKey: String { "\(credentials.siteURL.absoluteString) \(me.id)" }
+
     /// ⌘K and ⌘F.
     func focusSearchField() { quickSearch.wantsFocus = true }
 }

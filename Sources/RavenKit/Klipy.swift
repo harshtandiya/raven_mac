@@ -55,7 +55,7 @@ public struct WebBoot: Sendable, Equatable {
     }
 }
 
-public struct KlipyMedia: Sendable, Hashable {
+public struct KlipyMedia: Sendable, Hashable, Codable {
     /// Exactly as KLIPY sent it.
     public var url: String
     public var width: Double
@@ -63,7 +63,7 @@ public struct KlipyMedia: Sendable, Hashable {
 }
 
 /// A GIF that can be sent: both of its files are on KLIPY's media hosts.
-public struct KlipyGif: Sendable, Hashable {
+public struct KlipyGif: Sendable, Hashable, Codable {
     public var slug: String
     public var title: String
     /// Small, for tiles.

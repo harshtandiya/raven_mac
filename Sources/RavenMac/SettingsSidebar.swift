@@ -32,7 +32,7 @@ extension SettingsPane {
         var settings: [Setting] {
             switch self {
             case .profile: [
-                .init("Photo"), .init("Full name"), .init("Phone"), .init("Availability"), .init("Status"),
+                .init("Photo"), .init("Full name"), .init("Phone"), .init("Availability"), .init("Status"), .init("Clear after"),
             ]
             case .general: [
                 .init("Return key"), .init("Quick reactions", also: "emoji"),

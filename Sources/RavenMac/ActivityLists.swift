@@ -115,6 +115,12 @@ func previewText(_ message: Message) -> String {
 }
 
 private extension View {
+    /// The switch between the parts of a list, as tall and as wide as the filter field above it.
+    func columnSwitch() -> some View {
+        glassSwitch().labelsHidden().controlSize(.large).buttonSizing(.flexible)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+    }
+
     /// The system's switch with a glass thumb that slides, and its motion and keys. Before macOS 27 there is only
     /// the segmented one, gray where AppKit would use the accent.
     @ViewBuilder func glassSwitch() -> some View {
@@ -134,13 +140,7 @@ struct ThreadList: View {
                 Text("Participating").tag(ThreadScope.mine)
                 Text("Other").tag(ThreadScope.other)
             }
-            .glassSwitch()
-            .labelsHidden()
-            // As tall and as wide as the search field above it.
-            .controlSize(.large)
-            .buttonSizing(.flexible)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .columnSwitch()
             List(selection: selection) {
                 ForEach(list.items) { item in
                     ThreadRow(session: session, item: item)
@@ -283,12 +283,25 @@ struct NotificationList: View {
     let query: String
 
     var body: some View {
-        let list = session.notificationList
+        @Bindable var session = session
+        let list = session.shownNotificationList
         // ponytail: searches the pages loaded so far; the server has no search for this list.
         let items = list.items.filter { item in
             query.isEmpty || [item.preview, session.name(of: item.senderID), session.place(item.channelID, parent: item.parentChannelID).plain]
                 .contains { $0.localizedStandardContains(query) }
         }
+        VStack(spacing: 0) {
+            Picker("Notifications to show", selection: $session.notificationFilter) {
+                Text("All").tag(NotificationFilter.all)
+                Text("Mentions").tag(NotificationFilter.mention)
+                Text("Reactions").tag(NotificationFilter.reaction)
+            }
+            .columnSwitch()
+            rows(list, items)
+        }
+    }
+
+    private func rows(_ list: PagedList<NotificationItem>, _ items: [NotificationItem]) -> some View {
         List(selection: selection) {
             ForEach(items) { item in
                 MessageSummaryRow(
@@ -308,8 +321,17 @@ struct NotificationList: View {
             if !list.items.isEmpty && items.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
-                ListStatus(list: list, title: "No Notifications", icon: "bell", hint: "Mentions and reactions show up here.")
+                ListStatus(list: list, title: emptyText.title, icon: "bell", hint: emptyText.hint)
             }
+        }
+    }
+
+    private var emptyText: (title: String, hint: String) {
+        let isUnreadOnly = session.notificationUnreadOnly
+        return switch session.notificationFilter {
+        case .all: ("No Notifications", isUnreadOnly ? "Nothing is unread." : "Mentions and reactions show up here.")
+        case .mention: ("No Mentions", isUnreadOnly ? "No mention is unread." : "Mentions of you show up here.")
+        case .reaction: ("No Reactions", isUnreadOnly ? "No reaction is unread." : "Reactions to your messages show up here.")
         }
     }
 
@@ -324,7 +346,7 @@ struct NotificationList: View {
 
     private var selection: Binding<String?> {
         Binding { session.openedRow } set: { id in
-            if let item = session.notificationList.items.first(where: { $0.id == id }) { session.open(item, focus: isClick) }
+            if let item = session.shownNotificationList.items.first(where: { $0.id == id }) { session.open(item, focus: isClick) }
         }
     }
 }

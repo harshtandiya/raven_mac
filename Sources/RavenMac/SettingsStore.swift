@@ -98,6 +98,8 @@ final class AccountStore {
     private(set) var errors: [String: String] = [:]
     private(set) var loadError: String?
     private(set) var isSavingPhoto = false
+    /// "Clear after" as chosen in this run. The server keeps only when the status ends.
+    var clearAfter: ClearAfter?
     @ObservationIgnored var onChange: (Profile) -> Void = { _ in }
     @ObservationIgnored private let client: RavenClient
     /// Saves on their way, by field.

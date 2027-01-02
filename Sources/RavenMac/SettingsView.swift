@@ -187,7 +187,16 @@ private struct ProfileSettings: View {
             } label: {
                 settingLabel("Availability", error: account.errors[ProfileField<Profile.Availability>.availability.name])
             }
-            field("Status", .status, prompt: "What are you up to?")
+            CommitField(
+                title: "Status", prompt: "What are you up to?", value: session.shownStatus,
+                error: account.errors[ProfileField<Profile.Written>.status.name]) { session.saveStatus($0) }
+            Picker(selection: Binding { session.shownClearAfter } set: { if let choice = $0 { session.clearStatus(after: choice) } }) {
+                // Only for an end that was set elsewhere: no choice here says how it came to be.
+                if session.shownClearAfter == nil { Text("At a set time").tag(ClearAfter?.none) }
+                ForEach(ClearAfter.allCases, id: \.self) { Text($0.title).tag(ClearAfter?.some($0)) }
+            } label: {
+                settingLabel("Clear after", session.statusUntil)
+            }
         }
     }
 
