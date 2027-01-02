@@ -1,6 +1,6 @@
 # Raven for Mac (experimental)
 
-![Send a Raven: a raven with a letter in its beak, beside the app](docs/images/hero.jpg)
+![Send a Raven: a raven on a branch with a letter in its beak](docs/images/hero.jpg)
 
 > [!WARNING]
 > This is an experiment. It can be unstable, and it can break or change at any time.
@@ -57,7 +57,7 @@ Raven asks GitHub once a day if there is a newer version, and tells you. It does
 1. Download the new DMG and quit Raven.
 2. Drag the new **Raven** into **Applications**, and choose **Replace**.
 3. Do steps 3 and 4 of the installation again.
-4. macOS can ask for your Mac's password, so that the new version can read your login. Click **Always Allow**.
+4. macOS can ask for your Mac's password, so that the new version can read your login. Click **Always Allow**. It can also ask for the microphone again when you record.
 
 You stay logged in.
 
@@ -67,8 +67,12 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 
 ## What works
 
-- Workspaces, channels, direct messages and threads, and making new channels
+- Workspaces, channels, direct messages and threads: making channels and workspaces, and joining and leaving them
+- Channel Details: members, name, type, files, links and threads, and archiving or deleting the channel
+- Muting a channel or direct message
 - Sending, editing and deleting messages, with suggestions for @mentions
+- Formatting while you type: bold, italic, lists, quotes, links and code
+- Forwarding, pinning and saving messages, marking them as unread, copying a link, and who read them
 - Files and images: upload, paste, drag and drop, Quick Look, share and save
 - Voice messages: record, listen before you send, and play. macOS asks for the microphone when you first record
 - Reactions, with the emoji picker of macOS, and who reacted
@@ -76,17 +80,21 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Link previews
 - Picking and sending GIFs from KLIPY, when the site has them on. Your searches go from your Mac to KLIPY directly, as they do from Raven's website
 - Search in messages, files and links (from the field at the top, and ⇧⌘F in one conversation)
-- Unread messages, mentions, saved messages and presence
+- Unread messages, mentions, presence and your status
 - Reminders on messages, and messages sent later or without a notification
 - Who is typing
-- Shared locations on Apple's map. When a card is shown, Apple gets the coordinates
-- Notifications for direct messages, mentions and replies in your threads, with a sound
+- Shared contacts, and shared locations on Apple's map. When a location is shown, Apple gets its coordinates
+- Notifications for direct messages, mentions and replies in your threads. You choose which, and if they make a sound
+- Light or dark appearance, and opening Raven at login
 - Go to a channel or person, or to a message, from the same field (⌘K or ⌘F)
 - The commands of the window in the menu bar too, with ⌘N for a new message and ⌃Tab and ⌃⇧Tab for the next and previous conversation
 
 ## What does not work
 
 - Installing updates by itself
+- Playing voice messages in WebM format: they open in the browser
+- Editing messages with tables, headings or nested lists: do that on the web
+- Editing the text of a scheduled message that has files, a GIF or formatting
 
 ## Build it yourself
 
