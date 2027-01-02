@@ -51,8 +51,8 @@ If the tools for a job are slow, fix the tools first.
 
 ## Flaky checks
 
-Run the check again, alone: `scripts/check.sh --only <group> --repeat 2`. Two runs are enough.
-Only if they differ, run a third. A check that differs has a cause: find it. Do not rerun until it passes.
+Run each check once. Only if it fails, run it again, alone: `scripts/check.sh --only <group>`.
+A check that fails and then passes has a cause: find it. Do not rerun until it passes.
 A check waits for a state, never for a time, and does not depend on which group ran before it. It leaves nothing behind: no
 window, timer, monitor or posted event.
 

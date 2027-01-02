@@ -39,7 +39,7 @@ Look every two minutes: last edit, what runs, failures. Step in when nothing has
 4. Commit, push to `two-tier`, and build Raven Dev if it is not running.
 
 ## When a check fails
-1. Run it alone, twice. Passes alone and fails in the full run: an earlier group left something behind. Run the two together
+1. Run it again, alone. Passes alone and fails in the full run: an earlier group left something behind. Run the two together
    with `--only a,b`. Seen so far: a mouse release that was posted and never taken.
 2. Compare with the last commit in an untouched lane before blaming the change.
 3. Is the screen locked or asleep? Then no window is drawn as active.
