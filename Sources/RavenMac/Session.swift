@@ -245,6 +245,13 @@ final class Session {
     /// Furthest position the user has read, and the part of it the server does not know yet.
     @ObservationIgnored var readUpTo: [String: String] = [:]
     @ObservationIgnored var unsentReads: [String: String] = [:]
+    /// Channels I marked as unread. Nothing in them is read by being on screen until I come back to them, choose
+    /// Mark as Read or send something there.
+    @ObservationIgnored var keptUnread: Set<String> = []
+    /// Marks the server has not confirmed, by channel: the first message that is to be unread. Reading drops one.
+    @ObservationIgnored var unsentMarks: [String: String] = [:]
+    /// The last request about the read position in each channel.
+    @ObservationIgnored var positionWork: [String: Task<Void, Never>] = [:]
     /// Mentions this app has shown that the server does not know are read.
     @ObservationIgnored var unsentMentionReads: Set<String> = []
     @ObservationIgnored var isSendingMentionReads = false

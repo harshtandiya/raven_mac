@@ -170,6 +170,8 @@ struct ChannelWindow {
             heldWhileDetached.removeAll { $0.id == messageID }
         case .reactionsChanged(_, let messageID, let reactions):
             update(messageID) { $0.reactions = reactions }
+        case .messageSaved(_, let messageID, let userIDs):
+            update(messageID) { $0.savedBy = userIDs }
         default:
             break
         }

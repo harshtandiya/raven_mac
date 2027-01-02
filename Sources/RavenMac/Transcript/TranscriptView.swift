@@ -49,6 +49,8 @@ struct TranscriptActions {
     var loadPreviewImage: ((String) async throws -> Data)? = nil
     /// Sender-only toggle to hide or show a message's link preview for everyone.
     var setLinkPreviewHidden: ((Bool, Message) -> Void)? = nil
+    var perform: (MessageCommand, Message) -> Void = { _, _ in }
+    var readers: (Message) async throws -> [String] = { _ in throw CancellationError() }
     /// Sent files on disk, for Quick Look, drag out and the menu.
     var files: AttachmentStore? = nil
 }
@@ -78,6 +80,8 @@ struct TranscriptView: View {
     var onlineIDs: Set<String>
     var canCreateThread: Bool
     var canModifyMessages: Bool = false
+    /// Nil leaves out what `MessageCommand` lists.
+    var rules: MessageRules?
     /// The message currently open in the composer for editing.
     var editingMessageID: String? = nil
     /// Its thread line is shown as active.
@@ -169,6 +173,7 @@ final class TranscriptModel {
     var onlineIDs: Set<String> = []
     var canCreateThread = false
     var canModifyMessages = false
+    var rules: MessageRules?
     var editingMessageID: String?
     var openThreadID: String?
     var linkPreviews: [String: LinkPreview?] = [:]
@@ -198,6 +203,7 @@ final class TranscriptModel {
     @ObservationIgnored var linkOpenedAt = -TimeInterval.infinity
     /// The button's frame is in the hover toolbar.
     @ObservationIgnored var pickReaction: (Message, CGRect) -> Void = { _, _ in }
+    @ObservationIgnored var showReaders: (Message) -> Void = { _ in }
 
     static func chip(_ messageID: String, _ key: String) -> String { "\(messageID)\n\(key)" }
     /// With the message's id, so a reused row cannot carry a hover to another message.

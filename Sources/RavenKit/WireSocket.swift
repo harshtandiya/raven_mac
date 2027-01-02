@@ -139,6 +139,8 @@ extension RealtimeEvent {
         case "message_reacted":
             self = .reactionsChanged(
                 channelID: channelID, messageID: messageID, reactions: Reaction.list(payload.fields["reactions"]))
+        case "message_saved":
+            self = .messageSaved(channelID: channelID, messageID: messageID, userIDs: payload.names("liked_by"))
         case "raven_mention":
             self = .mentioned(channelID: channelID, messageID: messageID)
         case "poll_update":

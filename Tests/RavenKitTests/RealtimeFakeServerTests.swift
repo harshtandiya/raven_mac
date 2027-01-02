@@ -170,6 +170,7 @@ final class EventLog: Sendable {
         case .messageEdited(let edit): "edit \(edit.messageID)\(edit.isThread ? " in thread" : "")"
         case .messageDeleted(_, let id): "delete \(id)"
         case .reactionsChanged(_, let id, let reactions): "reactions \(id): \(reactions.map(\.key).joined())"
+        case .messageSaved(_, let id, let users): "saved \(id): \(users.sorted().joined(separator: " "))"
         case .channelActivity(let activity): "activity \(activity.channelID)"
         case .mentioned(_, let id): "mention \(id)"
         case .reactionNotification(let id, let removed): "reaction notice \(id)\(removed ? " removed" : "")"

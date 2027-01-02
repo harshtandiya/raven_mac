@@ -164,7 +164,12 @@ extension SelfTest {
             ("Mine", items("u0", "<p>plain</p>")), ("Mine, formatted", items("u0", "<p><b>bold</b></p>")),
             ("Another's", items("u1", "<p>plain</p>")),
         ]
-        return AnyView(
+        return drawnMenus(menus)
+    }
+
+    /// The items of menus as plain views: a real menu is a window on the screen.
+    static func drawnMenus(_ menus: [(String, [NSMenuItem])]) -> AnyView {
+        AnyView(
             HStack(alignment: .top, spacing: 12) {
                 ForEach(menus, id: \.0) { title, items in
                     VStack(alignment: .leading, spacing: 4) {

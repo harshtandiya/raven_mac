@@ -148,6 +148,11 @@ struct MessageRow: View {
             if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
                 Button("Copy Link") { message.copyLink(siteURL: model.siteURL) }
             }
+            if item.state == .sent {
+                ForEach(model.commands(for: message), id: \.self) { command in
+                    Button(command.title) { model.run(command, on: message) }
+                }
+            }
             if item.state == .sent, message.authorID == model.currentUserID,
                message.firstPreviewableLink(siteURL: model.siteURL) != nil,
                let toggle = model.actions?.setLinkPreviewHidden,
@@ -423,11 +428,25 @@ struct HoverToolbar: View {
     }
 
     private func more(_ message: Message, isOwnModifiable: Bool) -> some View {
-        Menu {
-            if canCreateThread {
+        Menu { moreItems(message, isOwnModifiable: isOwnModifiable) } label: {
+            Image(systemName: "ellipsis").frame(width: 18, height: 20)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .help("More")
+        .accessibilityLabel("More")
+    }
+
+    /// The order of the right-click menu. A section with nothing in it leaves no line.
+    @ViewBuilder func moreItems(_ message: Message, isOwnModifiable: Bool) -> some View {
+        let commands = model.commands(for: message)
+        if canCreateThread {
+            Section {
                 Button("Reply in Thread", systemImage: "text.bubble") { model.actions?.replyInThread(message) }
             }
-            if message.kind == .poll, let actions = model.actions {
+        }
+        if message.kind == .poll, let actions = model.actions, actions.canRetractVote(message) || actions.canClosePoll(message) {
+            Section {
                 if actions.canRetractVote(message) {
                     Button("Retract Vote", systemImage: "arrow.uturn.backward") { actions.retractVote(message) }
                 }
@@ -435,10 +454,18 @@ struct HoverToolbar: View {
                     Button("Close Poll…", systemImage: "xmark.circle") { actions.closePoll(message) }
                 }
             }
+        }
+        Section {
             Button("Copy Text", systemImage: "doc.on.doc") { message.copyText() }.disabled(!message.hasText)
             if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
                 Button("Copy Link", systemImage: "link") { message.copyLink(siteURL: model.siteURL) }
             }
+            buttons(commands.filter { $0 == .copyLink }, message)
+        }
+        if commands.contains(where: { $0 != .copyLink }) {
+            Section { buttons(commands.filter { $0 != .copyLink }, message) }
+        }
+        Section {
             if message.authorID == model.currentUserID, message.firstPreviewableLink(siteURL: model.siteURL) != nil,
                let toggle = model.actions?.setLinkPreviewHidden,
                message.hideLinkPreview || model.preview(for: message) != nil {
@@ -448,8 +475,9 @@ struct HoverToolbar: View {
                 }
             }
             Button("Open in Browser", systemImage: "safari") { model.actions?.openInBrowser(message) }
-            if isOwnModifiable {
-                Divider()
+        }
+        if isOwnModifiable {
+            Section {
                 switch message.editInspection {
                 case .editable:
                     Button("Edit", systemImage: "pencil") { model.actions?.edit(message) }
@@ -460,13 +488,13 @@ struct HoverToolbar: View {
                 }
                 Button("Delete…", systemImage: "trash", role: .destructive) { model.actions?.delete(message) }
             }
-        } label: {
-            Image(systemName: "ellipsis").frame(width: 18, height: 20)
         }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .help("More")
-        .accessibilityLabel("More")
+    }
+
+    private func buttons(_ commands: [MessageCommand], _ message: Message) -> some View {
+        ForEach(commands, id: \.self) { command in
+            Button(command.title, systemImage: command.symbol) { model.run(command, on: message) }
+        }
     }
 }
 

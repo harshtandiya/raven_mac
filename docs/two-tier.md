@@ -57,6 +57,15 @@ The owner approved the mockup in `.local/mockups/two-tier.html` on 2026-12-31. G
 
 The hover toolbar has the four quick reactions, then "Add Reaction", which opens the system's emoji picker at the button. The pick goes to the message whose button was clicked; picking one I already have takes it away. Text that is no emoji does nothing. Closed without a pick, the next key or shortcut goes where the focus was before.
 
+## Message menu
+
+The right-click menu, More in the hover toolbar and VoiceOver's actions offer the same four (`TranscriptModel.commands(for:)`). Order: reply, poll, copy, mark, browser, own.
+
+- **Copy Message Link:** `<site>/raven/message/<id>`, one address for channels and threads. Not in a DM or its threads. "Copy Link" stays the link inside the text.
+- **Save / Unsave:** at once, on the row and in the Saved list, and back if the site refuses. A save on the web shows here.
+- **Mark as Unread:** the message and all after it. In channels and DMs, not threads, and not for my own. The count and the "New" divider show at once and stay until I leave the channel and come back, choose Mark as Read, or send there.
+- **Read By…:** a popover over the row with faces and names, the latest reader first. Not for an anonymous poll, in a DM with myself, or when I hide my own read receipts.
+
 ## Look
 
 - Surfaces come from `Theme`. Text uses system styles (`.primary`, `.secondary`, `.tertiary`) and the system font.

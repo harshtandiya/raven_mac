@@ -258,6 +258,18 @@ struct UIScene {
         view("reaction-custom", "who reacted with a custom emoji", width: 260, height: 100) {
             SelfTest.reactionCard(["Alice Tester", "Bob Builder", "Carol"], custom: true)
         },
+        view("read-by", "who read a message: many, long and not Latin", width: 260, height: 290) { SelfTest.readersCard(.people) },
+        view("read-by-empty", "nobody read it yet", width: 260, height: 90) { SelfTest.readersCard(.empty) },
+        view("read-by-failed", "the readers did not load", width: 260, height: 140) { SelfTest.readersCard(.failed) },
+        view("message-menu", "right-click menus: another's message with a link, mine, in a DM", width: 620, height: 300) {
+            SelfTest.messageMenuScene()
+        },
+        app("marked-unread", "a channel marked as unread from its second message") { session, _, _ in
+            session.go(to: "general")
+            // As the site's answer leaves it. Here nothing answers, so the mark itself would move back.
+            session.firstUnreadIDs["general"] = session.items(in: "general")[1].id
+            session.unread["general"] = 2
+        },
         view("composer-empty", "an empty composer", width: 560, height: 70) {
             ComposerView(session: SelfTest.syntheticSession(), channelID: "general")
         },

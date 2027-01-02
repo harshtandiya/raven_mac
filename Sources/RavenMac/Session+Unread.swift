@@ -58,8 +58,9 @@ extension Session {
         guard !isStopped else { return }
         guard revision == unreadRevision else { return refetchUnread() }
         // The server is behind for channels whose read position is still on its way.
-        var merged = counts.filter { unsentReads[$0.key] == nil && $0.value > 0 }
-        for id in unsentReads.keys { merged[id] = unread[id] }
+        let unsent = Set(unsentReads.keys).union(unsentMarks.keys)
+        var merged = counts.filter { !unsent.contains($0.key) && $0.value > 0 }
+        for id in unsent { merged[id] = unread[id] }
         for id in unread.keys where merged[id] == nil {
             mentions[id] = nil
             notifier.clear(channelID: id)
@@ -127,6 +128,8 @@ extension Session {
 
     /// In front of the user, who may still be scrolled up in the history.
     func isInFront(_ channelID: String) -> Bool { isWindowActive && visibleIDs.contains(channelID) }
+    /// Nothing is read there, but the user looks at it and needs no banner.
+    private func isQuietInFront(_ channelID: String) -> Bool { keptUnread.contains(channelID) && isInFront(channelID) }
 
     func receive(_ activity: ChannelActivity) {
         let id = activity.channelID
@@ -187,7 +190,7 @@ extension Session {
         } else {
             setUnread(count + 1, for: id)
         }
-        if ChatLogic.notifies(activity, channel: channel, me: me.id, readUpTo: readUpTo[id]) {
+        if ChatLogic.notifies(activity, channel: channel, me: me.id, readUpTo: readUpTo[id]), !isQuietInFront(id) {
             notifier.post(
                 .directMessage, id: "\(id) \(activity.at ?? UUID().uuidString)", channelID: id,
                 title: title(of: channel), body: activity.preview ?? "New message"
@@ -215,6 +218,7 @@ extension Session {
         // Read in the meantime.
         guard !isStopped, mentions[channelID]?.contains(messageID) == true, message?.authorID != me.id else { return }
         if isMissing, page != nil, message == nil { return forgetMention(messageID) }
+        guard !isQuietInFront(channelID) else { return }
         let place = channelNames[channelID].map { "#\($0)" } ?? "a thread"
         notifier.post(
             .mention, id: messageID, channelID: channelID,
@@ -257,7 +261,7 @@ extension Session {
     func didSee(_ message: Message) {
         let id = message.channelID
         // A late report from a conversation that has left the screen, or one I only look into.
-        guard visibleIDs.contains(id), !mustJoin(id) else { return }
+        guard visibleIDs.contains(id), !mustJoin(id), !keptUnread.contains(id) else { return }
         guard isWindowActive else {
             visibleWhileInactive[id] = message
             return
@@ -276,6 +280,7 @@ extension Session {
             notifier.clear(channelID: id)
         }
         unsentReads[id] = message.createdAt
+        unsentMarks[id] = nil
         if timers["reads"] == nil { later("reads", after: .seconds(1)) { self.flushReads() } }
     }
 
@@ -283,11 +288,13 @@ extension Session {
         cancelTimer("reads")
         sendMentionReads()
         for (id, createdAt) in unsentReads {
-            Task {
+            sendPosition(of: id) {
+                // Confirmed, marked as unread, or read further since: then another flush has it.
+                guard self.unsentReads[id] == createdAt else { return }
                 // After an error it stays in `unsentReads` and goes out with the next flush.
-                guard (try? await client.markRead(id, upTo: createdAt)) != nil else { return }
-                if unsentReads[id] == createdAt { unsentReads[id] = nil }
-                unreadRevision += 1
+                guard (try? await self.client.markRead(id, upTo: createdAt)) != nil else { return }
+                if self.unsentReads[id] == createdAt { self.unsentReads[id] = nil }
+                self.unreadRevision += 1
             }
         }
     }

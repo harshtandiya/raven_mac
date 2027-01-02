@@ -49,6 +49,7 @@ final class CreatePollForm {
                 isAnonymous: isAnonymous
             )
             guard !session.isStopped else { return }
+            session.keptUnread.remove(channelID)
             guard !isClosed else { return }
             close()
         } catch {

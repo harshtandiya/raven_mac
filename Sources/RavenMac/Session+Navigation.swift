@@ -60,6 +60,8 @@ extension Session {
 
     /// Moves the read position without the transcript.
     func advanceReadPosition(_ id: String, to createdAt: String) {
+        keptUnread.remove(id)
+        unsentMarks[id] = nil
         readUpTo[id] = createdAt
         firstUnreadIDs[id] = nil
         setUnread(0, for: id)
@@ -106,6 +108,7 @@ extension Session {
         if unreadCount(of: id) == 0 { dividerCanMove.insert(id) } else { dividerCanMove.remove(id) }
         firstUnreadIDs[id] = nil
         visibleWhileInactive[id] = nil
+        keptUnread.remove(id)
         // Another device may have marked it as unread since.
         readUpTo[id] = unsentReads[id]
         ask(toFocus: id, focus)

@@ -86,6 +86,8 @@ extension Session {
             if windows[channelID]?.items.contains(where: { $0.message.id == messageID && $0.message.authorID == me.id }) == true {
                 refreshNotifications()
             }
+        case .messageSaved(let channelID, let messageID, let userIDs):
+            receiveSaved(messageID, in: channelID, by: userIDs)
         case .messageDeleted(let channelID, let messageID):
             handleRemoteDelete(channelID: channelID, messageID: messageID)
         case .reactionNotification(let messageID, let removed):

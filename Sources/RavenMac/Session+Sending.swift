@@ -61,6 +61,7 @@ extension Session {
 
     /// Sends the waiting messages of a channel one at a time, so they arrive in the order they were typed.
     func sendNext(in id: String) {
+        keptUnread.remove(id)
         // Every send and retry of my own takes a reader who is far back to the present.
         if windows[id]?.hasNewer == true { load(id) }
         guard !sendingIDs.contains(id) else { return }

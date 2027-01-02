@@ -63,6 +63,9 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     let card: ReactionCardPresenter
     /// The system's emoji picker types here.
     let picker = ReactionPickerView(frame: .zero)
+    private let readers = NSPopover()
+    /// Shows who read a message, over a place in the table. Tests replace this: theirs open no popover.
+    var presentReaders: (ReadersCard, NSRect) -> Void = { _, _ in }
     private var view: TranscriptView?
     private var indexes: [String: Int] = [:]
     private var heights: [String: Height] = [:]
@@ -156,6 +159,13 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         center.addObserver(self, selector: #selector(menuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
         model.jumpToNewest = { [weak self] in self?.jumpToNewest() }
         model.pickReaction = { [weak self] in self?.pickReaction(for: $0.id, at: $1) }
+        model.showReaders = { [weak self] in self?.openReaders(of: $0) }
+        readers.behavior = .transient
+        readers.animates = false
+        presentReaders = { [unowned self] in
+            // With the keyboard, so that Esc closes it and VoiceOver finds it.
+            readers.show($0, over: $1, of: table)?.makeKey()
+        }
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             self?.takeDoubleClick(event) == true ? nil : event
         }
@@ -174,6 +184,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         idleTask?.cancel()
         flashTask?.cancel()
         card.close()
+        readers.close()
         picker.cancel()
         NotificationCenter.default.removeObserver(self)
         if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
@@ -196,6 +207,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         if model.onlineIDs != new.onlineIDs { model.onlineIDs = new.onlineIDs }
         if model.canCreateThread != new.canCreateThread { model.canCreateThread = new.canCreateThread }
         if model.canModifyMessages != new.canModifyMessages { model.canModifyMessages = new.canModifyMessages }
+        if model.rules != new.rules { model.rules = new.rules }
         if model.editingMessageID != new.editingMessageID { model.editingMessageID = new.editingMessageID }
         if model.openThreadID != new.openThreadID { model.openThreadID = new.openThreadID }
         if model.timeZone != new.timeZone { model.timeZone = new.timeZone }
@@ -242,6 +254,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
             setFar(false)
             hover(nil)
             card.close()
+            readers.close()
             picker.cancel()
         } else {
             if old?.isLoadingOlder == true, !new.isLoadingOlder {
@@ -615,6 +628,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
         guard !isUpdating, size.width == width, size.height == viewportHeight else { return }
         hasUserScrolled = true
         card.close()
+        readers.close()
         rememberPosition()
         if nearbyRows().contains(where: { heights[rows[$0].id]?.isExact != true }) { settle() } else { afterMove() }
     }
@@ -896,65 +910,85 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     fileprivate func menu(for row: TranscriptRow) -> NSMenu? {
         guard let item = row.item, item.message.kind != .system, let actions = model.actions else { return nil }
         let message = item.message
-        let menu = NSMenu()
+        var reply: [NSMenuItem] = [], poll: [NSMenuItem] = [], copy: [NSMenuItem] = [], mark: [NSMenuItem] = []
+        var open: [NSMenuItem] = [], own: [NSMenuItem] = []
         if let responder = table.window?.firstResponder as? NSView, responder !== table, responder.isDescendant(of: table) {
-            menu.addItem(NSMenuItem(title: "Copy Selection", action: #selector(NSText.copy(_:)), keyEquivalent: ""))
+            copy.append(NSMenuItem(title: "Copy Selection", action: #selector(NSText.copy(_:)), keyEquivalent: ""))
         }
         if message.hasText {
-            menu.addItem(MenuAction.item("Copy Text", symbol: "doc.on.doc") { message.copyText() })
+            copy.append(MenuAction.item("Copy Text", symbol: "doc.on.doc") { message.copyText() })
         }
         if message.firstPreviewableLink(siteURL: model.siteURL) != nil {
             let siteURL = model.siteURL
-            menu.addItem(MenuAction.item("Copy Link", symbol: "link") { message.copyLink(siteURL: siteURL) })
+            copy.append(MenuAction.item("Copy Link", symbol: "link") { message.copyLink(siteURL: siteURL) })
         }
         switch item.state {
         case .sending: break
         case .failed:
-            menu.addItem(.separator())
-            menu.addItem(MenuAction.item("Retry", symbol: "arrow.clockwise") { actions.retry(item) })
-            menu.addItem(MenuAction.item("Discard", symbol: "trash") { actions.discard(item) })
+            own.append(MenuAction.item("Retry", symbol: "arrow.clockwise") { actions.retry(item) })
+            own.append(MenuAction.item("Discard", symbol: "trash") { actions.discard(item) })
         case .sent:
-            menu.addItem(MenuAction.item("Reply", symbol: "arrowshape.turn.up.left") { actions.reply(message) })
+            reply.append(MenuAction.item("Reply", symbol: "arrowshape.turn.up.left") { actions.reply(message) })
             if item.allowsThread(view?.canCreateThread == true) {
-                menu.addItem(MenuAction.item("Reply in Thread", symbol: "text.bubble") { actions.replyInThread(message) })
+                reply.append(MenuAction.item("Reply in Thread", symbol: "text.bubble") { actions.replyInThread(message) })
             }
             if message.isThread {
-                menu.addItem(MenuAction.item("View Thread", symbol: "bubble.left.and.bubble.right") { actions.openThread(message) })
+                reply.append(MenuAction.item("View Thread", symbol: "bubble.left.and.bubble.right") { actions.openThread(message) })
             }
             if message.kind == .poll {
                 if actions.canRetractVote(message) {
-                    menu.addItem(MenuAction.item("Retract Vote", symbol: "arrow.uturn.backward") { actions.retractVote(message) })
+                    poll.append(MenuAction.item("Retract Vote", symbol: "arrow.uturn.backward") { actions.retractVote(message) })
                 }
                 if actions.canClosePoll(message) {
-                    menu.addItem(MenuAction.item("Close Poll…", symbol: "xmark.circle") { actions.closePoll(message) })
+                    poll.append(MenuAction.item("Close Poll…", symbol: "xmark.circle") { actions.closePoll(message) })
                 }
+            }
+            for command in model.commands(for: message) {
+                let item = MenuAction.item(command.title, symbol: command.symbol) { [model] in model.run(command, on: message) }
+                if command == .copyLink { copy.append(item) } else { mark.append(item) }
             }
             if message.authorID == model.currentUserID, message.firstPreviewableLink(siteURL: model.siteURL) != nil,
                let toggle = actions.setLinkPreviewHidden,
                message.hideLinkPreview || model.preview(for: message) != nil {
                 let hide = !message.hideLinkPreview
-                menu.addItem(MenuAction.item(hide ? "Remove Preview" : "Show Preview", symbol: hide ? "eye.slash" : "link") {
+                open.append(MenuAction.item(hide ? "Remove Preview" : "Show Preview", symbol: hide ? "eye.slash" : "link") {
                     toggle(hide, message)
                 })
             }
-            menu.addItem(.separator())
-            menu.addItem(MenuAction.item("Open in Browser", symbol: "safari") { actions.openInBrowser(message) })
+            open.append(MenuAction.item("Open in Browser", symbol: "safari") { actions.openInBrowser(message) })
             if message.authorID == model.currentUserID, model.canModifyMessages {
-                menu.addItem(.separator())
                 switch message.editInspection {
                 case .editable:
-                    menu.addItem(MenuAction.item("Edit", symbol: "pencil") { actions.edit(message) })
+                    own.append(MenuAction.item("Edit", symbol: "pencil") { actions.edit(message) })
                 case .webOnly:
-                    menu.addItem(MenuAction.item("Edit on the Web…", symbol: "safari") { actions.openInBrowser(message) })
+                    own.append(MenuAction.item("Edit on the Web…", symbol: "safari") { actions.openInBrowser(message) })
                 case .unavailable:
                     break
                 }
                 let deleteItem = MenuAction.item("Delete…", symbol: "trash") { actions.delete(message) }
                 deleteItem.attributedTitle = NSAttributedString(string: "Delete…", attributes: [.foregroundColor: NSColor.systemRed])
-                menu.addItem(deleteItem)
+                own.append(deleteItem)
             }
         }
+        let menu = NSMenu()
+        for group in [reply, poll, copy, mark, open, own] where !group.isEmpty {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            group.forEach(menu.addItem)
+        }
         return menu
+    }
+
+    // MARK: Readers
+
+    /// Above the row, where the pointer chose it from, as far as that is over the message.
+    private func openReaders(of message: Message) {
+        guard let index = rows.firstIndex(where: { $0.item?.message.id == message.id }), let window = table.window,
+              let actions = model.actions else { return }
+        let row = table.rect(ofRow: index).intersection(table.visibleRect)
+        guard !row.isEmpty else { return }
+        let pointer = table.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        let place = NSRect(x: min(max(pointer.x, row.minX + 60), row.maxX - 30), y: row.minY, width: 1, height: min(row.height, 40))
+        presentReaders(ReadersCard(model: model) { try await actions.readers(message) }, place)
     }
 }
 

@@ -76,7 +76,8 @@ extension Message {
             isEdited: row.flag("is_edited") ?? false, isForwarded: row.flag("is_forwarded") ?? false,
             isThread: row.flag("is_thread") ?? false,
             links: row.fields.keys.contains("links") ? (row.string("links") ?? "") : nil,
-            hideLinkPreview: row.flag("hide_link_preview") ?? false, pollID: row.string("poll_id")
+            hideLinkPreview: row.flag("hide_link_preview") ?? false, pollID: row.string("poll_id"),
+            savedBy: row.names("_liked_by")
         )
     }
 

@@ -493,7 +493,7 @@ private final class Run {
         let click = NSEvent.mouseEvent(
             with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: theater.window.windowNumber,
             context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-        expect("menu", cell?.menu(for: click)?.items.map(\.title) ?? [], is: ["Copy Text", "Reply", "", "Open in Browser"])
+        expect("menu", cell?.menu(for: click)?.items.map(\.title) ?? [], is: ["Reply", "", "Copy Text", "", "Open in Browser"])
     }
 
     func hoverToolbar() async {

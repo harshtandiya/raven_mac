@@ -10,6 +10,8 @@ public enum RealtimeEvent: Sendable {
     case messageEdited(MessageEdit)
     case messageDeleted(channelID: String, messageID: String)
     case reactionsChanged(channelID: String, messageID: String, reactions: [Reaction])
+    /// The user saved or unsaved a message, here or elsewhere. `userIDs` is everybody who has saved it.
+    case messageSaved(channelID: String, messageID: String, userIDs: Set<String>)
     case channelActivity(ChannelActivity)
     /// Somebody else reacted to a message of the user's, or took a reaction back. Older servers do not send it.
     case reactionNotification(messageID: String, removed: Bool)

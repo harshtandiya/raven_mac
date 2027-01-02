@@ -116,6 +116,7 @@ struct ConversationBody: View {
                 busyPollIDs: session.busyPollIDs, canVoteOnPolls: session.canVoteOnPoll(in: id),
                 onlineIDs: session.onlineIDs,
                 canCreateThread: session.canCreateThread(in: id), canModifyMessages: session.canModifyMessages(in: id),
+                rules: session.messageRules(in: id),
                 editingMessageID: session.edits[id]?.messageID,
                 openThreadID: session.thread?.id, reveal: session.reveal,
                 jumpToLatestCount: session.jumpToLatestCounts[id] ?? 0,
@@ -148,6 +149,8 @@ struct ConversationBody: View {
                     canClosePoll: session.canClosePoll,
                     loadPreviewImage: session.client.previewImageData(at:),
                     setLinkPreviewHidden: { session.setLinkPreviewHidden($0, on: $1) },
+                    perform: { session.perform($0, on: $1) },
+                    readers: { try await session.client.readers(of: $0.id) },
                     files: session.attachments
                 )
             )

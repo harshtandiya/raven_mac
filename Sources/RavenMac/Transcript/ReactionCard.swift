@@ -20,7 +20,7 @@ extension TranscriptModel {
         return names.isEmpty ? last : names.joined(separator: ", ") + " and " + last
     }
 
-    private func reactorName(_ id: String) -> String {
+    func reactorName(_ id: String) -> String {
         if id == currentUserID { return "You" }
         if let name = name(of: id), !name.isEmpty { return name }
         // A person the site did not list. Not the whole address.
@@ -132,18 +132,8 @@ final class ReactionCardPresenter {
 
     private func popUp(_ card: ReactionCard?, over chip: ChipAnchorView?) {
         guard let card, let chip else { return popover.close() }
-        // Only over a window the user can see: a popover from any other would land on the screen by itself.
-        guard let window = chip.window, window.isVisible, NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) })
-        else { return }
-        let isNew = !popover.isShown
-        let content = NSHostingController(rootView: card)
-        content.sizingOptions = .preferredContentSize
-        popover.contentViewController = content
-        popover.show(relativeTo: chip.bounds, of: chip, preferredEdge: chip.isFlipped ? .minY : .maxY)
-        guard let shown = content.view.window else { return }
         // Clicks and the pointer go to what is under it.
-        shown.ignoresMouseEvents = true
-        if isNew { fadeIn(shown) }
+        popover.show(card, over: chip.bounds, of: chip)?.ignoresMouseEvents = true
     }
 
     private func hide() {
@@ -170,9 +160,26 @@ final class ReactionCardPresenter {
     }
 
     static func fadeDuration(reduceMotion: Bool) -> TimeInterval { reduceMotion ? 0 : 0.12 }
+}
+
+extension NSPopover {
+    /// Shows the content above a part of a view, and returns the window it is in.
+    @discardableResult func show(_ content: some View, over rect: NSRect, of view: NSView) -> NSWindow? {
+        // Only over a window the user can see: a popover from any other would land on the screen by itself.
+        guard let window = view.window, window.isVisible, NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) })
+        else { return nil }
+        let isNew = !isShown
+        let content = NSHostingController(rootView: content)
+        content.sizingOptions = .preferredContentSize
+        contentViewController = content
+        show(relativeTo: rect, of: view, preferredEdge: view.isFlipped ? .minY : .maxY)
+        guard let shown = content.view.window else { return nil }
+        if isNew { fadeIn(shown) }
+        return shown
+    }
 
     private func fadeIn(_ window: NSWindow) {
-        let duration = Self.fadeDuration(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let duration = ReactionCardPresenter.fadeDuration(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         guard duration > 0 else { return }
         window.alphaValue = 0
         NSAnimationContext.runAnimationGroup {

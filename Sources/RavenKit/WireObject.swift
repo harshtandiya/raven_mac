@@ -48,6 +48,12 @@ struct WireObject {
     }
 
     func object(_ key: String) -> WireObject? { WireObject(fields[key]) }
+
+    /// A JSON list of texts, as a list or as text that holds one. Empty for anything else.
+    func names(_ key: String) -> Set<String> {
+        let list = (fields[key] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } ?? fields[key]
+        return Set((list as? [Any])?.compactMap { $0 as? String } ?? [])
+    }
 }
 
 /// Readable text from a failed Frappe call.
