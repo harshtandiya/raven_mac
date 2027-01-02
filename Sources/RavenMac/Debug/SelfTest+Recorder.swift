@@ -390,7 +390,12 @@ extension SelfTest {
     // MARK: Live server
 
     /// Alice records with the fake microphone, the first upload fails, Bob gets one voice note.
-    static func checkRecorderLive(_ alice: Session, _ bob: Session, dm: String) async {
+    static func checkRecorderLive(_ aliceLogin: Credentials, _ bob: Session, dm: String) async {
+        // Her own session: an earlier group logs the shared one out, and a recorder does not start after that.
+        guard let alice = try? await Session.open(aliceLogin, notifier: Notifier()) else {
+            return check("recorder live: Alice's session opens", false)
+        }
+        defer { alice.stop() }
         let mic = FakeMicrophone()
         mic.claimed = 2
         mic.seconds = 2

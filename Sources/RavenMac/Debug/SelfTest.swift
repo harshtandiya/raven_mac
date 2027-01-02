@@ -832,7 +832,7 @@ enum SelfTest {
             ("checkLaterLive", { await checkLaterLive(aliceLogin, bobLogin, room: room) }),
             ("checkMediaLive", { await checkMediaLive(alice, bob, dm: dm) }),
             ("checkFormattingLive", { await checkFormattingLive(aliceLogin) }),
-            ("checkRecorderLive", { await checkRecorderLive(alice, bob, dm: dm) }),
+            ("checkRecorderLive", { await checkRecorderLive(aliceLogin, bob, dm: dm) }),
         ])
         for channel in [dm, room] {
             await deleteTestMessages(of: alice, in: channel)

@@ -293,7 +293,7 @@ extension SelfTest {
                 func buttonLevel() -> (NSBitmapImageRep, CGFloat)? {
                     guard let bitmap = capture(window) else { return nil }
                     // Inside the button, above its label.
-                    let inside = name == "join" ? CGPoint(x: size.width - 45, y: size.height / 2 - 9) : CGPoint(x: size.width - 92, y: size.height - 38)
+                    let inside = name == "join" ? CGPoint(x: size.width - 45, y: size.height / 2 - 9) : CGPoint(x: size.width - 92, y: size.height - 45)
                     let scale = CGFloat(bitmap.pixelsWide) / size.width
                     let color = bitmap.colorAt(x: Int(inside.x * scale), y: Int(inside.y * scale))?.usingColorSpace(.sRGB)
                     return color.map { (bitmap, ($0.redComponent + $0.greenComponent + $0.blueComponent) / 3) }
