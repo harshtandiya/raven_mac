@@ -78,6 +78,7 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Unread messages, mentions, saved messages and presence
 - Reminders on messages, and messages sent later or without a notification
 - Who is typing
+- Shared locations on Apple's map. When a card is shown, Apple gets the coordinates
 - Notifications for direct messages, mentions and replies in your threads, with a sound
 - Go to a channel or person, or to a message, from the same field (⌘K or ⌘F)
 - The commands of the window in the menu bar too, with ⌘N for a new message and ⌃Tab and ⌃⇧Tab for the next and previous conversation

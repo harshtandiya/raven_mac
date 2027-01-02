@@ -49,6 +49,8 @@ enum DebugRun {
             exit(1)
         }
         if TestMode.isOn { (isTestRun, testLogin) = (true, TestMode.credentials) }
+        // A test run does not ask Apple for maps.
+        if TestMode.isOn { AppleMap.answerForChecks = { _, _ in nil } }
         if ProcessInfo.processInfo.environment["RAVEN_SELFTEST"] != nil { SelfTest.runAndExit() }
         if ProcessInfo.processInfo.environment["RAVEN_UI"] != nil { Scenes.runAndExit() }
     }

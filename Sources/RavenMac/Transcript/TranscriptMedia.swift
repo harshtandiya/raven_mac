@@ -10,6 +10,7 @@ enum TranscriptCache {
         ServerDate.clear()
         ImageStore.clear()
         AnimationStore.clear()
+        AppleMap.clear()
     }
 }
 

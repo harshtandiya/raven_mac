@@ -579,6 +579,7 @@ struct UIScene {
                 in: "design")
             session.go(to: "design")
         },
+        locationAppleMap(),
         app("message-contact", "contacts: one row, many rows, long and Hindi names", size: CGSize(width: 1000, height: 760)) { session, _, _ in
             session.seed(
                 [
@@ -659,6 +660,28 @@ struct UIScene {
             session.openThread(msg1)
         },
     ]
+
+    /// The one scene that asks Apple, for a made-up place. Offline it shows the card without a map.
+    private static func locationAppleMap() -> UIScene {
+        let base = app("location-apple-map", "a location with Apple's map, asked for over the network") { session, _, _ in
+            session.seed([SelfTest.locationMessage("scene-apple")], in: "design")
+            session.go(to: "design")
+        }
+        return UIScene(name: base.name, note: base.note, size: base.size) { size, appearance in
+            let fake = AppleMap.answerForChecks
+            AppleMap.answerForChecks = nil
+            AppleMap.clear()
+            let place = SelfTest.locationMessage("scene-apple").location!
+            if await AppleMap.image(of: place, dark: appearance == .darkAqua) == nil { print("location-apple-map: no map from Apple") }
+            let stage = await base.make(size, appearance)
+            AppleMap.answerForChecks = fake
+            guard let stage else { return nil }
+            return Stage(window: stage.window, host: stage.host, session: stage.session) {
+                stage.end()
+                AppleMap.clear()
+            }
+        }
+    }
 
     /// The whole window, over a session with something in every list.
     private static func app(

@@ -150,6 +150,107 @@ extension SelfTest {
         check("media: the menu opens Apple Maps",
               opened.map(\.absoluteString) == ["https://maps.apple.com/?ll=12.975610,77.606590&q=Location"])
         await checkCardHeights()
+        await checkLocationMap()
+    }
+
+    /// Nothing here asks Apple: one answer in its place is a plain color, the other none.
+    private static func checkLocationMap() async {
+        let real = AppleMap.answerForChecks
+        AppleMap.clear()
+        defer {
+            AppleMap.answerForChecks = real
+            AppleMap.clear()
+        }
+        var asked: [Bool] = []
+        var answers = true
+        AppleMap.answerForChecks = { _, dark in
+            asked.append(dark)
+            return answers ? NSImage(size: LocationCard.size, flipped: false) { rect in
+                NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1).setFill()
+                rect.fill()
+                return true
+            } : nil
+        }
+        let path = "/files/selftest-map-\(UUID().uuidString).png"
+        let message = locationMessage("m1", picture: path)
+        guard let place = message.location else { return check("media: a location message has a place", false) }
+        _ = await ImageStore.image(path, maxPixels: 480) { _ in plainPNG() }
+
+        /// Draws the card until its top left and the corner with the OSM line look as asked.
+        func shows(_ name: String, _ appearance: NSAppearance.Name, _ body: (NSColor) -> Bool, corner: (NSColor) -> Bool) async {
+            let window = offscreenWindow(
+                LocationCard(message: message, location: place, source: CardSource(message, TranscriptModel())),
+                width: LocationCard.size.width, height: LocationCard.size.height, appearance: appearance)
+            defer { window.contentView = nil }
+            var seen: (NSColor, NSColor)?
+            await wait(until: {
+                guard let view = window.contentView, let picture = bitmap(of: view) else { return false }
+                let scale = CGFloat(picture.pixelsWide) / LocationCard.size.width
+                func color(_ x: CGFloat, _ y: CGFloat) -> NSColor? {
+                    picture.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB)
+                }
+                guard let main = color(30, 30), let edge = color(237, 154) else { return false }
+                seen = (main, edge)
+                return body(main) && corner(edge)
+            }, for: .seconds(5))
+            check(name, seen.map { body($0.0) && corner($0.1) } == true)
+        }
+        let isApple = { (color: NSColor) in color.redComponent > 0.8 && color.greenComponent < 0.2 && color.blueComponent > 0.8 }
+        let isServer = { (color: NSColor) in color.greenComponent > 0.8 && color.redComponent < 0.2 && color.blueComponent < 0.2 }
+        let isLine = { (color: NSColor) in color.redComponent > 0.7 && color.greenComponent > 0.7 && color.blueComponent > 0.7 }
+
+        await shows("media: a location shows Apple's map, and no OpenStreetMap line", .aqua, isApple, corner: isApple)
+        check("media: asked once, for the light map", asked == [false])
+        await shows("media: the map is kept", .aqua, isApple, corner: isApple)
+        check("media: and Apple is not asked again", asked == [false])
+        await shows("media: dark has its own map", .darkAqua, isApple, corner: isApple)
+        check("media: asked for it", asked == [false, true])
+
+        AppleMap.clear()
+        (asked, answers) = ([], false)
+        await shows("media: without Apple's map, the server's picture and its line", .aqua, isServer, corner: isLine)
+        await shows("media: a later row is the same", .aqua, isServer, corner: isLine)
+        check("media: and asked Apple again", asked == [false, false])
+
+        asked = []
+        let hostile: [(Double, Double)] = [
+            (91, 0), (-91, 0), (0, 181), (0, -181), (.nan, 0), (0, .nan), (.infinity, 0), (0, -.infinity), (90, 0), (1e300, 1e300),
+        ]
+        for (latitude, longitude) in hostile {
+            _ = await AppleMap.image(of: SharedLocation(latitude: latitude, longitude: longitude), dark: false)
+        }
+        check("media: a place that is not on the map is not asked for", asked.isEmpty)
+
+        // Two rows of one place, and a request that outlives neither.
+        var isHeld = true
+        var wasCancelled = false
+        AppleMap.answerForChecks = { _, dark in
+            asked.append(dark)
+            while isHeld, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+            wasCancelled = Task.isCancelled
+            return nil
+        }
+        let first = Task { await AppleMap.image(of: place, dark: false) }
+        let second = Task { await AppleMap.image(of: place, dark: false) }
+        await wait("media: two rows of a place ask once") { asked.count == 1 }
+        first.cancel()
+        // Lets the first one leave.
+        await Task { await Task.yield() }.value
+        check("media: one row gone, the request goes on", asked.count == 1 && !wasCancelled)
+        second.cancel()
+        await wait("media: both gone, it is cancelled") { wasCancelled }
+        isHeld = false
+        _ = await (first.value, second.value)
+    }
+
+    private static func plainPNG() -> Data {
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 480, pixelsHigh: 320, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        for y in 0..<320 {
+            for x in 0..<480 { rep.setColor(NSColor(deviceRed: 0, green: 1, blue: 0, alpha: 1), atX: x, y: y) }
+        }
+        return rep.representation(using: .png, properties: [:])!
     }
 
     private static func checkVoicePlayer(_ sounds: () -> [SilentSound]) async {
