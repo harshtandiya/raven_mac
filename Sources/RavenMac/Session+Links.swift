@@ -5,13 +5,13 @@ extension Message {
     /// The single raw link eligible for a preview card (matching web `MessageLinkPreview`).
     /// Falls back to parsing `<a href>` outside code when an endpoint omitted `links` (e.g. `get_all_threads`).
     func previewLink(siteURL: URL? = nil) -> String? {
-        guard !hideLinkPreview, kind != .system, kind != .location else { return nil }
+        guard !hideLinkPreview, kind != .system, kind != .location, kind != .contact else { return nil }
         return firstPreviewableLink(siteURL: siteURL)
     }
 
     /// The first previewable link even when `hideLinkPreview` is set (for Show/Remove Preview and Copy Link).
     func firstPreviewableLink(siteURL: URL? = nil) -> String? {
-        guard kind != .system, kind != .location else { return nil }
+        guard kind != .system, kind != .location, kind != .contact else { return nil }
         let source = links ?? LinkPreview.extractLinks(from: html)
         guard let first = LinkPreview.firstLink(in: source),
               LinkPreview.isSafePreviewLink(first, siteURL: siteURL)

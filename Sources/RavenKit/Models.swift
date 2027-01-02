@@ -191,13 +191,16 @@ public struct Message: Identifiable, Sendable, Hashable {
     public var hideLinkPreview: Bool
     /// Everybody who saved the message. The server sends no answer for me alone, and only some calls have it.
     public var savedBy: Set<String>
+    /// What `json` says, for voice, location and contact messages.
+    public var payload: MessagePayload?
 
     public init(
         id: String, channelID: String, authorID: String, kind: Kind = .text, html: String = "",
         plainText: String = "", createdAt: String, filePath: String? = nil, fileSize: Int? = nil, batchID: String? = nil,
         thumbnailPath: String? = nil, imageWidth: Double? = nil, imageHeight: Double? = nil, reactions: [Reaction] = [],
         quote: Quote? = nil, isEdited: Bool = false, isForwarded: Bool = false, isThread: Bool = false,
-        links: String? = nil, hideLinkPreview: Bool = false, pollID: String? = nil, savedBy: Set<String> = []
+        links: String? = nil, hideLinkPreview: Bool = false, pollID: String? = nil, savedBy: Set<String> = [],
+        payload: MessagePayload? = nil
     ) {
         self.id = id
         self.channelID = channelID
@@ -221,6 +224,7 @@ public struct Message: Identifiable, Sendable, Hashable {
         self.links = links
         self.hideLinkPreview = hideLinkPreview
         self.savedBy = savedBy
+        self.payload = payload
     }
 
     public func isSaved(by userID: String) -> Bool { savedBy.contains(userID) }

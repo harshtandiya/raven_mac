@@ -236,3 +236,15 @@ Out of scope now: voice, edit, delete, pin, search page.
 - Non-members see read-only results. Multiple-choice polls respect `max_choices`; `end_date` displays when set. Previews in quotes, lists and notifications format as `"Poll: <question>"`.
 - `RealtimeEvent` adds `pollUpdated(channelID:messageID:pollID:)` for `poll_update`.
 - `Message` adds optional `pollID: String?`; `Poll` and `PollOption` live in `RavenKit/Models.swift`.
+
+## Voice notes, locations and contacts
+
+Shown and usable; not recorded or sent here. `Message.payload` (`MessagePayload.swift`) is parsed from `json`. Unusable:
+the file card for a voice note, the notice with "Open in browser" for the other two.
+
+- **Voice:** 48 pt card with play, waveform (click or drag seeks), time and speed. One plays at a time, through row
+  scrolls and conversation changes, until log out or deletion. Space and ← → on the focused card. WebM offers the browser.
+- **Location:** 240 × 160, the server's picture with a pin. A click opens Apple Maps; right click also Google Maps and
+  Copy Coordinates.
+- **Contact:** numbers open `tel:`, addresses `mailto:`. Right click on a row copies it. "…" has Copy Name and Save as
+  Contact Card…. More than 6 rows: 5 and "Show All", in a popover.

@@ -341,6 +341,7 @@ extension Session {
         applyToWindow(.messageDeleted(channelID: id, messageID: messageID), in: id)
         forgetMention(messageID)
         forgetListed(messageID)
+        VoicePlayer.shared.forget(messageID)
         polls[messageID] = nil
         pollNotices[messageID] = nil
         threadList.items.removeAll { $0.id == messageID }

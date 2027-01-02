@@ -216,9 +216,16 @@ struct MessageRow: View {
             FileCard(message: message, isSent: item.state == .sent, model: model)
             text
         case .poll: MessagePollRow(message: message, model: model).hasOwnClick()
-        case .voice: notice("Voice message", "waveform")
-        case .location: notice("Location", "mappin.and.ellipse")
-        case .contact: notice("Contact", "person.crop.circle")
+        case .voice:
+            if let voice = message.voice, message.sitePath != nil { VoiceCard(message: message, note: voice, source: CardSource(message, model)) }
+            else { FileCard(message: message, isSent: item.state == .sent, model: model) }
+            text
+        case .location:
+            if let location = message.location { LocationCard(message: message, location: location, source: CardSource(message, model)) }
+            else { notice("Location", "mappin.and.ellipse") }
+        case .contact:
+            if let contact = message.contact { ContactCard(message: message, contact: contact, source: CardSource(message, model)) }
+            else { notice("Contact", "person.crop.circle") }
         case .unknown: notice("This message can't be shown here", "questionmark.bubble")
         }
         if let preview = model.preview(for: message) {

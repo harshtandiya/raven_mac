@@ -986,8 +986,9 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
                 own.append(deleteItem)
             }
         }
+        let card = CardCommand.list(for: message, hovered: model.hoveredParts).map { MenuAction.item($0.title, symbol: $0.symbol, run: $0.run) }
         let menu = NSMenu()
-        for group in [reply, poll, copy, mark, open, own] where !group.isEmpty {
+        for group in [reply, poll, card, copy, mark, open, own] where !group.isEmpty {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             group.forEach(menu.addItem)
         }

@@ -555,6 +555,34 @@ struct UIScene {
             session.go(to: "general")
             session.openThread(msg)
         },
+        app("message-voice", "voice notes: new, playing half way, failed, and a format this Mac cannot play") { session, _, _ in
+            let notes = [
+                SelfTest.voiceMessage("scene-idle"), SelfTest.voiceMessage("scene-playing", duration: 95),
+                SelfTest.voiceMessage("scene-failed", duration: 7), SelfTest.voiceMessage("scene-webm", duration: 600, name: "note.weba"),
+            ]
+            VoicePlayer.shared.setForChecks(.init(phase: .playing, position: 47.5), "scene-playing")
+            VoicePlayer.shared.setForChecks(.init(phase: .failed("Can't reach the site.")), "scene-failed")
+            session.seed(notes, in: "design")
+            session.go(to: "design")
+        },
+        app("message-location", "a location with the server's picture of the map, and one without") { session, _, _ in
+            session.seed(
+                [SelfTest.locationMessage("scene-map", picture: SelfTest.sampleMapPath), SelfTest.locationMessage("scene-bare")],
+                in: "design")
+            session.go(to: "design")
+        },
+        app("message-contact", "contacts: one row, many rows, long and Hindi names", size: CGSize(width: 1000, height: 760)) { session, _, _ in
+            session.seed(
+                [
+                    SelfTest.contactMessage("scene-one", "Asha Rao", phones: 1, emails: 0),
+                    SelfTest.contactMessage("scene-many", "Maximiliane Featherstonehaugh-Cholmondeley of the Very Long Name", phones: 40, emails: 12),
+                    SelfTest.contactMessage("scene-hindi", "प्रिया शर्मा", phones: 2, emails: 2),
+                ], in: "design")
+            session.go(to: "design")
+        },
+        view("thread-head-media", "the three cards at the head of a narrow thread", width: 320, height: 560) {
+            SelfTest.mediaThreadHeads()
+        },
         view("link-preview-picture", "link preview card with banner picture", width: 540, height: 390) {
             AnyView(LinkPreviewCard(
                 messageLink: "https://frappe.io",
@@ -634,6 +662,7 @@ struct UIScene {
             // Into the cache, as if the site had sent it.
             _ = await AvatarCache.image(at: "/files/selftest-logo.png") { _ in SelfTest.logo() }
             _ = await ImageStore.image("https://frappe.io/files/selftest-banner.png", maxPixels: 1024) { _ in SelfTest.sampleBannerPNG() }
+            _ = await ImageStore.image(SelfTest.sampleMapPath, maxPixels: 480) { _ in SelfTest.sampleMapPNG() }
             prepare(session, root, threads)
             // Nothing stored: a width that was dragged, or that a check left, must not change the picture.
             guard let (window, host) = SelfTest.realWindow(

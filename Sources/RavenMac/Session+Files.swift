@@ -285,6 +285,7 @@ extension Session {
         for url in transfers.tempFiles.values { try? FileManager.default.removeItem(at: url) }
         transfers.tempFiles = [:]
         transfers.pendingBatches = [:]
+        VoicePlayer.shared.stop(attachments)
         attachments.clear()
         QuickLook.shared.close()
     }

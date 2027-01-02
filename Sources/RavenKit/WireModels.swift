@@ -87,7 +87,7 @@ extension Message {
             isThread: row.flag("is_thread") ?? false,
             links: row.fields.keys.contains("links") ? (row.string("links") ?? "") : nil,
             hideLinkPreview: row.flag("hide_link_preview") ?? false, pollID: row.string("poll_id"),
-            savedBy: row.names("_liked_by")
+            savedBy: row.names("_liked_by"), payload: MessagePayload(kind: Self.kind(row), json: row.fields["json"])
         )
     }
 

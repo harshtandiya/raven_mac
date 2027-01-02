@@ -267,7 +267,7 @@ struct ThreadRoot: View {
     /// Only then is there something to show. The half point is for rounding.
     static func isCut(clipped: CGFloat, full: CGFloat) -> Bool { clipped > 0 && full > clipped + 0.5 }
 
-    private var isCut: Bool { message.kind != .poll && message.filePath == nil && Self.isCut(clipped: clippedHeight, full: fullHeight) }
+    private var isCut: Bool { message.kind != .poll && !message.hasPayloadCard && message.filePath == nil && Self.isCut(clipped: clippedHeight, full: fullHeight) }
 
     var body: some View {
         let preview: (raw: String, data: LinkPreview)? = {
@@ -278,9 +278,9 @@ struct ThreadRoot: View {
         }()
         VStack(alignment: .leading, spacing: 0) {
             // A poll's options are controls of their own: no button around them.
-            if message.kind == .poll {
+            if message.kind == .poll || message.hasPayloadCard {
                 rowContent(bottom: preview == nil ? 10 : 6)
-                    .onAppear { session.pollAppeared(message.id) }
+                    .onAppear { if message.kind == .poll { session.pollAppeared(message.id) } }
             } else {
                 Button {
                     isExpanded.toggle()
@@ -336,6 +336,10 @@ struct ThreadRoot: View {
                             Button("Close Poll…", systemImage: "xmark.circle") { session.confirmClosePoll(message) }
                         }
                     }
+                } else if message.hasPayloadCard {
+                    if let voice = message.voice { VoiceCard(message: message, note: voice, source: CardSource(message, session)) }
+                    if let location = message.location { LocationCard(message: message, location: location, source: CardSource(message, session)) }
+                    if let contact = message.contact { ContactCard(message: message, contact: contact, source: CardSource(message, session)) }
                 } else if message.filePath != nil {
                     ThreadRootFile(session: session, message: message)
                     if message.hasText { Text(message.plainText).lineLimit(2) }
