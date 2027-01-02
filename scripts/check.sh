@@ -154,10 +154,11 @@ for name in build build-kit; do report "$name"; done
 
 [ -z "$live" ] || need_server
 
-# The two long ones in halves. Together they run every group and every scene.
-parts="checks-1 checks-2 screens-1 screens-2 transcript kit"
-run checks-1 200 env RAVEN_SELFTEST=1 RAVEN_SHARE=0/2 "$app" & tests=($!)
-run checks-2 200 env RAVEN_SELFTEST=1 RAVEN_SHARE=1/2 "$app" & tests+=($!)
+# The long ones in parts. Together they run every group and every scene.
+parts="checks-1 checks-2 checks-3 screens-1 screens-2 transcript kit"
+run checks-1 200 env RAVEN_SELFTEST=1 RAVEN_SHARE=0/3 "$app" & tests=($!)
+run checks-2 200 env RAVEN_SELFTEST=1 RAVEN_SHARE=1/3 "$app" & tests+=($!)
+run checks-3 200 env RAVEN_SELFTEST=1 RAVEN_SHARE=2/3 "$app" & tests+=($!)
 run screens-1 200 env RAVEN_SELFTEST=screens RAVEN_SHARE=0/2 "$app" & tests+=($!)
 run screens-2 200 env RAVEN_SELFTEST=screens RAVEN_SHARE=1/2 "$app" & tests+=($!)
 run transcript 200 env RAVEN_SELFTEST=transcript "$app" & tests+=($!)

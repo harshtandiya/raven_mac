@@ -102,7 +102,9 @@ enum SelfTest {
         let only = ProcessInfo.processInfo.environment["RAVEN_ONLY"]?.lowercased().split(separator: ",") ?? []
         let before = count
         for group in share(groups) where only.isEmpty || only.contains(where: { group.name.lowercased().contains($0) }) {
+            let start = Date.now
             await group.run()
+            print("time  \(group.name) \(Int(Date.now.timeIntervalSince(start).rounded())) s")
         }
         if count == before { check("something ran, of: \(groups.map(\.name).joined(separator: " "))", false) }
     }

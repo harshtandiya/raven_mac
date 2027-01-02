@@ -77,6 +77,7 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
     private var pendingReveal: String?
     private var flashTask: Task<Void, Never>?
     private var isUpdating = false
+    private var isHoverDue = false
     private var hasResizedDuringUpdate = false
     private var reported: [String: CGFloat] = [:]
     private var idleTask: Task<Void, Never>?
@@ -656,7 +657,16 @@ final class TranscriptController: NSObject, NSTableViewDataSource, NSTableViewDe
 
     private func afterMove() {
         guard viewportHeight > 0, !rows.isEmpty else { return }
-        updateHover()
+        placeToolbar()
+        // Later, because this can run inside a SwiftUI update: a hit test there asks the window that is being updated,
+        // and never comes back.
+        if !isHoverDue {
+            isHoverDue = true
+            DispatchQueue.main.async { [weak self] in
+                self?.isHoverDue = false
+                self?.updateHover()
+            }
+        }
         reportSeen()
         loadOlderIfNeeded()
         loadNewerIfNeeded()
