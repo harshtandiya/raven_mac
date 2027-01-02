@@ -98,6 +98,8 @@ final class Session {
     /// The conversation the Create Poll form was opened in. It closes when that one leaves the screen.
     var pollFormChannelID: String?
     var openForm: PopoverForm?
+    /// Leave Channel was chosen for it, and the window asks whether to.
+    var channelToLeave: Channel?
     /// Poll state by message id, shared by transcript and thread head.
     var polls: [String: PollState] = [:]
     /// Last refusal reason from voting, retracting or closing, shown on the poll card.

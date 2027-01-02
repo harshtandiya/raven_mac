@@ -458,7 +458,7 @@ struct ChannelActions: View {
         Button("Open in Browser") { session.openInBrowser(channel: channel) }
         if session.canLeave(channel) {
             Divider()
-            Button("Leave Channel") { session.leave(channel.id) }
+            Button("Leave Channel…") { session.channelToLeave = channel }
         }
     }
 }

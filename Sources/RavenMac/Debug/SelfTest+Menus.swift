@@ -85,7 +85,7 @@ extension SelfTest {
         check("menus: View", listed(bar.view) == ["Show Only Unread Threads"])
         check("menus: Conversation", listed(bar.conversation) == [
             "Send Message", "Edit Last Message", "Mention Someone", "Create Poll…", "Mark as Read", "Add to Favourites",
-            "Copy Link", "Leave Channel", "Join Conversation", "Open Thread in Browser", "Leave Thread",
+            "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
             "Mark All Notifications as Read",
         ])
         check("menus: Go", listed(bar.go) == [
@@ -114,7 +114,7 @@ extension SelfTest {
         session.seed([reply(1, in: "general")], in: "general")
         session.go(to: "general")
         let writing = ["Mention Someone", "Create Poll…"]
-        let channel = ["Add to Favourites", "Copy Link", "Leave Channel"]
+        let channel = ["Add to Favourites", "Copy Link", "Leave Channel…"]
         await expect("menus: in my channel, what can be written and done", bar.conversation, writing + channel)
         await expect("menus: a workspace has New Channel, and files can be added", bar.file, ["New Message", "New Channel…", "Attach Files…"])
         await expect("menus: and the latest message can be jumped to", bar.go, goAlways + ["Jump to Latest Message"])
@@ -148,6 +148,16 @@ extension SelfTest {
                               ("Join Workspace…", .joinWorkspace)] {
             await choose(title, in: bar.file)
             check("menus: \(title) opens its form", session.openForm == form)
+        }
+        await choose("Leave Channel…", in: bar.conversation)
+        check("menus: Leave Channel asks first, and I am still in it",
+              session.channelToLeave?.id == "general" && session.channels["general"]?.isMember == true)
+        session.channelToLeave = nil
+        if var channel = session.channels["general"] {
+            channel.kind = .private
+            check("menus: a private channel says I can't just come back", Session.leaveWarning(channel).contains("private"))
+            channel.kind = .public
+            check("menus: a public one says I can", Session.leaveWarning(channel).contains("join it again"))
         }
         await choose("Create Poll…", in: bar.conversation)
         check("menus: Create Poll opens the form of that conversation", session.pollFormChannelID == "general")

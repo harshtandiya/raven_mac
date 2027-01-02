@@ -31,6 +31,15 @@ struct MainView: View {
         // No background of its own behind the split view: the sidebar shows the system's material.
         .containerBackground(Theme.canvas, for: .window)
         .background(TypeAnywhere(session: session))
+        .confirmationDialog(
+            "Leave “\(session.channelToLeave.map(session.title) ?? "")”?",
+            isPresented: Binding { session.channelToLeave != nil } set: { if !$0 { session.channelToLeave = nil } },
+            presenting: session.channelToLeave
+        ) { channel in
+            Button("Leave Channel", role: .destructive) { session.leave(channel.id) }
+        } message: { channel in
+            Text(Session.leaveWarning(channel))
+        }
     }
 
     /// Not columns of the split view, and no `.inspector`: SwiftUI draws a line beside those and has no switch for it.

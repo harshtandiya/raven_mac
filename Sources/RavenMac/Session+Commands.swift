@@ -58,5 +58,11 @@ extension Session {
 
     func canLeave(_ channel: Channel) -> Bool { channel.isMember && !channel.isDirectMessage && channel.kind != .open }
 
+    static func leaveWarning(_ channel: Channel) -> String {
+        channel.kind == .private
+            ? "This channel is private. To come back, a member has to add you again."
+            : "You can join it again at any time."
+    }
+
     var canLeaveThread: Bool { thread.map { !mustJoin($0.id) && unmadeThreads[$0.id] == nil } == true }
 }

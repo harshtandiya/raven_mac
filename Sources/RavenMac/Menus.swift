@@ -91,7 +91,7 @@ struct ConversationMenuItems: View {
             isEnabled: { $0.canBeFavourite($1) }
         ) { $0.toggleFavourite($1.id) }
         ChannelCommand(model: model, title: "Copy Link") { $0.copyLink(to: $1) }
-        ChannelCommand(model: model, title: "Leave Channel", isEnabled: { $0.canLeave($1) }) { $0.leave($1.id) }
+        ChannelCommand(model: model, title: "Leave Channel…", isEnabled: { $0.canLeave($1) }) { $0.channelToLeave = $1 }
         SessionCommand(model: model, title: "Join Conversation", isEnabled: { $0.joinBarID != nil }) {
             if let id = $0.joinBarID { $0.join(id) }
         }
