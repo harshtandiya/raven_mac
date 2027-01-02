@@ -92,11 +92,14 @@ public struct Channel: Identifiable, Sendable, Hashable {
     public var lastMessagePreview: String?
     /// Who wrote it: a user, or a bot.
     public var lastMessageSenderID: String?
+    /// Pinned messages, the oldest pin first. Not to be confused with the favourites, `Session.pinnedIDs`.
+    public var pinnedMessageIDs: [String]
 
     public init(
         id: String, name: String, kind: Kind = .public, workspace: String? = nil, about: String? = nil,
         isDirectMessage: Bool = false, peerID: String? = nil, isMember: Bool = true, isMuted: Bool = false,
-        lastMessageAt: String? = nil, lastMessagePreview: String? = nil, lastMessageSenderID: String? = nil
+        lastMessageAt: String? = nil, lastMessagePreview: String? = nil, lastMessageSenderID: String? = nil,
+        pinnedMessageIDs: [String] = []
     ) {
         self.id = id
         self.name = name
@@ -110,6 +113,7 @@ public struct Channel: Identifiable, Sendable, Hashable {
         self.lastMessageAt = lastMessageAt
         self.lastMessagePreview = lastMessagePreview
         self.lastMessageSenderID = lastMessageSenderID
+        self.pinnedMessageIDs = pinnedMessageIDs
     }
 }
 

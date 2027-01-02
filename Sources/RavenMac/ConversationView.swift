@@ -59,6 +59,7 @@ struct ChannelHeader: View {
                     .accessibilityElement()
                     .accessibilityLabel(members.count == 1 ? "1 member" : "\(members.count) members")
             }
+            PinnedButton(session: session, channel: channel).id(channel.id)
             Button {
                 session.openSearch(in: channel.id)
             } label: {

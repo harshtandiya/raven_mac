@@ -110,6 +110,12 @@ final class Session {
     var openForm: PopoverForm?
     /// Leave Channel was chosen for it, and the window asks whether to.
     var channelToLeave: Channel?
+    /// The message being forwarded, and its sheet. See `Session+Forward.swift`.
+    var forwardForm: ForwardForm?
+    /// Pins and unpins on their way, by message id. See `Session+Pins.swift`.
+    @ObservationIgnored var pendingPins: [String: PendingPin] = [:]
+    /// Goes up with every confirmed pin or unpin, like `muteRevision`.
+    @ObservationIgnored var pinRevision = 0
     /// Poll state by message id, shared by transcript and thread head.
     var polls: [String: PollState] = [:]
     /// Last refusal reason from voting, retracting or closing, shown on the poll card.

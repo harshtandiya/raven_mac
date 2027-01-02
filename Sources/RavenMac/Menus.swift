@@ -108,6 +108,9 @@ struct ConversationMenuItems: View {
         ChannelCommand(
             model: model, title: Session.muteTitle(model.session?.selectedChannel), isEnabled: { $1.isMember }
         ) { $0.setMuted($1.id, !$1.isMuted) }
+        ChannelCommand(model: model, title: "Pinned Messages…", isEnabled: { !$1.pinnedMessageIDs.isEmpty }) {
+            $0.showPinned(in: $1.id)
+        }
         ChannelCommand(model: model, title: "Copy Link") { $0.copyLink(to: $1) }
         ChannelCommand(model: model, title: "Leave Channel…", isEnabled: { $0.canLeave($1) }) { $0.channelToLeave = $1 }
         SessionCommand(model: model, title: "Join Conversation", isEnabled: { $0.joinBarID != nil }) {

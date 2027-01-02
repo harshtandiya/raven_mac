@@ -39,7 +39,7 @@ extension SelfTest {
     private static func checkMessageMenus() {
         let session = syntheticSession()
         session.channels["dm0"] = Channel(id: "dm0", name: "dm", isDirectMessage: true, peerID: "u0")
-        let link = "Copy Message Link", save = "Save", unread = "Mark as Unread", readers = "Read By…"
+        let link = "Copy Message Link", forward = "Forward…", pin = "Pin", save = "Save", unread = "Mark as Unread", readers = "Read By…"
         let new = Set(MessageCommand.allCases.map(\.title))
         let theirs = message(1, by: "u1"), mine = message(2, by: "u0")
         func expect(_ name: String, _ message: Message, in id: String, _ titles: [String]) {
@@ -48,33 +48,33 @@ extension SelfTest {
             check("message menu: \(name)", inRight == titles && inMore == titles)
             if inRight != titles || inMore != titles { print("      right click: \(inRight), More: \(inMore)") }
         }
-        expect("another's message in a channel", theirs, in: "general", [link, save, unread, readers])
-        expect("mine cannot become unread", mine, in: "general", [link, save, readers])
-        expect("a DM has no link", theirs, in: "dm1", [save, unread, readers])
-        expect("my own DM has no readers either", mine, in: "dm0", [save])
-        expect("an open channel, a member or not", theirs, in: "random", [link, save, unread, readers])
-        expect("not where I am no member", theirs, in: "news", [link, save, readers])
+        expect("another's message in a channel", theirs, in: "general", [link, forward, pin, save, unread, readers])
+        expect("mine cannot become unread", mine, in: "general", [link, forward, pin, save, readers])
+        expect("a DM has no link", theirs, in: "dm1", [forward, pin, save, unread, readers])
+        expect("my own DM has no readers either", mine, in: "dm0", [forward, pin, save])
+        expect("an open channel, a member or not", theirs, in: "random", [link, forward, pin, save, unread, readers])
+        expect("not where I am no member", theirs, in: "news", [link, forward, save, readers])
         session.seed([theirs], in: "general")
         session.openThread(theirs)
-        expect("a thread is not marked", theirs, in: theirs.id, [link, save, readers])
+        expect("a thread is not marked", theirs, in: theirs.id, [link, forward, save, readers])
         var saved = theirs
         saved.savedBy = ["u0", "u2"]
-        expect("a saved one offers Unsave", saved, in: "general", [link, "Unsave", unread, readers])
+        expect("a saved one offers Unsave", saved, in: "general", [link, forward, pin, "Unsave", unread, readers])
         var poll = theirs
         poll.kind = .poll
-        expect("a poll not loaded may be anonymous", poll, in: "general", [link, save, unread])
+        expect("a poll not loaded may be anonymous, and no poll is forwarded", poll, in: "general", [link, pin, save, unread])
         let option = PollOption(id: "o", text: "Yes")
         session.polls[poll.id] = .loaded(Poll(id: "p", ownerID: "u1", question: "?", isAnonymous: true, options: [option]))
-        expect("an anonymous poll has no readers", poll, in: "general", [link, save, unread])
+        expect("an anonymous poll has no readers", poll, in: "general", [link, pin, save, unread])
         session.polls[poll.id] = .loaded(Poll(id: "p", ownerID: "u1", question: "?", options: [option]))
-        expect("an open poll has", poll, in: "general", [link, save, unread, readers])
+        expect("an open poll has", poll, in: "general", [link, pin, save, unread, readers])
         session.account.profile.sendsReadReceipts = false
-        expect("who hides receipts sees none", theirs, in: "general", [link, save, unread])
+        expect("who hides receipts sees none", theirs, in: "general", [link, forward, pin, save, unread])
         session.account.profile.sendsReadReceipts = true
 
         let order = menu(mine, in: "general", session).right.map(\.title)
         check("message menu: reply, copy, mark, browser, own", order == [
-            "Reply", "", "Copy Text", link, "", save, readers, "", "Open in Browser", "", "Edit", "Delete…",
+            "Reply", "", "Copy Text", link, "", forward, pin, save, readers, "", "Open in Browser", "", "Edit", "Delete…",
         ])
         print("      \(order)")
         check("message menu: every symbol exists",

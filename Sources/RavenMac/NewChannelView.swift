@@ -133,6 +133,10 @@ struct FormFoot: View {
     let isCreating: Bool
     let canCreate: Bool
     let cancel: () -> Void
+    var title = "Create"
+    /// What VoiceOver calls the spinner.
+    var working = "Creating"
+    var canCancel = true
     let create: () -> Void
 
     var body: some View {
@@ -144,9 +148,9 @@ struct FormFoot: View {
         }
         HStack {
             Spacer()
-            if isCreating { ProgressView().controlSize(.small).accessibilityLabel("Creating") }
-            Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
-            Button(action: create) { Text("Create").buttonInk(isEnabled: canCreate) }
+            if isCreating { ProgressView().controlSize(.small).accessibilityLabel(working) }
+            Button("Cancel", role: .cancel, action: cancel).keyboardShortcut(.cancelAction).disabled(!canCancel)
+            Button(action: create) { Text(title).buttonInk(isEnabled: canCreate) }
                 .buttonStyle(.borderedProminent)
                 .tint(canCreate ? Theme.button : Theme.fill)
                 .keyboardShortcut(.defaultAction)

@@ -4,7 +4,7 @@ import RavenKit
 /// Channels, their unread counts and mentions, and reading.
 extension Session {
     func setChannels(_ list: [Channel]) {
-        let next = Dictionary(list.map { fetched in
+        var next = Dictionary(list.map { fetched in
             var channel = fetched
             // Live activity can be newer than the answer.
             if let old = channels[channel.id], (old.lastMessageAt ?? "") > (channel.lastMessageAt ?? "") {
@@ -14,6 +14,7 @@ extension Session {
             }
             return (channel.id, channel)
         }, uniquingKeysWith: { $1 })
+        applyPendingPins(to: &next)
         let gone = Set(channels.keys).subtracting(next.keys)
         // Before the windows go: they are one way to know where the open thread hangs.
         let threadParent = thread.flatMap { parentID(ofThread: $0.id) }
@@ -38,10 +39,10 @@ extension Session {
 
     func refreshChannels() async {
         while true {
-            let revision = muteRevision
+            let revision = muteRevision + pinRevision
             guard let list = try? await client.channels(), !isStopped else { return }
-            // A list asked for before my mute was confirmed may not know it, so ask again.
-            if revision == muteRevision { return setChannels(list) }
+            // A list asked for before my mute or pin was confirmed may not know it, so ask again.
+            if revision == muteRevision + pinRevision { return setChannels(list) }
         }
     }
 

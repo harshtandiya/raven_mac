@@ -261,6 +261,14 @@ struct UIScene {
         view("read-by", "who read a message: many, long and not Latin", width: 260, height: 290) { SelfTest.readersCard(.people) },
         view("read-by-empty", "nobody read it yet", width: 260, height: 90) { SelfTest.readersCard(.empty) },
         view("read-by-failed", "the readers did not load", width: 260, height: 140) { SelfTest.readersCard(.failed) },
+        view("forward", "Forward Message, with channels and people chosen", width: 440, height: 560) { SelfTest.forwardScene(failed: false) },
+        view("forward-failed", "the site refused the forward", width: 440, height: 610) { SelfTest.forwardScene(failed: true) },
+        view("pinned", "a channel's pinned messages", width: 340, height: 360) { SelfTest.pinnedScene(empty: false) },
+        view("pinned-empty", "all were unpinned meanwhile", width: 340, height: 90) { SelfTest.pinnedScene(empty: true) },
+        app("channel-pinned", "a channel with pinned messages: the pin button in its header") { session, _, _ in
+            session.channels["general"]?.pinnedMessageIDs = ["general-1", "general-4"]
+            session.go(to: "general")
+        },
         view("message-menu", "right-click menus: another's message with a link, mine, in a DM", width: 620, height: 300) {
             SelfTest.messageMenuScene()
         },

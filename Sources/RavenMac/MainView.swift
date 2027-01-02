@@ -41,6 +41,9 @@ struct MainView: View {
         } message: { channel in
             Text(Session.leaveWarning(channel))
         }
+        .sheet(item: Binding { session.forwardForm } set: { session.forwardForm = $0 }) { form in
+            ForwardSheet(session: session, form: form)
+        }
     }
 
     /// In full screen the strip has a window of its own, which is white when it has no background. Clear over the rail, whose

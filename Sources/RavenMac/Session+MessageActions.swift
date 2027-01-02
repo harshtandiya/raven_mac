@@ -4,11 +4,14 @@ import RavenKit
 /// What a sent message's menus offer besides replying and editing. The three places that list them (right click,
 /// More, VoiceOver) all ask `TranscriptModel.commands(for:)`.
 enum MessageCommand: CaseIterable {
-    case copyLink, save, unsave, markUnread, readers
+    case copyLink, forward, pin, unpin, save, unsave, markUnread, readers
 
     var title: String {
         switch self {
         case .copyLink: "Copy Message Link"
+        case .forward: "Forward…"
+        case .pin: "Pin"
+        case .unpin: "Unpin"
         case .save: "Save"
         case .unsave: "Unsave"
         case .markUnread: "Mark as Unread"
@@ -19,6 +22,9 @@ enum MessageCommand: CaseIterable {
     var symbol: String {
         switch self {
         case .copyLink: "link.circle"
+        case .forward: "arrowshape.turn.up.right"
+        case .pin: "pin"
+        case .unpin: "pin.slash"
         case .save: "bookmark"
         case .unsave: "bookmark.slash"
         case .markUnread: "message.badge"
@@ -32,12 +38,18 @@ struct MessageRules: Equatable {
     var hasLinks = false
     var canMarkUnread = false
     var showsReaders = false
+    /// Not in a thread, and only for members.
+    var canPin = false
+    var pinnedMessageIDs: Set<String> = []
 }
 
 extension TranscriptModel {
     func commands(for message: Message) -> [MessageCommand] {
         guard let rules, message.kind != .system else { return [] }
         var commands: [MessageCommand] = rules.hasLinks ? [.copyLink] : []
+        // As on the web: a copy of a poll would have no poll.
+        if message.kind != .poll { commands.append(.forward) }
+        if rules.canPin { commands.append(rules.pinnedMessageIDs.contains(message.id) ? .unpin : .pin) }
         commands.append(message.isSaved(by: currentUserID) ? .unsave : .save)
         // The server never counts my own as unread.
         if rules.canMarkUnread, message.authorID != currentUserID { commands.append(.markUnread) }
@@ -62,7 +74,9 @@ extension Session {
             hasLinks: !isDirect,
             canMarkUnread: channels[id] != nil && !mustJoin(id),
             // Who hides their own receipts sees none, and alone in a DM there is nobody to read.
-            showsReaders: account.profile.sendsReadReceipts && !(isDirect && home?.peerID == me.id))
+            showsReaders: account.profile.sendsReadReceipts && !(isDirect && home?.peerID == me.id),
+            canPin: channels[id]?.isMember == true,
+            pinnedMessageIDs: Set(channels[id]?.pinnedMessageIDs ?? []))
     }
 
     func perform(_ command: MessageCommand, on message: Message) {
@@ -70,6 +84,9 @@ extension Session {
         case .copyLink:
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(client.messageURL(message.id).absoluteString, forType: .string)
+        case .forward: forwardForm = ForwardForm(message)
+        case .pin: setPinned(true, message)
+        case .unpin: setPinned(false, message)
         case .save: setSaved(true, message)
         case .unsave: setSaved(false, message)
         case .markUnread: markUnread(from: message)

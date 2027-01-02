@@ -112,7 +112,7 @@ extension SelfTest {
         check("menus: View", listed(bar.view) == ["Show Only Unread Threads"])
         check("menus: Conversation", listed(bar.conversation) == [
             "Send Message", "Edit Last Message", "Mention Someone", "Create Poll…", "Mark as Read", "Add to Favourites",
-            "Mute Channel", "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
+            "Mute Channel", "Pinned Messages…", "Copy Link", "Leave Channel…", "Join Conversation", "Open Thread in Browser", "Leave Thread",
             "Mark All Notifications as Read",
         ])
         check("menus: Go", listed(bar.go) == [

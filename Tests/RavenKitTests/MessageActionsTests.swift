@@ -36,6 +36,23 @@ struct MessageActionsTests {
         }
     }
 
+    @Test func forwardingNamesEachReceiver() async throws {
+        let client = client("forward.actions.test", #""messages forwarded""#)
+        try await client.forward("m", to: [.user("a@x"), .channel("c")])
+        let body = try #require(StubProtocol.seen("forward.actions.test").first?.body)
+        let sent = try #require(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+        #expect(sent["message_id"] as? String == "m")
+        #expect(sent["message_receivers"] as? [[String: String]] == [["type": "User", "name": "a@x"], ["type": "Channel", "name": "c"]])
+    }
+
+    @Test func pinningTogglesAndListsMessages() async throws {
+        try await client("pin.actions.test", #""Ok""#).togglePin("m", in: "c")
+        let body = try #require(StubProtocol.seen("pin.actions.test").first?.body)
+        #expect(try JSONDecoder().decode([String: String].self, from: Data(body.utf8)) == ["channel_id": "c", "message_id": "m"])
+        let list = client("pins.actions.test", #"[{"name": "m", "channel_id": "c", "owner": "o", "creation": "1"}, {}]"#)
+        #expect(try await list.pinnedMessages(in: "c").map(\.id) == ["m"])
+    }
+
     @Test func readersKeepTheirOrder() async throws {
         #expect(try await client("read.actions.test", #"[{"user_id": "b"}, {}, {"user_id": "a"}]"#).readers(of: "m") == ["b", "a"])
     }

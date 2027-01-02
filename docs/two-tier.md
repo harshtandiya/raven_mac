@@ -59,12 +59,14 @@ The hover toolbar has the four quick reactions, then "Add Reaction", which opens
 
 ## Message menu
 
-The right-click menu, More in the hover toolbar and VoiceOver's actions offer the same four (`TranscriptModel.commands(for:)`). Order: reply, poll, copy, mark, browser, own.
+The right-click menu, More in the hover toolbar and VoiceOver's actions offer the same commands (`TranscriptModel.commands(for:)`). Order: reply, poll, copy, mark, browser, own.
 
 - **Copy Message Link:** `<site>/raven/message/<id>`, one address for channels and threads. Not in a DM or its threads. "Copy Link" stays the link inside the text.
 - **Save / Unsave:** at once, on the row and in the Saved list, and back if the site refuses. A save on the web shows here.
 - **Mark as Unread:** the message and all after it. In channels and DMs, not threads, and not for my own. The count and the "New" divider show at once and stay until I leave the channel and come back, choose Mark as Read, or send there.
 - **Read By…:** a popover over the row with faces and names, the latest reader first. Not for an anonymous poll, in a DM with myself, or when I hide my own read receipts.
+- **Forward…:** a sheet on the window with a quoted line of the message, a search field and checkboxes: my channels and open ones, DMs, and people without one. Not for polls (a copy would have no poll, as on the web). The server is not atomic: after a refusal the sheet stays and says why, and nothing sends again by itself.
+- **Pin / Unpin:** members, in channels and DMs, not in threads. At once, and back if the site refuses. The channel's `pinnedMessageIDs` has the order. A pin button with the count in the header, there only with pins, opens the list, latest pin first; "Pinned Messages…" in the header's menu and the Conversation menu opens the same.
 
 ## Look
 

@@ -4,7 +4,7 @@ import SwiftUI
 /// What the menu bar asks of the session, and what the buttons that do the same ask too.
 extension Session {
     /// A form in a popover on a button, which the menu bar can also open.
-    enum PopoverForm { case newMessage, newChannel, newWorkspace, joinWorkspace }
+    enum PopoverForm { case newMessage, newChannel, newWorkspace, joinWorkspace, pinned }
 
     func isShowing(_ form: PopoverForm) -> Binding<Bool> {
         Binding { self.openForm == form } set: {

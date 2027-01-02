@@ -36,8 +36,17 @@ extension Channel {
             isMember: row.string("member_id") != nil, isMuted: row.flag("muted") ?? false,
             lastMessageAt: row.string("last_message_timestamp"),
             lastMessagePreview: row.object("last_message_details").flatMap(Message.preview),
-            lastMessageSenderID: row.object("last_message_details").flatMap(Message.author)
+            lastMessageSenderID: row.object("last_message_details").flatMap(Message.author),
+            pinnedMessageIDs: Self.pinnedMessageIDs(row.string("pinned_messages_string"))
         )
+    }
+
+    /// One id on each line. A repeated one would be two rows with one identity.
+    static func pinnedMessageIDs(_ text: String?) -> [String] {
+        var seen: Set<String> = []
+        return (text ?? "").split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
     }
 }
 
