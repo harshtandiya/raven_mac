@@ -31,6 +31,7 @@ extension SelfTest {
     static func checkUserMenu() async {
         await checkUserMenuItems()
         await checkUserMenuStatus()
+        await checkUserMenuAppearance()
         await checkUserMenuRecap()
         await checkUserMenuButton()
         LocalSettings.store.removeObject(forKey: Notifier.enabledKey)
@@ -43,12 +44,12 @@ extension SelfTest {
         defer { session.stop() }
         let asked = Asked()
         let menu = userMenu(session, asked)
-        let titles = ["Alice Tester", "Status", "Settings… ⌘,", "Turn Off Notifications", "Log Out…"]
+        let titles = ["Alice Tester", "Status", "Settings… ⌘,", "Appearance", "Turn Off Notifications", "Log Out…"]
         await wait(until: { listed(menu) == titles })
         check("user menu: the items and their order", listed(menu) == titles)
         if listed(menu) != titles { print("      listed: \(listed(menu))") }
         check("user menu: a line under me, and one before Log Out",
-              menu.items.map(\.isSeparatorItem) == [false, true, false, false, false, true, false])
+              menu.items.map(\.isSeparatorItem) == [false, true, false, false, false, false, true, false])
         check("user menu: my user id under my name", menu.items.first?.subtitle == "u0")
 
         let pane = { LocalSettings.store.string(forKey: LocalSettings.paneKey) }
@@ -118,6 +119,30 @@ extension SelfTest {
         session.lastPresenceLoad = .now - .seconds(200)
         session.refreshStale()
         await wait("user menu: coming back brings a change from the web") { checked() == ["Invisible"] }
+    }
+
+    private static func checkUserMenuAppearance() async {
+        let before = NSApp.appearance
+        defer {
+            LocalSettings.store.removeObject(forKey: LocalSettings.appearanceKey)
+            NSApp.appearance = before
+        }
+        LocalSettings.store.removeObject(forKey: LocalSettings.appearanceKey)
+        let session = syntheticSession(client: FakeSite.client())
+        defer { session.stop() }
+        let menu = userMenu(session, Asked())
+        func submenu() -> NSMenu { items(menu).first { $0.title == "Appearance" }?.submenu ?? NSMenu() }
+        func checked() -> [String] { items(submenu()).filter { $0.state == .on }.map(\.title) }
+
+        await wait("user menu: appearance starts at Automatic") { checked() == ["Automatic"] }
+        check("user menu: the appearance choices", items(submenu()).map(\.title) == ["Automatic", "Light", "Dark"])
+        for (title, name) in [("Dark", NSAppearance.Name.darkAqua), ("Light", .aqua), ("Automatic", nil)] {
+            await choose(title, of: submenu())
+            await wait("user menu: \(title) is applied, kept and has the check mark") {
+                NSApp.appearance?.name == name && checked() == [title]
+                    && LocalSettings.store.string(forKey: LocalSettings.appearanceKey) == title.lowercased()
+            }
+        }
     }
 
     private static func checkUserMenuRecap() async {

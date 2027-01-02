@@ -48,6 +48,7 @@ struct UserMenuItems: View {
     let openURL: (URL) -> Void
     let askLogOut: () -> Void
     @AppStorage(Notifier.enabledKey) private var notifies = true
+    @AppStorage(LocalSettings.appearanceKey, store: LocalSettings.store) private var appearance = Appearance.automatic
 
     var body: some View {
         Button { showSettings(.profile) } label: {
@@ -77,6 +78,13 @@ struct UserMenuItems: View {
         // Only shown while the menu is open: the app's own Settings command keeps the shortcut.
         Button("Settings…", systemImage: "gearshape") { showSettings(nil) }
             .keyboardShortcut(",")
+        // In a menu a picker is a submenu. Applied in the setter: the menu is gone before a change could be seen.
+        Picker("Appearance", systemImage: "circle.lefthalf.filled", selection: Binding { appearance } set: {
+            appearance = $0
+            Appearance.apply()
+        }) {
+            ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
         Button(
             notifies ? "Turn Off Notifications" : "Turn On Notifications", systemImage: notifies ? "bell.slash" : "bell",
             action: toggleNotifications)
