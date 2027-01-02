@@ -75,9 +75,11 @@ struct MainView: View {
     /// In full screen the strip has a window of its own, which is white when it has no background. Clear over the rail, whose
     /// material shows through.
     private var stripBackground: LinearGradient {
-        let edge = AreaList.width / (AreaList.width + paneWidth)
+        // The whole gradient within a tenth of a point. Two stops at one place get smeared over several points, more in a wider window.
+        let width = AreaList.width + paneWidth
         return LinearGradient(
-            stops: [.init(color: .clear, location: edge), .init(color: Theme.canvas, location: edge)], startPoint: .leading, endPoint: .trailing)
+            colors: [.clear, Theme.canvas], startPoint: UnitPoint(x: (AreaList.width - 0.1) / width, y: 0),
+            endPoint: UnitPoint(x: AreaList.width / width, y: 0))
     }
 
     /// Not columns of the split view, and no `.inspector`: SwiftUI draws a line beside those and has no switch for it.
