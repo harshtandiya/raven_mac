@@ -44,6 +44,8 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Raven uses the microphone when you record a voice note.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

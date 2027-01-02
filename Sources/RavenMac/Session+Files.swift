@@ -23,6 +23,8 @@ struct StagedFile: Identifiable, Hashable {
     var status: Status
     var isTemporaryFile: Bool
     var uploadID: UUID?
+    /// Set for a recorded voice note.
+    var voice: VoiceNote? = nil
 
     var isUploading: Bool { if case .uploading = status { true } else { false } }
     var isUploaded: Bool { if case .uploaded = status { true } else { false } }
@@ -285,6 +287,7 @@ extension Session {
         for url in transfers.tempFiles.values { try? FileManager.default.removeItem(at: url) }
         transfers.tempFiles = [:]
         transfers.pendingBatches = [:]
+        recorder.shut()
         VoicePlayer.shared.stop(attachments)
         attachments.clear()
         QuickLook.shared.close()
@@ -358,13 +361,15 @@ extension Session {
                 ImageStore.seed(thumb, size: size, forPath: localPath, maxPixels: RemoteImage.pixels)
             }
             let message = Message(
-                id: rowID, channelID: id, authorID: me.id, kind: file.isImage ? .image : .file,
+                id: rowID, channelID: id, authorID: me.id, kind: file.voice != nil ? .voice : file.isImage ? .image : .file,
                 html: "", plainText: file.name, createdAt: now,
                 filePath: localPath, fileSize: Int(clamping: file.size), batchID: clientID,
                 thumbnailPath: file.isImage && file.thumbnail != nil ? localPath : nil,
                 imageWidth: file.orientedSize.map { Double($0.width) },
                 imageHeight: file.orientedSize.map { Double($0.height) },
-                quote: isLast ? quote : nil
+                quote: isLast ? quote : nil,
+                // A voice row from the start, as high as the server's.
+                payload: file.voice.map(MessagePayload.voice)
             )
             items.append(TranscriptItem(message: message, state: .sending, id: rowID))
         }
@@ -404,7 +409,9 @@ extension Session {
             setBatchState(.failed(failed.errorText ?? "Upload failed."), batchID: batchID, in: id)
             return
         }
-        let inputs = batch.files.compactMap(\.uploaded).map { AttachmentInput(fileURL: $0.fileURL, fileSize: $0.fileSize) }
+        let inputs = batch.files.compactMap { file in
+            file.uploaded.map { AttachmentInput(fileURL: $0.fileURL, fileSize: $0.fileSize, voice: file.voice) }
+        }
         guard inputs.count == batch.files.count else {
             setBatchState(.failed("A file didn't finish uploading."), batchID: batchID, in: id)
             return

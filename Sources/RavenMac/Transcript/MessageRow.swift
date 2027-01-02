@@ -217,7 +217,7 @@ struct MessageRow: View {
             text
         case .poll: MessagePollRow(message: message, model: model).hasOwnClick()
         case .voice:
-            if let voice = message.voice, message.sitePath != nil { VoiceCard(message: message, note: voice, source: CardSource(message, model)) }
+            if let voice = message.voice, message.hasVoiceCard { VoiceCard(message: message, note: voice, source: CardSource(message, model)) }
             else { FileCard(message: message, isSent: item.state == .sent, model: model) }
             text
         case .location:

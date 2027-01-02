@@ -33,6 +33,38 @@ struct MediaTests {
         #expect(message("Location", json)?.payload == nil)
     }
 
+    private func bars(_ samples: [Float], bars: Int = WaveformMeter.barCount, piece: Int = 7) -> [Int] {
+        var meter = WaveformMeter(frames: samples.count, bars: bars)
+        for start in stride(from: 0, to: samples.count, by: piece) {
+            Array(samples[start..<min(start + piece, samples.count)]).withUnsafeBufferPointer { meter.add($0) }
+        }
+        return meter.bars
+    }
+
+    /// The same numbers as `waveformBars` of the web app.
+    @Test func waveform() {
+        // Loudness 0, 1, 0, 0.5 blends to 0.25, 0.5, 0.375, 0.375.
+        #expect(bars([0, 0, -1, 1, 0, 0, 0.5, -0.5], bars: 4) == [50, 100, 75, 75])
+        #expect(bars(Array(repeating: 0.2, count: 44_100)) == Array(repeating: 100, count: 48))
+        #expect(bars(Array(repeating: 0, count: 1000)) == Array(repeating: 0, count: 48))
+        #expect(bars([]) == Array(repeating: 0, count: 48))
+        // Fewer samples than bars: neighbours share one.
+        #expect(bars([1], bars: 3) == [100, 100, 100])
+        #expect(bars([1, 0], bars: 4) == [100, 75, 25, 0])
+        let ramp = (0..<1000).map { Float($0) / 1000 }
+        #expect(bars(ramp, piece: 1) == bars(ramp, piece: 1000))
+        #expect(bars(ramp).first! < 5 && bars(ramp).last == 100)
+    }
+
+    @Test func voiceInTheRequestBody() {
+        let plain = AttachmentInput(fileURL: "/private/files/a.m4a", fileSize: 9)
+        #expect(plain.body["voice"] == nil)
+        let voice = AttachmentInput(
+            fileURL: "/private/files/a.m4a", fileSize: 9, voice: VoiceNote(duration: 2.5, waveform: [0, 49.6, 100])
+        ).body["voice"] as? [String: Any]
+        #expect(voice?["duration"] as? Double == 2.5 && voice?["waveform"] as? [Int] == [0, 50, 100])
+    }
+
     @Test func mapsLinks() throws {
         let place = try #require(message("Location", #"{"latitude": 0.00001, "longitude": -77.60659}"#)?.location)
         #expect(place.appleMapsURL?.absoluteString == "https://maps.apple.com/?ll=0.000010,-77.606590&q=Location")

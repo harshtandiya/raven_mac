@@ -70,6 +70,7 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 - Workspaces, channels, direct messages and threads, and making new channels
 - Sending, editing and deleting messages, with suggestions for @mentions
 - Files and images: upload, paste, drag and drop, Quick Look, share and save
+- Voice messages: record, listen before you send, and play. macOS asks for the microphone when you first record
 - Reactions, with the emoji picker of macOS, and who reacted
 - Polls: making one, voting and closing
 - Link previews
@@ -85,7 +86,6 @@ Log out in Raven first. This removes your login from the Keychain. Then quit Rav
 
 ## What does not work
 
-- Recording voice messages
 - Installing updates by itself
 
 ## Build it yourself

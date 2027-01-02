@@ -32,7 +32,12 @@ extension Message {
     }
 
     /// Drawn as a card of its own, which has its own buttons.
-    var hasPayloadCard: Bool { kind == .voice ? voice != nil && sitePath != nil : location != nil || contact != nil }
+    var hasPayloadCard: Bool { kind == .voice ? hasVoiceCard : location != nil || contact != nil }
+
+    /// Also my own on its way out, whose file is still only here.
+    var hasVoiceCard: Bool {
+        voice != nil && (sitePath != nil || filePath?.hasPrefix(Session.localThumbnailPrefix) == true)
+    }
 }
 
 /// A command of a card: in the message's right-click menu, and where the card has a menu of its own.

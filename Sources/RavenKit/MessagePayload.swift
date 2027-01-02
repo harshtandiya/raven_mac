@@ -70,6 +70,51 @@ public struct SharedContact: Sendable, Hashable {
     }
 }
 
+/// The waveform the web app makes: the loudness (RMS) of equal stretches, each blended with its neighbours, and
+/// scaled so that the loudest is 100. Fed a piece at a time, so a long recording is never in memory as a whole.
+public struct WaveformMeter {
+    public static let barCount = 48
+
+    private let frames: Int
+    private var energy: [Double]
+    private var counts: [Int]
+    private var index = 0
+    private var bar = 0
+
+    /// `frames` is how many samples are to come.
+    public init(frames: Int, bars: Int = barCount) {
+        self.frames = max(0, frames)
+        energy = Array(repeating: 0, count: bars)
+        counts = Array(repeating: 0, count: bars)
+    }
+
+    private func start(_ bar: Int) -> Int { bar * frames / energy.count }
+    /// With fewer samples than bars, neighbours share one.
+    private func end(_ bar: Int) -> Int { max(start(bar) + 1, (bar + 1) * frames / energy.count) }
+
+    public mutating func add(_ samples: UnsafeBufferPointer<Float>) {
+        for sample in samples {
+            while bar < energy.count, end(bar) <= index { bar += 1 }
+            var next = bar
+            while next < energy.count, start(next) <= index {
+                energy[next] += Double(sample) * Double(sample)
+                counts[next] += 1
+                next += 1
+            }
+            index += 1
+        }
+    }
+
+    public var bars: [Int] {
+        let levels = zip(energy, counts).map { $1 == 0 ? 0 : ($0 / Double($1)).squareRoot() }
+        let blended = levels.indices.map { i in
+            ((i > 0 ? levels[i - 1] : levels[i]) + 2 * levels[i] + (i + 1 < levels.count ? levels[i + 1] : levels[i])) / 4
+        }
+        let loudest = blended.max() ?? 0
+        return blended.map { loudest == 0 ? 0 : Int(($0 / loudest * 100).rounded()) }
+    }
+}
+
 /// What `json` says for the three kinds that keep their content there. Nil when it is not usable.
 public enum MessagePayload: Sendable, Hashable {
     case voice(VoiceNote)

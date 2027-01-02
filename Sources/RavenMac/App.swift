@@ -65,7 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillResignActive(_ notification: Notification) { model.session?.saveDrafts() }
 
     /// Also when the quit was not asked about, as at a shutdown.
-    func applicationWillTerminate(_ notification: Notification) { model.session?.saveDrafts() }
+    func applicationWillTerminate(_ notification: Notification) {
+        model.session?.saveDrafts()
+        // Lets go of the microphone and deletes an unsent take.
+        model.session?.recorder.cancel()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 

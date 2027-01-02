@@ -130,6 +130,7 @@ final class Session {
     let pollQueue = PollQueue()
     let gifs = GifState()
     let formatting = FormatState()
+    let recorder = VoiceRecorder()
     var unreadThreads: [String: Int] = [:]
     var threadScope = ThreadScope.mine { didSet { if oldValue != threadScope { threadList.restart() } } }
     var threadSearch = "" { didSet { if oldValue != threadSearch { threadList.restart() } } }
@@ -323,6 +324,7 @@ final class Session {
         account = AccountStore(
             profile: profile ?? Profile(id: me.id, fullName: me.fullName, imagePath: me.imagePath), client: self.client)
         account.onChange = { [weak self] in self?.noteProfile($0) }
+        recorder.willStart = { [weak self] in self?.pauseVoiceNotes() }
         setChannels(channels)
         addMentions(mentions)
     }

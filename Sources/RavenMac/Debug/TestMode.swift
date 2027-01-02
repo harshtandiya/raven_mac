@@ -51,6 +51,8 @@ enum DebugRun {
         if TestMode.isOn { (isTestRun, testLogin) = (true, TestMode.credentials) }
         // A test run does not ask Apple for maps.
         if TestMode.isOn { AppleMap.answerForChecks = { _, _ in nil } }
+        // And never touches the microphone.
+        if TestMode.isOn { VoiceRecorder.microphoneForChecks = { FakeMicrophone() } }
         if ProcessInfo.processInfo.environment["RAVEN_SELFTEST"] != nil { SelfTest.runAndExit() }
         if ProcessInfo.processInfo.environment["RAVEN_UI"] != nil { Scenes.runAndExit() }
     }

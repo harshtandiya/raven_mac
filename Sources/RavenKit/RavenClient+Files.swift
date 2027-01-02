@@ -18,10 +18,21 @@ public struct UploadedFile: Sendable, Hashable {
 public struct AttachmentInput: Sendable, Hashable {
     public var fileURL: String
     public var fileSize: Int
+    /// Makes the message a voice note.
+    public var voice: VoiceNote?
 
-    public init(fileURL: String, fileSize: Int) {
+    public init(fileURL: String, fileSize: Int, voice: VoiceNote? = nil) {
         self.fileURL = fileURL
         self.fileSize = fileSize
+        self.voice = voice
+    }
+
+    var body: [String: Any] {
+        var body: [String: Any] = ["file_url": fileURL, "file_size": fileSize]
+        if let voice {
+            body["voice"] = ["duration": voice.duration, "waveform": voice.waveform.map { Int($0.rounded()) }]
+        }
+        return body
     }
 }
 
@@ -200,7 +211,7 @@ extension RavenClient {
         var body: [String: Any] = [
             "channel_id": channelID,
             "content": html,
-            "files": files.map { ["file_url": $0.fileURL, "file_size": $0.fileSize] },
+            "files": files.map(\.body),
             "client_id": clientID,
         ]
         if silently { body["send_silently"] = true }
